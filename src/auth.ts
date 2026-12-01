@@ -16,7 +16,13 @@ import { logger, hashUserId } from './lib/observe/logger';
 import { isPlanActive } from './lib/entitlements';
 import { validatePassword } from './lib/validation';
 
-if (!process.env.AUTH_SECRET && !process.env.NEXTAUTH_SECRET && process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-production-build') {
+const authSecretMissing = !process.env.AUTH_SECRET && !process.env.NEXTAUTH_SECRET;
+const isVercelPreview = process.env.VERCEL_ENV === 'preview';
+
+// Preview deployments may still render the local, guest editor while the
+// hosting environment is being configured. Authenticated operations remain
+// unavailable until the provider supplies a real secret.
+if (authSecretMissing && process.env.NODE_ENV === 'production' && !isVercelPreview && process.env.NEXT_PHASE !== 'phase-production-build') {
   throw new Error('[AUTH] NEXTAUTH_SECRET is not set. Auth will not work until it is configured in your hosting provider.');
 }
 

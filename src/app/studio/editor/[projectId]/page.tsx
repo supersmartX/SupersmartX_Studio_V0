@@ -8,7 +8,9 @@ export const dynamic = 'force-dynamic';
 
 export default async function StudioEditorPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
-  const session = await auth();
+  // Local projects are device-only guest projects. Do not make their first
+  // render depend on an authentication secret being configured in Preview.
+  const session = projectId.startsWith('local-') ? null : await auth().catch(() => null);
   if (!session?.user?.id) {
     return (
       <AppShell hideTopBar>
