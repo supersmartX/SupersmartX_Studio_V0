@@ -1,6 +1,16 @@
 export type PlanType = 'free' | 'creator_monthly' | 'creator_yearly' | 'pro_monthly' | 'pro_yearly';
 
-export type ExportJobStatus = 'pending' | 'encoding' | 'uploading' | 'finalizing' | 'completed' | 'failed';
+export type ExportJobStatus = 'pending' | 'encoding' | 'uploading' | 'finalizing' | 'completed' | 'failed' | 'cancelled';
+
+/**
+ * A project association for an export artifact, resolved server-side from
+ * `project_export_refs` → `projects`. Export rows are completed artifacts, so
+ * an association only ever exists after completion.
+ */
+export interface ExportProjectRef {
+  projectId: string;
+  projectName: string;
+}
 
 export interface StoredUser {
   id: string;
@@ -49,4 +59,6 @@ export interface ExportRecord {
   status: string;
   createdAt: string;
   jobId?: string | null;
+  /** Projects this completed artifact is attached to (empty when unassociated). */
+  projectRefs?: ExportProjectRef[];
 }

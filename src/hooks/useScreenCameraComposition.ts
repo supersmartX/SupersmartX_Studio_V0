@@ -147,6 +147,10 @@ export function useScreenCameraComposition({
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const composedRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  // Hidden-tab painting: the Web Worker (preferred) and its main-thread
+  // interval fallback. See startBackgroundTicker below.
+  const workerRef = useRef<Worker | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const overlayRef = useRef(overlay);
   const cameraAspectRef = useRef(cameraAspect);
   const canvasAspectRef = useRef<number>(canvasAspect ?? 16 / 9);
@@ -181,44 +185,93 @@ export function useScreenCameraComposition({
     }
   }, [enabled]);
 
+  const stopBackgroundTicker = useCallback(() => {
+    if (workerRef.current) {
+      workerRef.current.postMessage('stop');
+      workerRef.current.terminate();
+      workerRef.current = null;
+    }
+    if (timerRef.current !== null) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
   const stopDrawLoop = useCallback(() => {
     if (rafRef.current !== null) {
       cancelFrame(rafRef.current);
       rafRef.current = null;
     }
+    stopBackgroundTicker();
+  }, [stopBackgroundTicker]);
+
+  // One composited frame, without any scheduling of its own. Shared by the
+  // foreground rAF loop and the hidden-tab ticker below.
+  const drawFrame = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const cameraVideo = cameraVideoRef.current;
+    const cameraTrack = cameraStreamRef.current?.getVideoTracks()[0] ?? null;
+    // A disconnected / deliberately turned-off camera (track disabled or
+    // ended) leaves the frame screen-only instead of painting black.
+    const cameraPaintable =
+      cameraVideo &&
+      isTrackLive(cameraTrack) &&
+      cameraVideo.srcObject !== null &&
+      cameraVideo.readyState >= 2
+        ? cameraVideo
+        : null;
+    drawComposedFrame(
+      ctx,
+      canvas.width,
+      canvas.height,
+      screenVideoRef.current,
+      cameraPaintable,
+      overlayRef.current,
+      cameraAspectRef.current,
+    );
   }, []);
+
+  // Hidden-tab painting (background recording). Browsers stop firing
+  // requestAnimationFrame while the document is hidden — without a fallback,
+  // switching to another tab/screen mid-take freezes the canvas on its last
+  // frame (the Studio interface) and MediaRecorder encodes that frozen frame
+  // for the whole time the creator is showing something else. Worker timers
+  // are not subject to the hidden-tab timer clamp; a main-thread interval is
+  // the fallback where Workers are unavailable (throttled to ~1fps, still
+  // far better than a frozen frame).
+  const TICKER_INTERVAL_MS = 33;
+
+  const startBackgroundTicker = useCallback(() => {
+    if (workerRef.current || timerRef.current !== null) return;
+    try {
+      const source =
+        'let t=null;self.onmessage=(e)=>{if(e.data==="start"){if(t)return;t=setInterval(()=>self.postMessage(0),' +
+        TICKER_INTERVAL_MS +
+        ');}else if(t){clearInterval(t);t=null;}};';
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      const worker = new Worker(url);
+      URL.revokeObjectURL(url);
+      worker.onmessage = () => drawFrame();
+      worker.postMessage('start');
+      workerRef.current = worker;
+      return;
+    } catch {
+      // No Worker support: fall through to the main-thread interval.
+    }
+    timerRef.current = setInterval(drawFrame, TICKER_INTERVAL_MS);
+  }, [drawFrame]);
 
   const startDrawLoop = useCallback(() => {
     if (rafRef.current !== null) return;
     const draw = () => {
       rafRef.current = scheduleFrame(draw);
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      const cameraVideo = cameraVideoRef.current;
-      const cameraTrack = cameraStreamRef.current?.getVideoTracks()[0] ?? null;
-      // A disconnected / deliberately turned-off camera (track disabled or
-      // ended) leaves the frame screen-only instead of painting black.
-      const cameraPaintable =
-        cameraVideo &&
-        isTrackLive(cameraTrack) &&
-        cameraVideo.srcObject !== null &&
-        cameraVideo.readyState >= 2
-          ? cameraVideo
-          : null;
-      drawComposedFrame(
-        ctx,
-        canvas.width,
-        canvas.height,
-        screenVideoRef.current,
-        cameraPaintable,
-        overlayRef.current,
-        cameraAspectRef.current,
-      );
+      drawFrame();
     };
     rafRef.current = scheduleFrame(draw);
-  }, []);
+  }, [drawFrame]);
 
   const releaseComposed = useCallback(() => {
     stopDrawLoop();
@@ -373,6 +426,26 @@ export function useScreenCameraComposition({
   useEffect(() => {
     syncScreen();
   }, [screenStream, enabled, audioSignature, canvasAspect, syncScreen]);
+
+  // While the tab is hidden rAF stops firing; keep painting the composed
+  // canvas through the ticker so an active take keeps capturing the REAL
+  // shared surface (other tabs, other windows) instead of freezing on the
+  // Studio interface. rAF resumes on return; the ticker is torn down.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (composedRef.current) startBackgroundTicker();
+      } else {
+        stopBackgroundTicker();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    if (document.hidden && composedRef.current) startBackgroundTicker();
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stopBackgroundTicker();
+    };
+  }, [startBackgroundTicker, stopBackgroundTicker]);
 
   // Track settings can be empty on some engines; the decoded frame size is
   // the reliable geometry. When it arrives after the first build (canvas

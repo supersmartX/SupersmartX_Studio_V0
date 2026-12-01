@@ -42,15 +42,15 @@ describeDb('server-side daily recording ledger', () => {
   });
 
   describeDb('allowance derivation (no duplicated entitlement logic)', () => {
-    it('free gets the 600s daily budget; creator is unlimited', () => {
-      expect(getDailyRecordingAllowanceSeconds('free')).toBe(FREE_DAILY_RECORDING_SECONDS);
-      expect(getDailyRecordingAllowanceSeconds(null)).toBe(FREE_DAILY_RECORDING_SECONDS);
+    it('Free and Creator both have unlimited recording duration', () => {
+      expect(getDailyRecordingAllowanceSeconds('free')).toBeNull();
+      expect(getDailyRecordingAllowanceSeconds(null)).toBeNull();
       expect(getDailyRecordingAllowanceSeconds('creator_monthly')).toBeNull();
       expect(getDailyRecordingAllowanceSeconds('creator_yearly')).toBeNull();
     });
 
-    it('unknown plans fail closed to the free budget', () => {
-      expect(getDailyRecordingAllowanceSeconds('admin_unlimited')).toBe(FREE_DAILY_RECORDING_SECONDS);
+    it('unknown plans remain unlimited for recording duration', () => {
+      expect(getDailyRecordingAllowanceSeconds('admin_unlimited')).toBeNull();
     });
   });
 

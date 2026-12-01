@@ -16,7 +16,7 @@ export function BrandLogo({ size = 'md' }: BrandLogoProps) {
         className="rounded"
         priority
       />
-      <span className={`${size === 'sm' ? 'text-lg' : 'text-xl'} font-semibold tracking-tight text-white`}>SupersmartX</span>
+      <span className={`${size === 'sm' ? 'text-lg' : 'text-xl'} font-semibold tracking-tight text-text-primary`}>SupersmartX</span>
     </div>
   );
 }

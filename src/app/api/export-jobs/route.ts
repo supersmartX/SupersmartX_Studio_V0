@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
-import { createExportJob, findUserById, ensureUserStatsRow, getActiveExportJobCount } from '@/lib/db';
+import { createExportJob, findUserById, ensureUserStatsRow, getActiveExportJobCount, listRecentExportJobs } from '@/lib/db';
 import { getEntitlements, isPlanActive, isPlatformLockedForUser, clampResolution } from '@/lib/entitlements';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
@@ -12,6 +12,59 @@ const MAX_CONCURRENT_JOBS = 3;
 // so it gets an explicit per-user boundary on top of the concurrency cap.
 const CREATE_RATE_LIMIT_MAX = 30;
 const CREATE_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
+
+// The jobs list backs the Exports page's "In progress" section. 24h covers
+// every job the retention sweep may still be holding and keeps the payload
+// bounded; per-user auth is the only scoping.
+const LIST_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** GET: the user's export jobs from the last 24h, newest first. */
+export async function GET() {
+  try {
+    const session = await auth();
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const jobs = await listRecentExportJobs(session.user.id, LIST_WINDOW_MS);
+    const parsed = jobs.map((job) => {
+      let config: {
+        platformId?: string;
+        outputWidth?: number;
+        outputHeight?: number;
+        projectId?: string;
+      } = {};
+      try {
+        const raw = JSON.parse(job.configJson) as Record<string, unknown>;
+        config = {
+          platformId: typeof raw.platformId === 'string' ? raw.platformId : undefined,
+          outputWidth: typeof raw.outputWidth === 'number' ? raw.outputWidth : undefined,
+          outputHeight: typeof raw.outputHeight === 'number' ? raw.outputHeight : undefined,
+          // Needed by the Exports page for the honest "Retry in Editor" link:
+          // re-encoding happens in the browser, so only a real project
+          // association can point the user back to where the export started.
+          projectId: typeof raw.projectId === 'string' ? raw.projectId : undefined,
+        };
+      } catch {
+        // Malformed config: return the job with an empty config rather than
+        // dropping the row — the status and progress are still real.
+      }
+      return {
+        id: job.id,
+        status: job.status,
+        progress: job.progress,
+        config,
+        createdAt: job.createdAt,
+        errorMessage: job.errorMessage,
+      };
+    });
+
+    return NextResponse.json({ jobs: parsed });
+  } catch (error) {
+    console.error('List export jobs failed:', error instanceof Error ? error.message : 'Unknown error');
+    return NextResponse.json({ error: 'Failed to list export jobs' }, { status: 500 });
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {

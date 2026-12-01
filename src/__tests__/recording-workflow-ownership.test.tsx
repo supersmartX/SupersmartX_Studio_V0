@@ -582,35 +582,29 @@ describe('the studio page owns both transitions', () => {
     expect(dialog).toContain('Could not start a new video. Please try again.');
   });
 
-  it('the desktop rail keeps New Video and Recordings without a Studio destination', () => {
-    const compactNav = handler('handleCompactNav');
-    expect(compactNav).toContain('setActivePanel(panel)');
+  it('the desktop rail exposes the shared navigation destinations', () => {
+    // The permanent shell (AppShell + AppRail) replaced the in-page IconRail:
+    // every destination now lives in one shared nav list that the rail, the
+    // top bar, and the command bar all render.
+    const shellFrame = extractElement(source, 'AppShellFrame');
+    expect(shellFrame, 'the permanent shell frame must be rendered').toBeTruthy();
 
-    const iconRail = extractElement(source, 'IconRail');
-    expect(iconRail, 'IconRail must be rendered').toBeTruthy();
-    const iconRailSource = readSource('src/components/layout/IconRail.tsx');
-    expect(iconRailSource).not.toContain("onPanelChange('studio')");
-    expect(iconRailSource).toContain("onPanelChange('library')");
-    expect(iconRailSource).toContain('New Video');
-    expect(iconRailSource).toContain('Recordings');
-    expect(iconRailSource).not.toMatch(/>\s*Studio\s*</);
-    expect(iconRail).toContain('onPanelChange={handleCompactNav}');
-    expect(iconRail).toContain('onNewVideo={handleNewVideo}');
+    const navSource = readSource('src/components/shell/nav.ts');
+    expect(navSource, 'Record (the studio) must be a navigation destination').toContain("href: '/studio'");
+    expect(navSource).toContain("href: '/projects'");
+    expect(navSource).toContain("href: '/library'");
+
+    const railSource = readSource('src/components/shell/AppRail.tsx');
+    expect(railSource, 'the rail renders the shared nav lists, not ad-hoc destinations').toContain('PRIMARY_NAV');
+    expect(railSource).toContain('SECONDARY_NAV');
   });
 
-  it('the compact navigation keeps New Video and Recordings without a Studio destination', () => {
-    const compactNav = handler('handleCompactNav');
-    expect(compactNav).toContain('setActivePanel(panel)');
+  it('the compact navigation (command bar) exposes the same shared destinations', () => {
+    const shellFrame = extractElement(source, 'AppShellFrame');
+    expect(shellFrame, 'the shell frame carrying the command bar must be rendered').toBeTruthy();
 
-    const compactMenu = extractElement(source, 'CompactNavMenu');
-    expect(compactMenu, 'the compact menu must be rendered').toBeTruthy();
-    const compactMenuSource = readSource('src/components/layout/CompactNavMenu.tsx');
-    expect(compactMenuSource).not.toContain("label: 'Studio'");
-    expect(compactMenuSource).toContain("label: 'New Video'");
-    expect(compactMenuSource).toContain("label: 'Recordings'");
-    expect(compactMenuSource).toContain("onSelect: () => run(() => onPanelChange('library'))");
-    expect(compactMenu).toContain('onNewVideo={handleNewVideo}');
-    expect(compactMenu).toContain('onPanelChange={handleCompactNav}');
+    const commandBarSource = readSource('src/components/shell/CommandBar.tsx');
+    expect(commandBarSource, 'the command bar must derive its entries from the shared nav list').toContain('SHELL_NAV_ITEMS');
   });
 
   it('capturing a take snapshots the current script into the master (DC-1)', () => {
@@ -689,9 +683,9 @@ function readSource(relativePath: string): string {
 
 /**
  * Extracts the props block a component is rendered with, e.g. the text between
- * `<IconRail` and its closing `/>`. Both navs now receive the same handlers, so
- * whole-source `toContain` assertions could no longer prove WHICH rail carries
- * them; scoping to the element keeps each assertion honest.
+ * `<AppShellFrame` and its closing `/>`. Scoping to the element keeps each
+ * assertion honest: whole-source `toContain` assertions cannot prove WHICH
+ * element carries a prop once a name appears more than once.
  */
 function extractElement(source: string, name: string): string | null {
   const start = source.indexOf(`<${name}`);

@@ -149,7 +149,10 @@ test('guest locks + guestâ†’auth preserves work', async ({ page }) => {
     await page.getByRole('button', { name: 'Export recording' }).click();
     const dialog = page.getByRole('dialog', { name: 'Export recording' });
     await dialog.waitFor({ state: 'visible', timeout: 15000 });
-    await expect(dialog.getByText(/Sign in for all formats/i)).toBeVisible({ timeout: 10000 });
+    // Freemium §2: the guest gate explains WHY sign-in is needed and what a
+    // free account keeps, instead of a bare lock message.
+    await expect(dialog.getByText('Sign in to export your video')).toBeVisible({ timeout: 10000 });
+    await expect(dialog.getByText(/A free account includes YouTube 16:9 exports/)).toBeVisible();
     await expect(dialog.getByRole('button', { name: /^Export YouTube/ })).toBeVisible();
     await expect(lockedIn(page)).toHaveCount(6);
     await expect(unlockedIn(page, 'YouTube')).toHaveCount(1);
@@ -167,9 +170,16 @@ test('guest locks + guestâ†’auth preserves work', async ({ page }) => {
     // (Review UI is session-state; the library is the durable cross-reload path.)
     await page.reload();
     await page.waitForTimeout(3000);
-    await ensureStudioReady(page);
     await expect(page.getByRole('button', { name: 'Log In' })).toHaveCount(0);
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByText('Recordings').first().click();
+    // Work preservation, part 1: the restored take comes back as Review
+    // (playback/retake/export) without asking the user to re-record.
+    await expect(
+      page.getByRole('button', { name: 'Retake' }).or(page.getByLabel('Recording controls').getByRole('button', { name: 'Start Recording' })),
+    ).toBeVisible({ timeout: 30000 });
+    // The Library is a shell destination; the recorded take persists there for
+    // 24h and re-opens through its export action.
+    await page.goto('/library');
+    await page.getByRole('tab', { name: 'Recordings' }).click();
     await page.getByRole('button', { name: /^Export video$/ }).first().click();
     const dialog2 = page.getByRole('dialog', { name: 'Export recording' });
     await dialog2.waitFor({ state: 'visible', timeout: 15000 });

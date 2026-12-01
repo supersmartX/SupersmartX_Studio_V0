@@ -216,4 +216,99 @@ describe('useScreenCameraComposition', () => {
     // The retired canvas track was stopped (same contract as a device switch).
     expect(canvasTrack.stop).toHaveBeenCalled();
   });
+
+  it('keeps painting through a hidden-tab ticker and tears it down on return', async () => {
+    // jsdom fires rAF regardless of document.hidden, so the ticker's lifecycle
+    // is what the test can pin: started (and drawing) when the tab hides,
+    // stopped and terminated when it returns.
+    class FakeWorker {
+      static instances: FakeWorker[] = [];
+      onmessage: ((e: { data: unknown }) => void) | null = null;
+      sent: string[] = [];
+      terminated = false;
+      constructor() {
+        FakeWorker.instances.push(this);
+      }
+      postMessage(data: string) {
+        this.sent.push(data);
+      }
+      terminate() {
+        this.terminated = true;
+      }
+    }
+    const originalWorker = (globalThis as { Worker?: unknown }).Worker;
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    (globalThis as { Worker?: unknown }).Worker = FakeWorker as unknown as typeof Worker;
+    URL.createObjectURL = vi.fn(() => 'blob:worker');
+    URL.revokeObjectURL = vi.fn();
+
+    const drawImage = vi.fn();
+    const fakeCtx = new Proxy(
+      { drawImage },
+      {
+        get: (target, prop) =>
+          prop === 'drawImage' ? drawImage : () => undefined,
+      },
+    ) as unknown as CanvasRenderingContext2D;
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(fakeCtx);
+    // drawComposedFrame skips sources with readyState < 2; jsdom videos sit
+    // at 0, so the compositor's hidden videos must report decodable frames.
+    const originalCreateElement = document.createElement.bind(document);
+    const createElementSpy = vi
+      .spyOn(document, 'createElement')
+      .mockImplementation((tag: string) => {
+        const el = originalCreateElement(tag);
+        if (tag === 'video') {
+          Object.defineProperty(el, 'readyState', { value: 2, configurable: true });
+        }
+        return el;
+      });
+
+    try {
+      const { result, unmount } = await act(async () => setup());
+      await act(async () => {
+        await result.current.ensureReady();
+      });
+      expect(result.current.composedStream).not.toBeNull();
+
+      // Switch to another tab: rAF no longer fires in a real browser, so a
+      // Worker ticker must take over the painting (the frozen-canvas bug).
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(FakeWorker.instances.length).toBeGreaterThan(0);
+      const ticker = FakeWorker.instances[FakeWorker.instances.length - 1];
+      expect(ticker.sent).toContain('start');
+
+      // A worker tick paints a composed frame.
+      const callsBeforeTick = drawImage.mock.calls.length;
+      await act(async () => {
+        ticker.onmessage?.({ data: 0 });
+      });
+      expect(drawImage.mock.calls.length).toBeGreaterThan(callsBeforeTick);
+
+      // Back on the studio tab: the ticker is stopped and terminated.
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(ticker.sent).toContain('stop');
+      expect(ticker.terminated).toBe(true);
+
+      // Unmount while idle: nothing left ticking.
+      unmount();
+      expect(FakeWorker.instances.every((w) => w.terminated || !w.sent.includes('start'))).toBe(true);
+    } finally {
+      getContextSpy.mockRestore();
+      createElementSpy.mockRestore();
+      (globalThis as { Worker?: unknown }).Worker = originalWorker;
+      URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
+      delete (document as unknown as Record<string, unknown>).hidden;
+    }
+  });
 });

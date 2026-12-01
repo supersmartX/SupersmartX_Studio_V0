@@ -18,7 +18,15 @@ export function InitOverlay({ onInitialize, status, errorMessage, permissionBloc
   const hasError = status === 'error';
 
   return (
-    <div className="absolute inset-0 z-40 flex items-center justify-center bg-canvas/90 backdrop-blur-md overflow-auto">
+    /* Scroll-safe centering: the outer layer scrolls, an inner min-h-full
+       wrapper does the centering. `flex items-center` directly on a clipping
+       container loses BOTH ends of an overflowing card (the classic centered-
+       overflow problem) — on phones the "Enable Camera & Microphone" CTA was
+       cut off at the bottom with no way to reach it. The inner wrapper keeps
+       the card centred when there is room and lets it scroll when there is
+       not, at every device size. */
+    <div className="init-overlay-scroll absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-canvas/90 backdrop-blur-md">
+      <div className="flex min-h-full items-center justify-center p-3 sm:p-4">
       <div
         className="bg-surface border border-border-default rounded-xl shadow-2xl flex flex-col items-center text-center animate-scale-in w-full"
         style={{
@@ -27,7 +35,7 @@ export function InitOverlay({ onInitialize, status, errorMessage, permissionBloc
         }}
       >
         <div
-          className="bg-elevated rounded-full flex items-center justify-center border border-border-subtle shrink-0"
+          className="init-overlay-icon bg-elevated rounded-full flex items-center justify-center border border-border-subtle shrink-0"
           style={{
             width: 'clamp(2.5rem, 6vw, 3.5rem)',
             height: 'clamp(2.5rem, 6vw, 3.5rem)',
@@ -55,7 +63,7 @@ export function InitOverlay({ onInitialize, status, errorMessage, permissionBloc
           className="text-text-secondary leading-relaxed"
           style={{
             fontSize: 'clamp(0.6875rem, 1.5vw, 0.8125rem)',
-            marginBottom: 'clamp(0.75rem, 2.5vw, 1.25rem)',
+            marginBottom: 'clamp(0.5rem, 2.5vw, 1.25rem)',
           }}
         >
           {hasError
@@ -68,7 +76,11 @@ export function InitOverlay({ onInitialize, status, errorMessage, permissionBloc
             : 'Allow your camera and microphone, add a script if you want one, then press Record.'}
         </p>
         {!hasError && !isLoading && (
-          <ol className="mb-4 w-full space-y-1.5 text-left text-xs text-text-secondary">
+          /* Hidden on short viewports (phones in portrait, small laptop windows):
+             the intro paragraph already carries the same three instructions,
+             and this list is what pushed the card past the canvas height —
+             clipping the CTA exactly on the devices the user flagged. */
+          <ol className="init-overlay-steps mb-4 w-full space-y-1.5 text-left text-xs text-text-secondary">
             <li><span className="mr-2 font-semibold text-accent">1</span>Allow camera and microphone access</li>
             <li><span className="mr-2 font-semibold text-accent">2</span>Write or paste your script</li>
             <li><span className="mr-2 font-semibold text-accent">3</span>Press Record when you are ready</li>
@@ -87,6 +99,7 @@ export function InitOverlay({ onInitialize, status, errorMessage, permissionBloc
             Inspector's Script section, where the editor that earns it actually
             lives. Keeping it here duplicated the same promise in two places the
             user cannot act on from this overlay. */}
+      </div>
       </div>
     </div>
   );

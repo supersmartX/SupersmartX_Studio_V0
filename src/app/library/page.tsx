@@ -1,0 +1,358 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useSession } from 'next-auth/react';
+import { AppShell } from '@/components/shell/AppShell';
+import { AuthModal } from '@/components/auth/AuthModal';
+import { LibraryIcon, PlayIcon, PlusIcon } from '@/components/icons';
+import { MediaAssetCard } from '@/components/library/MediaAssetCard';
+import { ProjectPickerModal } from '@/components/library/ProjectPickerModal';
+import { RecordingsPanel } from '@/components/studio/LibraryPanel';
+import {
+  filterLibraryAssets,
+  type AttachedProjectRef,
+  type LibraryFilter,
+  type MediaAsset,
+  type MediaAssetType,
+} from '@/components/library/library-filters';
+import type { PlanType } from '@/types/db';
+
+/**
+ * ONE tab system for the whole Library. Original recordings and saved exports
+ * are tabs here exactly like every media type — they are not separate boxes
+ * with their own layout. `recordings` shows the local original recordings,
+ * `exports` the saved exports, and the type tabs filter the reusable media
+ * assets; `all` shows everything on one page.
+ */
+type LibraryTab = LibraryFilter | 'exports';
+
+const LIBRARY_TABS: Array<{ value: LibraryTab; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'recordings', label: 'Recordings' },
+  { value: 'video', label: 'Video' },
+  { value: 'image', label: 'Image' },
+  { value: 'audio', label: 'Audio' },
+  { value: 'generated', label: 'Generated' },
+  { value: 'exports', label: 'Exports' },
+];
+
+const MEDIA_TYPE_TABS: LibraryTab[] = ['all', 'video', 'image', 'audio', 'generated'];
+const RECORDINGS_TABS: LibraryTab[] = ['all', 'recordings', 'exports'];
+
+function inferTypeFromFile(file: File): MediaAssetType {
+  if (file.type.startsWith('image/')) return 'image';
+  if (file.type.startsWith('audio/')) return 'audio';
+  if (file.type.startsWith('video/')) return 'video';
+  return 'video';
+}
+
+export default function LibraryPage() {
+  const { data: session, status } = useSession();
+  const router = useRouter();
+  const [tab, setTab] = useState<LibraryTab>('all');
+  const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [pickerAsset, setPickerAsset] = useState<MediaAsset | null>(null);
+  /** Only associations confirmed by the server during this session — the list
+   * endpoint does not expose existing project links, so nothing is fabricated. */
+  const [attachedProjects, setAttachedProjects] = useState<Record<string, AttachedProjectRef[]>>({});
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Same plan source the Studio reads: the session carries the persisted plan,
+  // which decides whether saved exports come from the cloud (Creator) or local.
+  const userPlan = (session?.user?.plan as PlanType) || 'free';
+
+  const loadAssets = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/media-assets', { cache: 'no-store' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || 'Failed to load media assets');
+      setAssets(Array.isArray(body.assets) ? body.assets : []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load media assets');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (status === 'authenticated') void loadAssets();
+    if (status === 'unauthenticated') setLoading(false);
+  }, [status, loadAssets]);
+
+  const assetFilter: LibraryFilter = tab === 'exports' ? 'all' : tab;
+  const filtered = useMemo(() => filterLibraryAssets(assets, assetFilter), [assets, assetFilter]);
+
+  const showMediaAssets = MEDIA_TYPE_TABS.includes(tab);
+  const showRecordingsExports = RECORDINGS_TABS.includes(tab);
+  const activeTabLabel = LIBRARY_TABS.find(t => t.value === tab)?.label ?? 'All';
+
+  const handleAssetAttached = useCallback((assetId: string, project: AttachedProjectRef) => {
+    setAttachedProjects(prev => {
+      const existing = prev[assetId] ?? [];
+      if (existing.some(p => p.id === project.id)) return prev;
+      return { ...prev, [assetId]: [...existing, project] };
+    });
+  }, []);
+
+  // Guests can browse everything; an account is only requested at the moment
+  // they act on something that stores data (upload) or takes media out
+  // (download inside the recordings panel).
+  const handleUploadClick = () => {
+    if (status === 'unauthenticated') { setIsAuthModalOpen(true); return; }
+    fileInputRef.current?.click();
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploading(true);
+    setUploadProgress(`Uploading ${file.name}...`);
+    setError(null);
+    try {
+      const presignRes = await fetch('/api/media-assets/presign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileName: file.name, contentType: file.type || 'application/octet-stream', sizeBytes: file.size }),
+      });
+      const presignBody = await presignRes.json().catch(() => ({}));
+      if (!presignRes.ok) throw new Error(presignBody.error || 'Failed to prepare upload');
+
+      const putRes = await fetch(presignBody.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        body: file,
+      });
+      if (!putRes.ok) throw new Error('Upload to storage failed');
+
+      const inferredType = inferTypeFromFile(file);
+      let durationSeconds: number | null = null;
+      let width: number | null = null;
+      let height: number | null = null;
+      if (inferredType === 'video' || inferredType === 'audio') {
+        const media = document.createElement(inferredType === 'audio' ? 'audio' : 'video');
+        media.preload = 'metadata';
+        const url = URL.createObjectURL(file);
+        try {
+          const meta = await new Promise<{ duration: number; width: number; height: number }>((resolve) => {
+            media.onloadedmetadata = () => resolve({ duration: media.duration, width: (media as HTMLVideoElement).videoWidth || 0, height: (media as HTMLVideoElement).videoHeight || 0 });
+            media.onerror = () => resolve({ duration: 0, width: 0, height: 0 });
+            media.src = url;
+          });
+          durationSeconds = Number.isFinite(meta.duration) ? meta.duration : null;
+          width = meta.width || null;
+          height = meta.height || null;
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      } else if (inferredType === 'image') {
+        const url = URL.createObjectURL(file);
+        try {
+          const dims = await new Promise<{ width: number; height: number }>((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+            img.onerror = () => resolve({ width: 0, height: 0 });
+            img.src = url;
+          });
+          width = dims.width || null;
+          height = dims.height || null;
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }
+
+      const completeRes = await fetch('/api/media-assets/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          r2Key: presignBody.r2Key,
+          name: file.name,
+          mimeType: file.type || presignBody.contentType || 'application/octet-stream',
+          type: inferredType,
+          sizeBytes: file.size,
+          durationSeconds,
+          width,
+          height,
+          metadata: { source: 'upload' },
+        }),
+      });
+      const completeBody = await completeRes.json().catch(() => ({}));
+      if (!completeRes.ok) throw new Error(completeBody.error || 'Failed to save media asset');
+
+      setUploadProgress(null);
+      await loadAssets();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploading(false);
+      setUploadProgress(null);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Delete this media asset? It will be removed from storage. Assets attached to projects must be detached first — deletion is refused while links exist.')) return;
+    try {
+      const res = await fetch(`/api/media-assets/${id}`, { method: 'DELETE' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || 'Failed to delete asset');
+      setAssets(prev => prev.filter(a => a.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete asset');
+    }
+  };
+
+  const openAsset = async (asset: MediaAsset) => {
+    try {
+      const res = await fetch(`/api/media-assets/${asset.id}`, { cache: 'no-store' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || 'Failed to open asset');
+      const url = body.asset?.signedUrl;
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+      else setError('Signed URL unavailable for this asset');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to open asset');
+    }
+  };
+
+  return (
+    <AppShell>
+      <div className="p-4 sm:p-6 lg:p-8">
+        <div className="max-w-[1600px] mx-auto space-y-5">
+          {/* ONE library: original recordings, saved exports and reusable media
+              assets on a single page under a single nav entry and ONE tab row. */}
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-text-primary">Library</h1>
+            <p className="text-sm text-text-muted mt-1">Recordings, exports and reusable media assets — everything under the same tabs.</p>
+          </div>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap gap-2" role="tablist" aria-label="Library content types">
+              {LIBRARY_TABS.map(t => (
+                <button
+                  key={t.value}
+                  onClick={() => setTab(t.value)}
+                  role="tab"
+                  aria-selected={tab === t.value}
+                  className={`px-3 py-1.5 rounded-lg text-sm border transition-colors ${tab === t.value ? 'bg-accent/15 text-accent border-accent/30' : 'bg-elevated text-text-secondary border-border-subtle hover:text-text-primary'}`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileChange}
+                accept="video/*,image/*,audio/*,.mp4,.webm,.mov,.mkv,.jpg,.jpeg,.png,.gif,.webp,.svg,.avif,.mp3,.wav,.ogg,.m4a,.aac,.flac" />
+              <button
+                onClick={handleUploadClick}
+                disabled={uploading}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-white text-sm font-medium disabled:opacity-50"
+              >
+                <PlayIcon className="w-4 h-4" />
+                {uploading ? 'Uploading…' : 'Upload asset'}
+              </button>
+            </div>
+          </div>
+
+          {uploadProgress && <div className="rounded-xl border border-accent/25 bg-accent/10 px-4 py-3 text-sm text-accent">{uploadProgress}</div>}
+          {error && <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
+
+          {/* Original recordings + saved exports, flat under the same tabs.
+              The panel owns loading, preview, rename and deletion — the page
+              only picks which group(s) the active tab shows. */}
+          {showRecordingsExports && (
+            <RecordingsPanel
+              sectionOnly={tab === 'all' ? 'all' : tab === 'recordings' ? 'recordings' : 'exports'}
+              isAuthenticated={status === 'authenticated'}
+              userPlan={userPlan}
+              onAuthRequired={() => setIsAuthModalOpen(true)}
+              // Export lives in the Studio (one canonical export flow). The
+              // card/modal action hands the stored take to the Studio via a
+              // recording intent; the Studio adopts it verbatim — no fork,
+              // no re-save — and opens Review with export settings raised.
+              onExportRecording={(recording) => {
+                router.push(`/studio?recording=${encodeURIComponent(recording.id)}`);
+              }}
+            />
+          )}
+
+          {/* Reusable media assets under the same tab row. */}
+          {showMediaAssets && (
+            <div>
+              {tab === 'all' && (
+                <h2 className="mb-3 text-sm font-semibold text-text-primary">Media assets</h2>
+              )}
+              {status === 'unauthenticated' ? (
+                <div className="rounded-2xl border border-dashed border-border-subtle bg-surface/60 p-10 text-center">
+                  <LibraryIcon className="w-10 h-10 text-text-muted mx-auto mb-3" />
+                  <div className="text-lg font-medium text-text-primary">No media assets yet</div>
+                  <p className="text-sm text-text-muted mt-2 max-w-md mx-auto">Media assets are stored once in your account and reusable across projects without duplicating files. Sign in to upload — or start with device media in the editor.</p>
+                  <div className="mt-4 flex items-center justify-center gap-3">
+                    <button onClick={handleUploadClick} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-sm font-medium"><PlusIcon className="w-4 h-4" />Upload an asset</button>
+                    <Link href="/create" className="px-4 py-2 rounded-xl border border-border-subtle bg-surface text-sm text-text-secondary hover:text-text-primary">Open Create</Link>
+                  </div>
+                  <AuthModal isOpen={isAuthModalOpen} intent="login" callbackUrl="/library" onClose={() => setIsAuthModalOpen(false)} />
+                </div>
+              ) : loading ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+                  {Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-52 rounded-2xl border border-border-subtle bg-surface animate-pulse" />)}
+                </div>
+              ) : filtered.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-border-subtle bg-surface/60 p-10 text-center">
+                  <LibraryIcon className="w-10 h-10 text-text-muted mx-auto mb-3" />
+                  <div className="text-lg font-medium text-text-primary">
+                    {tab === 'all' ? 'No media assets yet' : `No ${activeTabLabel.toLowerCase()} assets yet`}
+                  </div>
+                  <p className="text-sm text-text-muted mt-2 max-w-md mx-auto">Upload videos, images, or audio once. They stay in R2-backed storage and can be reused across projects without duplicating files.</p>
+                  <button onClick={handleUploadClick} className="inline-flex mt-4 items-center gap-2 px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-sm font-medium"><PlusIcon className="w-4 h-4" />Upload your first asset</button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+                  {filtered.map(asset => (
+                    <MediaAssetCard
+                      key={asset.id}
+                      asset={asset}
+                      attachedProjects={attachedProjects[asset.id] ?? []}
+                      onOpen={openAsset}
+                      onDelete={handleDelete}
+                      onAddToProject={setPickerAsset}
+                      onAssetAttached={handleAssetAttached}
+                      onError={setError}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-2xl border border-border-subtle bg-surface/60 p-4 text-xs text-text-muted">
+            <div className="font-medium text-text-secondary mb-1">Storage model</div>
+            Assets are stored once in Cloudflare R2 under <code className="text-text-secondary">media/{'{userId}'}/...</code> and referenced by projects. Deleting an asset removes the R2 object only after all project links are detached — deletion is refused while links exist.
+          </div>
+        </div>
+      </div>
+
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        intent="login"
+        callbackUrl="/library"
+        onClose={() => setIsAuthModalOpen(false)}
+      />
+
+      <ProjectPickerModal
+        isOpen={pickerAsset !== null}
+        assetId={pickerAsset?.id ?? ''}
+        assetName={pickerAsset?.name ?? ''}
+        onClose={() => setPickerAsset(null)}
+        onAttached={(project) => { if (pickerAsset) handleAssetAttached(pickerAsset.id, project); }}
+      />
+    </AppShell>
+  );
+}

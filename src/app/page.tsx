@@ -62,8 +62,8 @@ const FLOW_STEPS = [
 ];
 
 const FREE_FEATURES = [
-  '3-minute teleprompter sessions',
-  'Up to 10 minutes recording / day',
+  'Unlimited teleprompter',
+  'Unlimited recording duration',
   'Standard 720p output preview',
 ];
 
@@ -100,7 +100,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How much does SupersmartX Studio cost?',
-    a: 'Free forever with a standard teleprompter (3 minutes per recording), YouTube 16:9, 720p, unlimited local downloads and watermark. Free recording is limited to up to 10 minutes per browser profile per local calendar day. This is a device-local limit and may reset if site data is cleared or you switch browser profiles. Creator is a monthly or yearly subscription that renews automatically until canceled. Canceling stops future renewals, and access continues through the paid period.',
+    a: 'Free forever with an unlimited teleprompter, unlimited recording duration, YouTube 16:9, 720p, unlimited local downloads and watermark. Creator adds higher resolution, cloud storage, and expanded export formats. Creator is a monthly or yearly subscription that renews automatically until canceled. Canceling stops future renewals, and access continues through the paid period.',
   },
   {
     q: 'Is there a watermark on the free plan?',
@@ -525,14 +525,7 @@ export default function LandingPage() {
             aria-label="SupersmartX Studio"
           >
             SUPERSMARTX
-            {/* §8 landing contrast: `text-accent` (#7C3AED) is the studio's fill
-   accent and measures 3.49:1 as text on this page. Lifted locally to keep the
-   purple character while clearing AA; only this wordmark instance changes, so
-   the accent chevrons (non-text graphics) are untouched. */}
-            <span
-              className="text-accent font-normal"
-              style={{ color: 'rgb(146, 106, 246)' }}
-            >
+            <span className="text-accent-text font-normal">
               Studio
             </span>
           </Link>
@@ -995,17 +988,17 @@ export default function LandingPage() {
               {FAQ_ITEMS.map((item) => (
                 <details
                   key={item.q}
-                  className="group rounded-xl border border-white/5 bg-white/[0.02] p-5 open:bg-white/[0.03]"
+                  className="group rounded-xl border border-border-subtle bg-hover p-5 open:bg-hover"
                 >
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-4">
-                    <h3 className="text-[15px] font-medium text-white">
+                    <h3 className="text-[15px] font-medium text-text-primary">
                       {item.q}
                     </h3>
                     <span className="text-accent transition-transform group-open:rotate-180">
                       ⌃
                     </span>
                   </summary>
-                  <p className="mt-3 text-[14px] leading-relaxed text-white/60">
+                  <p className="mt-3 text-[14px] leading-relaxed text-text-secondary">
                     {item.a}
                   </p>
                 </details>

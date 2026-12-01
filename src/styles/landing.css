@@ -11,16 +11,32 @@
 .lsx-hero-photo video { width: 100%; height: 100%; object-fit: cover; }
 .lsx-hero-photo.lsx-is-in { opacity: 1; }
 /* CDN-failure fallback: the clip is hosted externally, so when it cannot load
-   the hero degrades to a quiet accent wash instead of an empty stage. */
+   the hero degrades to a quiet accent wash instead of an empty stage. The
+   hero is a fixed dark stage in both themes (see .lsx-hero-scrim), so the
+   fallback base stays dark. */
 .lsx-hero-photo--fallback {
   background:
     radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--color-accent) 14%, transparent) 0%, transparent 60%),
-    var(--color-canvas);
+    #09090B;
 }
+/* The hero sits on a dark video, so it is a fixed dark stage in BOTH themes:
+   the scrim is always a dark gradient (only the bottom edge dissolves into the
+   themed page canvas), keeping the white hero copy readable in light mode too. */
 .lsx-hero-scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--color-canvas) 58%) 0%, color-mix(in srgb, var(--color-canvas) 40%) 42%, color-mix(in srgb, var(--color-canvas) 92%) 100%);
+  background: linear-gradient(180deg, rgba(9,9,11,0.30) 0%, rgba(9,9,11,0.52) 45%, color-mix(in srgb, var(--color-canvas) 92%) 100%);
+}
+
+/* Light mode keeps the video as atmosphere, but the hero must belong to the
+   light page rather than looking like a separate dark product surface. */
+[data-theme='light'] .lsx-hero-scrim {
+  background: linear-gradient(
+    180deg,
+    rgba(255,255,255,0.56) 0%,
+    rgba(255,255,255,0.72) 48%,
+    color-mix(in srgb, var(--color-canvas) 94%, transparent) 100%
+  );
 }
 
 .lsx-page {
@@ -50,7 +66,7 @@
   font-size: var(--lsx-logo, 15.5px);
   font-weight: 600;
   letter-spacing: -0.03em;
-  color: #fff;
+  color: var(--color-text-primary);
   /* UX-007: 24px-tall logo link gets a ≥40px hit box without layout shift. */
   position: relative;
 }
@@ -75,9 +91,9 @@
   border-radius: 7px;
   overflow: hidden;
   position: relative;
-  border: 1px solid rgba(255,255,255,0.1);
+  border: 1px solid var(--color-border-subtle);
   background: var(--color-surface);
-  color: #fff;
+  color: var(--color-text-primary);
   font-size: var(--lsx-nav, 14px);
   font-weight: 400;
   letter-spacing: -0.01em;
@@ -90,7 +106,7 @@
   transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 .lsx-nav-pill:hover {
-  background: rgba(255,255,255,0.05);
+  background: var(--color-hover);
 }
 .lsx-nav-pill:focus-visible {
   outline: 2px solid var(--color-accent-hover);
@@ -135,11 +151,11 @@
 
 .lsx-btn-ghost {
   background: var(--color-surface);
-  color: #fff;
-  border: 1px solid rgba(255,255,255,0.1);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-default);
 }
 .lsx-btn-ghost:hover {
-  background: rgba(255,255,255,0.05);
+  background: var(--color-hover);
 }
 .lsx-btn-ghost:focus-visible {
   outline: 2px solid var(--color-accent-hover);
@@ -163,11 +179,31 @@
 .lsx-hero-ghost {
   background: var(--color-surface);
   border: 1px solid rgba(255,255,255,0.1);
+  color: #fff;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
 }
 .lsx-hero-ghost:hover {
   background: rgba(255,255,255,0.05);
+}
+
+[data-theme='light'] .lsx-hero h1 {
+  color: var(--color-text-primary);
+}
+[data-theme='light'] .lsx-hero .lsx-badge {
+  color: var(--color-text-primary);
+}
+[data-theme='light'] .lsx-hero .lsx-lede,
+[data-theme='light'] .lsx-hero .lsx-cta-support {
+  color: var(--color-text-secondary);
+}
+[data-theme='light'] .lsx-hero-ghost {
+  color: var(--color-text-primary);
+  border-color: var(--color-border-default);
+  background: color-mix(in srgb, var(--color-surface) 88%, transparent);
+}
+[data-theme='light'] .lsx-hero-ghost:hover {
+  background: var(--color-hover);
 }
 
 .lsx-hero {
@@ -281,7 +317,7 @@
   display: block;
   width: 16px;
   height: 1.5px;
-  background: #fff;
+  background: var(--color-text-primary);
   border-radius: 1px;
   transition: transform 0.25s ease, opacity 0.2s ease;
 }
@@ -379,51 +415,57 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: max(88px, env(safe-area-inset-top)) 16px 24px;
+  overflow-y: auto;
 }
 .lsx-mobile-nav-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(0,0,0,0.92);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  animation: lsx-fade-in 0.25s ease-out;
+  background: color-mix(in srgb, var(--color-canvas) 78%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  animation: lsx-fade-in 0.2s ease-out;
 }
 .lsx-mobile-nav-content {
   position: relative;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 28px;
-  padding: 48px 32px;
+  align-items: stretch;
+  gap: 18px;
+  padding: 72px 24px 24px;
   width: 100%;
-  max-width: 360px;
+  max-width: 420px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--color-surface) 94%, transparent);
+  box-shadow: 0 24px 80px color-mix(in srgb, var(--color-canvas) 34%, transparent);
   animation: lsx-slide-up-nav 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .lsx-mobile-nav-close {
   position: absolute;
-  top: 0;
-  right: 0;
+  top: 16px;
+  right: 16px;
   width: 44px;
   height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  border: 1px solid rgba(255,255,255,0.1);
-  background: var(--color-surface);
-  color: rgba(255,255,255,0.5);
+  border-radius: 12px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-hover);
+  color: var(--color-text-secondary);
   cursor: pointer;
   transition: color 0.2s ease, background 0.2s ease;
 }
 .lsx-mobile-nav-close:hover {
-  color: #fff;
-  background: rgba(255,255,255,0.08);
+  color: var(--color-text-primary);
+  background: var(--color-hover-strong);
 }
 
 .lsx-section {
   position: relative;
   padding: 104px 24px;
-  border-top: 1px solid rgba(255,255,255,0.06);
+  border-top: 1px solid var(--color-border-subtle);
   background: var(--color-canvas);
 }
 .lsx-section-inner {
@@ -453,14 +495,14 @@
   font-weight: 500;
   letter-spacing: -0.03em;
   line-height: 1.15;
-  color: #fff;
+  color: var(--color-text-primary);
   margin-bottom: 14px;
   text-wrap: balance;
 }
 .lsx-section-subtitle {
   /* 0.45 fell just under WCAG AA (4.5:1) against the page background at 16px.
      0.5 clears it while keeping the subtitle clearly secondary to the heading. */
-  color: rgba(255,255,255,0.5);
+  color: var(--color-text-secondary);
   font-size: 16px;
   line-height: 1.6;
   max-width: 560px;
@@ -471,7 +513,7 @@
 .lsx-lead-in {
   text-align: center;
   font-size: 15px;
-  color: rgba(255,255,255,0.5);
+  color: var(--color-text-secondary);
   margin: -28px 0 30px;
 }
 .lsx-waste-grid {
@@ -488,12 +530,12 @@
   align-items: center;
   gap: 12px;
   padding: 15px 18px;
-  border: 1px solid rgba(255,255,255,0.06);
+  border: 1px solid var(--color-border-subtle);
   border-radius: 12px;
-  background: rgba(255,255,255,0.02);
+  background: var(--color-surface);
   font-size: 14.5px;
   line-height: 1.35;
-  color: rgba(255,255,255,0.58);
+  color: var(--color-text-secondary);
 }
 .lsx-waste-mark {
   display: inline-flex;
@@ -510,7 +552,7 @@
 .lsx-metrics {
   position: relative;
   padding: 76px 24px;
-  border-top: 1px solid rgba(255,255,255,0.06);
+  border-top: 1px solid var(--color-border-subtle);
   background:
     radial-gradient(ellipse 70% 120% at 50% 0%, color-mix(in srgb, var(--color-accent) 12%, transparent), transparent 65%),
     var(--color-canvas);
@@ -528,7 +570,7 @@
   font-weight: 500;
   letter-spacing: -0.04em;
   line-height: 1.05;
-  color: #fff;
+  color: var(--color-text-primary);
 }
 .lsx-metric-label {
   margin-top: 12px;
@@ -536,7 +578,7 @@
   font-weight: 500;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(255,255,255,0.48);
+  color: var(--color-text-muted);
 }
 
 /* ── Mechanism / workflow ──────────────────────────────────────────────── */
@@ -552,8 +594,8 @@
   position: relative;
   padding: 28px 26px 30px;
   border-radius: 18px;
-  border: 1px solid rgba(255,255,255,0.07);
-  background: linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.012));
+  border: 1px solid var(--color-border-subtle);
+  background: linear-gradient(180deg, var(--color-surface), var(--color-elevated));
 }
 .lsx-flow-step::after {
   content: '';
@@ -581,12 +623,12 @@
 }
 .lsx-flow-stage {
   padding-left: 10px;
-  border-left: 1px solid rgba(255,255,255,0.14);
+  border-left: 1px solid var(--color-border-default);
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: rgba(255,255,255,0.42);
+  color: var(--color-text-muted);
 }
 .lsx-flow-icon {
   display: flex;
@@ -604,13 +646,13 @@
   font-size: 17px;
   font-weight: 500;
   letter-spacing: -0.02em;
-  color: #fff;
+  color: var(--color-text-primary);
   margin-bottom: 10px;
 }
 .lsx-flow-step-desc {
   font-size: 14px;
   line-height: 1.65;
-  color: rgba(255,255,255,0.55);
+  color: var(--color-text-secondary);
 }
 
 /* ── Pricing ───────────────────────────────────────────────────────────── */
@@ -618,7 +660,7 @@
   margin: 22px 0 24px;
   font-size: 12.5px;
   line-height: 1.5;
-  color: rgba(255,255,255,0.5);
+  color: var(--color-text-secondary);
 }
 /* Equal-height cards leave the shorter plan with dead space, so pin each CTA
    to the card floor and let the copy above it stay top-aligned. */
@@ -629,7 +671,7 @@
 .lsx-final {
   position: relative;
   padding: 104px 24px 120px;
-  border-top: 1px solid rgba(255,255,255,0.06);
+  border-top: 1px solid var(--color-border-subtle);
   text-align: center;
   background:
     radial-gradient(ellipse 60% 90% at 50% 100%, color-mix(in srgb, var(--color-accent) 14%, transparent), transparent 62%),
@@ -648,7 +690,7 @@
   font-weight: 500;
   letter-spacing: -0.035em;
   line-height: 1.12;
-  color: #fff;
+  color: var(--color-text-primary);
   margin-bottom: 32px;
   text-wrap: balance;
 }
@@ -669,7 +711,7 @@
   white-space: normal;
   text-align: center;
 }
-.lsx-final .lsx-cta-support { color: rgba(255,255,255,0.5); }
+.lsx-final .lsx-cta-support { color: var(--color-text-secondary); }
 
 @media (max-width: 900px) {
   .lsx-section { padding: 76px 20px; }
@@ -697,40 +739,42 @@
 .lsx-mobile-nav-links {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
 }
 .lsx-mobile-nav-link {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 56px;
+  min-height: 48px;
   width: 100%;
-  border-radius: 10px;
-  border: 1px solid rgba(255,255,255,0.1);
-  background: var(--color-surface);
-  color: #fff;
-  font-size: 19px;
-  font-weight: 400;
+  border-radius: 12px;
+  border: 1px solid var(--color-border-default);
+  background: var(--color-hover);
+  color: var(--color-text-primary);
+  font-size: 15px;
+  font-weight: 500;
   letter-spacing: -0.01em;
   text-decoration: none;
   font-family: inherit;
   transition: background 0.2s ease, border-color 0.2s ease;
 }
 .lsx-mobile-nav-link:hover {
-  background: rgba(255,255,255,0.05);
+  border-color: color-mix(in srgb, var(--color-accent) 42%, var(--color-border-subtle));
+  background: var(--color-accent-muted);
+  color: var(--color-accent-text);
 }
 .lsx-mobile-nav-actions {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   padding-top: 12px;
 }
 .lsx-mobile-nav-btn {
   width: 100%;
-  height: 52px;
-  font-size: 16px;
+  min-height: 46px;
+  font-size: 14px;
 }
 @keyframes lsx-fade-in {
   from { opacity: 0; }
@@ -742,7 +786,7 @@
 }
 
 .lsx-footer {
-  border-top: 1px solid rgba(255,255,255,0.06);
+  border-top: 1px solid var(--color-border-subtle);
   padding: 48px var(--lsx-header-x, 40px);
   background: var(--color-canvas);
 }
@@ -757,10 +801,10 @@
      and copyright text. 0.5 lifts the composited colour to ~rgb(132,132,134)
      (5.3:1). The hover state is raised with it so the affordance stays
      clearly perceptible rather than collapsing into a near-invisible step. */
-  color: rgba(255,255,255,0.5);
+  color: var(--color-text-secondary);
 }
 .lsx-footer-link {
-  color: rgba(255,255,255,0.5);
+  color: var(--color-text-secondary);
   text-decoration: none;
   transition: color 0.2s ease;
   /* UX-007: 18px-tall legal links grow to a ≥40px hit box (no layout shift). */
@@ -778,7 +822,7 @@
   inset: -11px -8px;
 }
 .lsx-footer-link:hover {
-  color: rgba(255,255,255,0.7);
+  color: var(--color-text-primary);
 }
 .lsx-footer-info {
   display: flex;
@@ -790,18 +834,18 @@
   text-align: center;
   font-size: 12px;
   line-height: 1.6;
-  color: rgba(255,255,255,0.5);
+  color: var(--color-text-secondary);
 }
 .lsx-footer-info-title {
   font-size: 13px;
   font-weight: 600;
-  color: rgba(255,255,255,0.7);
+  color: var(--color-text-primary);
 }
 .lsx-footer-info-link {
-  color: rgba(255,255,255,0.5);
+  color: var(--color-text-secondary);
   text-decoration: none;
   transition: color 0.2s ease;
 }
 .lsx-footer-info-link:hover {
-  color: rgba(255,255,255,0.7);
+  color: var(--color-text-primary);
 }

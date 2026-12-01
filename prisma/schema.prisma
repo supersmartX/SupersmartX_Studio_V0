@@ -53,6 +53,11 @@ model User {
   pendingOrders        PendingOrder[]
   monthlyExportCounts  MonthlyExportCount[]
   dailyRecordingSecond DailyRecordingSecond[]
+  projects             Project[]
+  projectRecordings    ProjectRecording[]
+  projectExportRefs    ProjectExportRef[]
+  mediaAssets          MediaAsset[]
+  projectMediaAssets   ProjectMediaAsset[]
 
   @@map("users")
 }
@@ -107,8 +112,9 @@ model Export {
   createdAt    DateTime @map("created_at") @db.Timestamptz(3)
   jobId        String?  @map("job_id") @db.Text
 
-  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  job  ExportJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job         ExportJob?        @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  projectRefs ProjectExportRef[]
 
   @@index([userId])
   @@index([userId, createdAt(sort: Desc)])
@@ -390,12 +396,169 @@ model RateLimitBucket {
   resetAt   DateTime @map("reset_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  @@index([resetAt])
   @@map("rate_limit_buckets")
 }
 
+// --- Project foundation (M2) -------------------------------------------------
 
-// NOTE: Prisma Migrate (prisma/migrations + the _prisma_migrations table) is the
-// single schema authority. `schema_meta` IS modelled above (see SchemaMeta) only
+/// A user-owned project that organizes recording, editing, captions, template
+/// and export work. `metadata` carries flexible workflow state (editing config,
+/// captions/template state, script/teleprompter state, recording config, etc.)
+/// while relational links below track concrete recording/export artifacts.
+model Project {
+  id             String    @id @db.Text
+  userId         String    @map("user_id") @db.Text
+  name           String    @db.Text
+  description    String    @default("") @db.Text
+  status         String    @default("draft") @db.Text
+  kind           String    @default("recording") @db.Text
+  metadata       Json      @default("{}") @db.JsonB
+  thumbnailR2Key String?   @map("thumbnail_r2_key") @db.Text
+  lastOpenedAt   DateTime? @map("last_opened_at") @db.Timestamptz(3)
+  archivedAt     DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recordings ProjectRecording[]
+  exportRefs ProjectExportRef[]
+  composition ProjectComposition?
+  mediaAssets ProjectMediaAsset[]
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@index([userId, status, updatedAt(sort: Desc)])
+  @@index([userId, archivedAt])
+  @@map("projects")
+}
+
+/// A recording reference attached to a project. Recordings may live in local
+/// browser storage (IndexedDB master recording) or in R2; this table stores the
+/// durable project association and metadata needed to reopen the project.
+model ProjectRecording {
+  id              String   @id @db.Text
+  projectId       String   @map("project_id") @db.Text
+  userId          String   @map("user_id") @db.Text
+  recordingId     String?  @map("recording_id") @db.Text
+  r2Key           String?  @map("r2_key") @db.Text
+  name            String   @default("") @db.Text
+  sourceType      String   @default("master") @map("source_type") @db.Text
+  durationSeconds Float?   @map("duration_seconds")
+  fileSizeBytes   Int?     @map("file_size_bytes")
+  mimeType        String?  @map("mime_type") @db.Text
+  metadata        Json     @default("{}") @db.JsonB
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([recordingId])
+  @@map("project_recordings")
+}
+
+/// A durable link between a project and an export artifact.
+model ProjectExportRef {
+  id        String   @id @db.Text
+  projectId String   @map("project_id") @db.Text
+  userId    String   @map("user_id") @db.Text
+  exportId  String?  @map("export_id") @db.Text
+  jobId     String?  @map("job_id") @db.Text
+  label     String   @default("") @db.Text
+  metadata  Json     @default("{}") @db.JsonB
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  export  Export? @relation(fields: [exportId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([exportId])
+  @@map("project_export_refs")
+}
+
+// --- Media Asset Foundation (M3) ---------------------------------------------
+
+/// Canonical media assets that can be reused across projects without
+/// duplicating the underlying file. Each asset is stored once in R2 and
+/// referenced by any number of projects.
+///
+/// Assets belong to a user and are owned durably. Project associations
+/// are many-to-one from project_recordings/project_export_refs style
+/// references, but the asset file itself lives in R2 once.
+///
+/// Supported types: video, image, audio, generated.
+///
+/// The r2Key follows the pattern: media/{userId}/{uuid}.ext
+model MediaAsset {
+  id              String   @id @db.Text
+  userId          String   @map("user_id") @db.Text
+  r2Key           String   @map("r2_key")
+  type            String   // video | image | audio | generated
+  name            String
+  durationSeconds Float?   @map("duration_seconds")
+  width           Int?
+  height          Int?
+  mimeType        String   @map("mime_type")
+  sizeBytes       BigInt?  @map("size_bytes")
+  metadata        Json     @default("{}") @db.JsonB
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectLinks   ProjectMediaAsset[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, type])
+  /// Enforces the idempotency contract of createMediaAsset: one asset per
+  /// (user, storage key). Concurrent completions race to a P2002 that the
+  /// service resolves by returning the existing row.
+  @@unique([userId, r2Key])
+  @@map("media_assets")
+}
+
+/// Join table linking a canonical MediaAsset to a Project. An asset can be
+/// attached to many projects without duplicating the underlying R2 file.
+model ProjectMediaAsset {
+  id         String   @id @db.Text
+  projectId  String   @map("project_id") @db.Text
+  mediaAssetId String @map("media_asset_id") @db.Text
+  userId     String   @map("user_id") @db.Text
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  project    Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  mediaAsset MediaAsset @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, mediaAssetId])
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([mediaAssetId])
+  @@map("project_media_assets")
+}
+
+// M4: Composition foundation — one saved composition per project, timeline stored as JSONB.
+model ProjectComposition {
+  id        String   @id @db.Text
+  projectId String   @unique @map("project_id") @db.Text
+  userId    String   @map("user_id") @db.Text
+  name      String   @default("Main composition") @db.Text
+  // Full timeline state: tracks, clips, transitions, aspect, background, etc.
+  timeline  Json     @default("{}") @db.JsonB
+  version   Int      @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([userId, updatedAt(sort: Desc)], map: "idx_project_compositions_user_updated")
+  @@map("project_compositions")
+}
+
+// --- Turso/libSQL retirement ------------------------------------------------
+//
+// The tables below and the migration helpers that referenced them are gone.
+// This schema is the single schema authority. `schema_meta` IS modelled above (see SchemaMeta) only
 // because the current `/api/health` reads it — it is a data table, not a migration
 // runner, and no runtime code will write it once the data layer is ported.

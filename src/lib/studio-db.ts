@@ -14,17 +14,20 @@
  *   - The upgrade lists every store idempotently, so whichever module opens
  *     first creates all stores; later opens never re-run an upgrade.
  *
- * Version 3 adds the recovery stores (chunk + session). The store set of
- * versions 1–2 is preserved untouched — never rename existing stores.
+ * Version 3 adds the recovery stores (chunk + session). Version 4 adds the
+ * guest editor's `local-projects` store (local project timelines + media
+ * blobs). The store set of versions 1–3 is preserved untouched — never
+ * rename existing stores.
  */
 
 export const STUDIO_DB_NAME = 'sxs-studio';
-export const STUDIO_DB_VERSION = 3;
+export const STUDIO_DB_VERSION = 4;
 
 export const RECORDINGS_STORE = 'recordings';
 export const LOCAL_EXPORTS_STORE = 'local-exports';
 export const RECORDING_CHUNKS_STORE = 'recording-chunks';
 export const RECORDING_SESSIONS_STORE = 'recording-sessions';
+export const LOCAL_PROJECTS_STORE = 'local-projects';
 
 export function openStudioDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -62,6 +65,15 @@ export function openStudioDatabase(): Promise<IDBDatabase> {
 
       if (!db.objectStoreNames.contains(RECORDING_SESSIONS_STORE)) {
         db.createObjectStore(RECORDING_SESSIONS_STORE, { keyPath: 'sessionId' });
+      }
+
+      // v4: guest projects — one row per local project, keyed by id. Media
+      // blobs live inline on the row (structured clone), so a project is a
+      // single self-contained record that survives reloads and migrates to
+      // the account on sign-in.
+      if (!db.objectStoreNames.contains(LOCAL_PROJECTS_STORE)) {
+        const store = db.createObjectStore(LOCAL_PROJECTS_STORE, { keyPath: 'id' });
+        store.createIndex('updatedAt', 'updatedAt', { unique: false });
       }
     };
 

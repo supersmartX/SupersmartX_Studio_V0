@@ -1,10 +1,13 @@
+import { resolveAppBaseUrl } from '@/lib/app-url';
+
 const WORKER_TRIGGER_TIMEOUT_MS = 50_000;
 const WORKER_TRIGGER_RETRY_DELAY_MS = 250;
 
 function webhookWorkerBaseUrl(): string | null {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim()
-    || process.env.NEXTAUTH_URL?.trim()
-    || (process.env.VERCEL_URL?.trim() ? `https://${process.env.VERCEL_URL.trim()}` : '');
+  // Shared resolver: on a Vercel Preview this deliberately prefers the
+  // deployment's own origin over a configured NEXT_PUBLIC_APP_URL, so a
+  // preview webhook can never wake the production worker.
+  const configured = resolveAppBaseUrl();
   if (!configured) return null;
   try {
     const url = new URL(configured);

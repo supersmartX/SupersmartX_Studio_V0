@@ -68,3 +68,4 @@ storybook-static
 
 .env*
 datetime
+!.env.preview.example

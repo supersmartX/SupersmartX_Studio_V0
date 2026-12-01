@@ -27,7 +27,7 @@ export function Timer({ isRunning, isPaused = false, elapsedSeconds }: TimerProp
   return (
     <div className="absolute top-2 right-2 sm:top-3 sm:right-3 z-20 lg:hidden">
       <div
-        className={`flex items-center gap-2 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md ring-1 ring-white/[0.08] ${
+        className={`flex items-center gap-2 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md ring-1 ring-ring-faint ${
           isPaused ? 'text-warning' : 'text-white/85'
         }`}
         role="timer"

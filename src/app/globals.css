@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+.editor-workspace {
+  background-color: var(--dt-canvas);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--dt-text-muted) 22%, transparent) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
 /*
  * ═══════════════════════════════════════════════════════════════════════════════
  * SUPERSMARTX STUDIO — DESIGN TOKENS
@@ -10,7 +16,88 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
-@theme {
+/* ── Theme variables ───────────────────────────────────────────────────────
+   Dark is the default theme. `[data-theme="light"]` overrides every color
+   token; a pre-hydration inline script in the root layout sets the attribute
+   (from localStorage or the OS preference) so there is no theme flash. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --dt-canvas:        #09090B;
+  --dt-surface:       #111113;
+  --dt-elevated:      #18181B;
+  --dt-overlay:       #27272A;
+  --dt-subtle:        #2E2E32;
+
+  --dt-border-subtle: #1C1C1F;
+  --dt-border-default:#27272A;
+  --dt-border-strong: #3F3F46;
+
+  --dt-text-primary:  #FAFAFA;
+  --dt-text-secondary:#A1A1AA;
+  /* UX-001: was #52525B (2.44:1 on surface / 2.57:1 on canvas — WCAG AA fail).
+     #8D8D96 measures ≥4.5:1 on every background this token is used on. */
+  --dt-text-muted:    #8D8D96;
+
+  --dt-accent:        #7C3AED;
+  --dt-accent-hover:  #8B5CF6;
+  --dt-accent-dark:   #6D28D9;
+  --dt-accent-muted:  rgba(124, 58, 237, 0.12);
+  /* Accent as TEXT (see @theme note below). */
+  --dt-accent-text:   #9575F9;
+
+  --dt-input:         #1A1A1A;
+
+  /* Hover/interaction overlays — replaced the old hardcoded `white/[0.04]`
+     style utilities so they invert for the light theme. */
+  --dt-hover:           rgba(255, 255, 255, 0.04);
+  --dt-hover-strong:    rgba(255, 255, 255, 0.08);
+  --dt-hover-strongest: rgba(255, 255, 255, 0.14);
+  --dt-border-faint:    rgba(255, 255, 255, 0.06);
+  --dt-ring-faint:      rgba(255, 255, 255, 0.08);
+
+  --dt-shadow-glow:            0 0 20px rgba(124, 58, 237, 0.3);
+  --dt-shadow-glow-recording:  0 0 20px rgba(239, 68, 68, 0.3);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  --dt-canvas:        #FAFAFA;
+  --dt-surface:       #FFFFFF;
+  --dt-elevated:      #F4F4F5;
+  --dt-overlay:       #E4E4E7;
+  --dt-subtle:        #D4D4D8;
+
+  --dt-border-subtle: #EBEBEE;
+  --dt-border-default:#D8D8DC;
+  --dt-border-strong: #B9B9C0;
+
+  --dt-text-primary:  #18181B;
+  --dt-text-secondary:#52525B;
+  --dt-text-muted:    #6E6E76;
+
+  --dt-accent:        #7C3AED;
+  --dt-accent-hover:  #6D28D9;
+  --dt-accent-dark:   #5B21B6;
+  --dt-accent-muted:  rgba(124, 58, 237, 0.1);
+  /* Darker violet keeps ≥4.5:1 on white/surface backgrounds. */
+  --dt-accent-text:   #6D28D9;
+
+  --dt-input:         #F1F1F3;
+
+  --dt-hover:           rgba(0, 0, 0, 0.04);
+  --dt-hover-strong:    rgba(0, 0, 0, 0.07);
+  --dt-hover-strongest: rgba(0, 0, 0, 0.12);
+  --dt-border-faint:    rgba(0, 0, 0, 0.06);
+  --dt-ring-faint:      rgba(0, 0, 0, 0.1);
+
+  --dt-shadow-glow:            0 0 20px rgba(124, 58, 237, 0.2);
+  --dt-shadow-glow-recording:  0 0 20px rgba(239, 68, 68, 0.25);
+}
+
+@theme inline {
   /* ── Breakpoints ──────────────────────────────────────────────────────────
      Transport-bar text labels ("Camera", "Screen + Cam", "On/Off") only fit
      once the studio's fixed panels (sidebar + inspector ≈ 520px) leave the
@@ -18,40 +105,34 @@
      overflowed into the centred Record button. 3xl is where labels return. */
   --breakpoint-3xl: 110rem;
 
-  /* ── Color: Canvas ─────────────────────────────────────────────────────── */
-  --color-canvas:        #09090B;
-  --color-surface:       #111113;
-  --color-elevated:      #18181B;
-  --color-overlay:       #27272A;
-  --color-subtle:        #2E2E32;
+  /* ── Color: Canvas ───────────────────────────────────────────────────────
+     Colors reference the runtime theme variables above so utilities such as
+     `bg-canvas` follow the active `[data-theme]` attribute. */
+  --color-canvas:        var(--dt-canvas);
+  --color-surface:       var(--dt-surface);
+  --color-elevated:      var(--dt-elevated);
+  --color-overlay:       var(--dt-overlay);
+  --color-subtle:        var(--dt-subtle);
 
   /* ── Color: Border ─────────────────────────────────────────────────────── */
-  --color-border-subtle: #1C1C1F;
-  --color-border-default:#27272A;
-  --color-border-strong: #3F3F46;
+  --color-border-subtle: var(--dt-border-subtle);
+  --color-border-default:var(--dt-border-default);
+  --color-border-strong: var(--dt-border-strong);
 
   /* ── Color: Text ───────────────────────────────────────────────────────── */
-  --color-text-primary:  #FAFAFA;
-  --color-text-secondary:#A1A1AA;
-  /* UX-001: was #52525B (2.44:1 on surface / 2.57:1 on canvas — WCAG AA fail).
-     #8D8D96 measures ≥4.5:1 on every background this token is used on:
-     surface 5.73, canvas 6.05, elevated 5.38, overlay 4.53, input 5.29 —
-     while staying a visible step below --color-text-secondary (7.36). */
-  --color-text-muted:    #8D8D96;
+  --color-text-primary:  var(--dt-text-primary);
+  --color-text-secondary:var(--dt-text-secondary);
+  --color-text-muted:    var(--dt-text-muted);
 
-  /* ── Color: Accent (brand) ─────────────────────────────────────────────── */
-  --color-accent:        #7C3AED;
-  --color-accent-hover:  #8B5CF6;
-  --color-accent-dark:   #6D28D9;
-  --color-accent-muted:  rgba(124, 58, 237, 0.12);
-  /* Accent as TEXT, not fill. #7C3AED is a fill colour: it is only 3.31:1 on
-     `--color-surface` and 2.98:1 on its own `bg-accent/15` tint, so any text
-     set in it fails WCAG AA (4.5:1). This lighter violet is the same hue and
-     clears 4.5:1 on every background accent text actually sits on:
-     surface 5.56, canvas 5.86, elevated 5.22, accent/15 tint 5.01.
-     Use `text-accent-text` for accent-coloured text; keep `text-accent` for
-     icons, borders, focus rings and other non-text decoration. */
-  --color-accent-text:   #9575F9;
+  /* ── Color: Accent (brand) ───────────────────────────────────────────────
+     Accent as TEXT, not fill: use `text-accent-text` for accent-coloured
+     text; keep `text-accent` for icons, borders, focus rings and other
+     non-text decoration. */
+  --color-accent:        var(--dt-accent);
+  --color-accent-hover:  var(--dt-accent-hover);
+  --color-accent-dark:   var(--dt-accent-dark);
+  --color-accent-muted:  var(--dt-accent-muted);
+  --color-accent-text:   var(--dt-accent-text);
 
   /* ── Color: Semantic ───────────────────────────────────────────────────── */
   --color-success:       #22C55E;
@@ -60,7 +141,16 @@
   --color-recording:     #EF4444;
 
   /* ── Color: Input backgrounds ──────────────────────────────────────────── */
-  --color-input:         #1A1A1A;
+  --color-input:         var(--dt-input);
+
+  /* ── Color: Interaction overlays ─────────────────────────────────────────
+     Theme-aware replacements for the former hardcoded `white/[0.04]`
+     hover/border/ring utilities (they must invert in light mode). */
+  --color-hover:           var(--dt-hover);
+  --color-hover-strong:    var(--dt-hover-strong);
+  --color-hover-strongest: var(--dt-hover-strongest);
+  --color-border-faint:    var(--dt-border-faint);
+  --color-ring-faint:      var(--dt-ring-faint);
 
   /* ── Color: Brand ──────────────────────────────────────────────────────── */
   --color-discord:       #5865F2;
@@ -102,8 +192,8 @@
   --shadow-lg:   0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.4);
   --shadow-xl:   0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.4);
   --shadow-2xl:  0 25px 50px -12px rgba(0, 0, 0, 0.6);
-  --shadow-glow: 0 0 20px rgba(124, 58, 237, 0.3);
-  --shadow-glow-recording: 0 0 20px rgba(239, 68, 68, 0.3);
+  --shadow-glow: var(--dt-shadow-glow);
+  --shadow-glow-recording: var(--dt-shadow-glow-recording);
 
   /* ── Typography: Font Sizes ────────────────────────────────────────────── */
   /* Tailwind v4 derives font-size utilities from the `--text-*` namespace.
@@ -494,6 +584,29 @@ input[type="range"]::-moz-range-thumb {
 @container review (min-width: 300px) {
   .review-transport-time {
     display: inline;
+  }
+}
+
+/* Studio InitOverlay — the camera-permission card lives INSIDE the video
+   frame, whose height varies far more than the viewport (portrait phones give
+   it ~250–500px while the viewport stays 800+). Viewport media queries can't
+   see that, so the card adapts to its actual container instead: the 3-step
+   list (redundant with the intro paragraph) yields first, then the decorative
+   icon, so the "Enable Camera & Microphone" CTA always stays fully visible. */
+.init-overlay-scroll {
+  container-type: size;
+  container-name: overlay-frame;
+}
+
+@container overlay-frame (max-height: 520px) {
+  .init-overlay-steps {
+    display: none;
+  }
+}
+
+@container overlay-frame (max-height: 330px) {
+  .init-overlay-icon {
+    display: none;
   }
 }
 

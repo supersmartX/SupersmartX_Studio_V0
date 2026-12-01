@@ -103,9 +103,9 @@ describeDb('server-authoritative business logic', () => {
     });
   });
 
-  describeDb('duration tampering (FREE 600s cap)', () => {
-    it('free duration ceiling is finite; creator is unlimited', () => {
-      expect(getEntitlements('free').maxDurationSeconds).toBe(600);
+  describeDb('duration tampering', () => {
+    it('free and creator recording duration are unlimited', () => {
+      expect(getEntitlements('free').maxDurationSeconds).toBeNull();
       expect(getEntitlements('creator_monthly').maxDurationSeconds).toBeNull();
     });
   });

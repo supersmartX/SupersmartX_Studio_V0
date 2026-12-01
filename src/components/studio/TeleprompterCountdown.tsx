@@ -29,7 +29,7 @@ export function TeleprompterCountdown({ remainingSeconds }: TeleprompterCountdow
   return (
     <div className="absolute top-2 left-2 sm:top-3 sm:left-3 z-20">
       <div
-        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md ring-1 ring-white/[0.08] ${
+        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md ring-1 ring-ring-faint ${
           isWarning ? 'text-warning' : 'text-white/85'
         }`}
         role="timer"

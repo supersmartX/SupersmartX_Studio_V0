@@ -167,5 +167,67 @@ describeDb('PATCH /api/export-jobs/[id] transitions', () => {
     expect(res.status).toBe(400);
     expect((await res.json()).error).toMatch(/Invalid transition: pending/);
   });
+
+  // cancelled is a client-authored terminal state, reachable only from the
+  // active progress phases. Terminal jobs can never be cancelled after the
+  // fact, and a cancelled job can never leave its state.
+  it('pending/encoding/uploading → cancelled returns 200 and persists', async () => {
+    for (const before of ['encoding', 'uploading'] as const) {
+      const { user, job } = await setupJob();
+      // Walk the job to the desired pre-cancel state through legal transitions.
+      if (before === 'uploading') {
+        const toEncoding = patchReq(job.id, { status: 'encoding' });
+        expect((await PATCH(toEncoding.req, { params: toEncoding.params })).status).toBe(200);
+      }
+      const toBefore = patchReq(job.id, { status: before });
+      expect((await PATCH(toBefore.req, { params: toBefore.params })).status).toBe(200);
+
+      const cancel = patchReq(job.id, { status: 'cancelled' });
+      expect((await PATCH(cancel.req, { params: cancel.params })).status).toBe(200);
+      const stored = await findExportJobByIdAndUser(job.id, user.id);
+      expect(stored?.status).toBe('cancelled');
+    }
+  });
+
+  it('completed → cancelled returns 400 (server-authored completion cannot be undone)', async () => {
+    const { user, job } = await setupJob();
+    // Move the job to completed through the SERVER-owned path only.
+    expect(await updateExportJobStatus(job.id, 'completed', {}, user.id)).toBe(true);
+    const cancel = patchReq(job.id, { status: 'cancelled' });
+    const res = await PATCH(cancel.req, { params: cancel.params });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/Invalid transition: completed/);
+    expect((await findExportJobByIdAndUser(job.id, user.id))?.status).toBe('completed');
+  });
+
+  it('failed → cancelled returns 400 (terminal states are inescapable)', async () => {
+    const { user, job } = await setupJob();
+    const fail = patchReq(job.id, { status: 'failed', errorMessage: 'boom' });
+    expect((await PATCH(fail.req, { params: fail.params })).status).toBe(200);
+    const cancel = patchReq(job.id, { status: 'cancelled' });
+    expect((await PATCH(cancel.req, { params: cancel.params })).status).toBe(400);
+    expect((await findExportJobByIdAndUser(job.id, user.id))?.status).toBe('failed');
+  });
+
+  it('cancelled → anything returns 400 (cancelled is terminal)', async () => {
+    const { user, job } = await setupJob();
+    const cancel = patchReq(job.id, { status: 'cancelled' });
+    expect((await PATCH(cancel.req, { params: cancel.params })).status).toBe(200);
+    for (const status of ['encoding', 'uploading', 'failed', 'completed']) {
+      const { req, params } = patchReq(job.id, { status });
+      expect((await PATCH(req, { params })).status).toBe(400);
+    }
+    expect((await findExportJobByIdAndUser(job.id, user.id))?.status).toBe('cancelled');
+  });
+
+  it('another user cannot cancel someone else’s job', async () => {
+    const { user, job } = await setupJob();
+    n += 1;
+    await createUser(`patch-other-${n}@example.com`, 'Other', 'hash');
+    vi.mocked(auth).mockResolvedValue({ user: { id: `patch-other-${n}@example.com` } } as never);
+    const cancel = patchReq(job.id, { status: 'cancelled' });
+    expect((await PATCH(cancel.req, { params: cancel.params })).status).toBe(404);
+    expect((await findExportJobByIdAndUser(job.id, user.id))?.status).toBe('pending');
+  });
 });
 import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';

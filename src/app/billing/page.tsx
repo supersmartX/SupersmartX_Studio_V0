@@ -1,9 +1,10 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
-import { auth } from '@/auth';
 import { getPrisma } from '@/lib/db/prisma';
+import { auth } from '@/auth';
+import { safeCallbackUrl, signInHref } from '@/lib/auth-gate';
 import { currencyFractionDigits } from '@/lib/billing/paddle';
 import { humanizeAccountStatus, humanizeTransactionStatus } from '@/lib/billing/humanize';
+import { AppShell } from '@/components/shell/AppShell';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,8 +28,28 @@ function formatDate(value: Date | null) {
 }
 
 export default async function BillingPage() {
+  // Reachable for guests: the page shell renders with an inline sign-in card
+  // instead of a redirect. Billing data itself stays server-scoped — no
+  // account, no billing rows (fail closed on the data, not the navigation).
   const session = await auth();
-  if (!session?.user?.id) redirect('/');
+  if (!session?.user?.id) {
+    const callbackUrl = safeCallbackUrl('/billing');
+    return (
+      <AppShell><div className="flex-1 min-h-0 overflow-y-auto px-4 py-10 text-text-primary sm:px-6">
+        <div className="mx-auto max-w-2xl">
+          <div className="rounded-2xl border border-border-subtle bg-surface-raised p-8 text-center">
+            <p className="text-sm text-text-secondary">Account</p>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight">Billing history</h1>
+            <p className="mt-3 text-sm text-text-secondary">Your payments and Creator access are tied to your account. Sign in to view them — billing actions never run without a verified session.</p>
+            <Link href={signInHref(callbackUrl)} className="mt-5 inline-flex px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-sm font-medium">Sign in</Link>
+            <div className="mt-4 text-sm">
+              <Link href="/studio" className="text-text-secondary hover:text-text-primary">Back to Studio</Link>
+            </div>
+          </div>
+        </div>
+      </div></AppShell>
+    );
+  }
 
   const prisma = getPrisma();
   const [account, transactions] = await Promise.all([
@@ -45,7 +66,7 @@ export default async function BillingPage() {
   ]);
 
   return (
-    <main className="min-h-screen bg-canvas px-4 py-10 text-text-primary sm:px-6">
+    <AppShell><div className="flex-1 min-h-0 overflow-y-auto px-4 py-10 text-text-primary sm:px-6">
       <div className="mx-auto max-w-4xl space-y-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -100,6 +121,6 @@ export default async function BillingPage() {
 
         <p className="text-sm text-text-secondary">Need an invoice or help with a payment? <Link href="/contact" className="text-accent hover:text-accent-hover">Contact support</Link> with the transaction ID shown above. Never send card details or a UPI PIN.</p>
       </div>
-    </main>
+    </div></AppShell>
   );
 }

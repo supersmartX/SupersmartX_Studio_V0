@@ -11,7 +11,7 @@ describe('getEntitlements', () => {
     expect(e.canBatchExport).toBe(false);
     expect(e.canCrop).toBe(false);
     expect(e.maxResolution).toEqual({ width: 1280, height: 720 });
-    expect(e.maxDurationSeconds).toBe(600);
+    expect(e.maxDurationSeconds).toBeNull();
     expect(e.maxExportsPerMonth).toBeNull();
     // F-01 (owner 2026-10-07): Free is local/device-only — no cloud quota.
     expect(e.maxUploads).toBeNull();
@@ -52,7 +52,7 @@ describe('getEntitlements', () => {
   it('falls back to free for unknown plan', () => {
     const e = getEntitlements('unknown' as never);
     expect(e.canCrop).toBe(false);
-    expect(e.maxDurationSeconds).toBe(600);
+    expect(e.maxDurationSeconds).toBeNull();
   });
 
   it('final contract constants match spec', () => {
@@ -184,8 +184,8 @@ describe('Final entitlement matrix', () => {
     expect(getEntitlements('free').canBatchExport).toBe(false);
     expect(getEntitlements('creator_monthly').canBatchExport).toBe(false);
   });
-  it('duration limits exact (free 10 min/day cap, creator unlimited)', () => {
-    expect(getEntitlements('free').maxDurationSeconds).toBe(600);
+  it('recording duration is unlimited for Free and Creator', () => {
+    expect(getEntitlements('free').maxDurationSeconds).toBeNull();
     expect(getEntitlements('creator_monthly').maxDurationSeconds).toBeNull();
   });
   it('watermark required only for free', () => {

@@ -1,4 +1,5 @@
 import { Resend } from 'resend';
+import { resolveAppBaseUrl } from './app-url';
 
 let resend: Resend | null = null;
 
@@ -12,7 +13,7 @@ function getResend(): Resend | null {
 
 const FROM_EMAIL = process.env.RESEND_FROM_EMAIL || 'SupersmartX Studio <noreply@supersmartx.com>';
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'support@supersmartx.com';
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://www.supersmartx.com';
+const APP_URL = resolveAppBaseUrl();
 
 interface PaymentEmailData {
   orderId: string;

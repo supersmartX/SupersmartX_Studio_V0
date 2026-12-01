@@ -1,17 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { findExportJobByIdAndUser, updateExportJobStatus } from '@/lib/db';
+import { canClientTransitionJob } from '@/lib/export/job-transitions';
 import type { ExportJobStatus } from '@/types/db';
 
 // Phase 2.2: `completed` is deliberately absent — completion is written only
 // by the server (/api/exports/complete via atomicFinalizeExport). A client
 // claiming `uploading → completed` here would make client state authoritative
-// for completion, which the contract forbids.
-const VALID_TRANSITIONS: Record<string, ExportJobStatus[]> = {
-  pending: ['encoding', 'failed'],
-  encoding: ['uploading', 'failed'],
-  uploading: ['failed'],
-};
+// for completion, which the contract forbids. The client-authored state
+// machine (progress transitions, failures, and `cancelled` from an active
+// phase) lives in src/lib/export/job-transitions.ts.
 
 export async function PATCH(
   request: NextRequest,
@@ -40,9 +38,11 @@ export async function PATCH(
     // Progress reporting re-sends the CURRENT status (e.g. encoding +
     // progress 10/20/30). Same-state updates are progress writes, not state
     // transitions, so they are always allowed. Genuine transitions still
-    // require the map — and terminal states (completed/failed) have no
-    // outgoing entries, so they can never leave their state.
-    if (status && status !== job.status && !VALID_TRANSITIONS[job.status]?.includes(status)) {
+    // require the client machine — and terminal states (completed/failed/
+    // cancelled) have no outgoing entries, so they can never leave their
+    // state: a completed or failed job cannot be cancelled after the fact.
+    const nextStatus = status as ExportJobStatus | undefined;
+    if (nextStatus && nextStatus !== job.status && !canClientTransitionJob(job.status, nextStatus)) {
       return NextResponse.json(
         { error: `Invalid transition: ${job.status} → ${status}` },
         { status: 400 },

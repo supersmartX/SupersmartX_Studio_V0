@@ -1,15 +1,14 @@
 /**
  * Planned studio modules — the target information architecture the navigation
  * and panel system are being prepared for. This registry is DOCUMENTATION, not
- * rendered navigation: no entry here may appear in the IconRail or the compact
- * menu until its module actually ships, because a nav item without a
+ * rendered navigation: no entry here may appear in the app rail (AppRail)
+ * until its module actually ships, because a nav item without a
  * destination is a dead link and a dead promise.
  *
  * When a module ships:
  *   1. Move its id into `TabType` (src/types/index.ts) — panels switch on it.
- *   2. Add its entry to the IconRail primary group and the CompactNavMenu list
- *      (both components note where), reusing the existing item pattern
- *      (40px min target, Tooltip on the rail, aria-current for the active one).
+ *   2. Add its entry to the SHELL_NAV_ITEMS list in src/components/shell/nav.ts,
+ *      reusing the existing item pattern (aria-current for the active one).
  *   3. Delete it from this registry. What remains here is still-unshipped.
  *
  * 'account' is already live as the /settings page (linked from the Header user

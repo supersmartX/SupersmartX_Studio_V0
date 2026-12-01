@@ -79,7 +79,7 @@ export function Canvas({
            keeps its internal order intact while chrome stays on top; modals,
            the drawer and the toast sit outside this box and still win, as their
            tokens require. */
-        className="relative isolate bg-canvas rounded-xl overflow-hidden ring-1 ring-white/[0.06]"
+        className="relative isolate bg-canvas rounded-xl overflow-hidden ring-1 ring-ring-faint"
         style={{
           ...getPreviewBoxStyle(activeRatio),
           boxShadow: '0 8px 32px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.04)',
@@ -113,7 +113,7 @@ export function Canvas({
               className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-full text-[11px] font-medium backdrop-blur-md transition-colors min-w-[44px] min-h-[44px] justify-center ${
                 focusViewEnabled
                   ? 'bg-accent/25 text-white ring-1 ring-accent/40'
-                  : 'bg-black/25 text-white/70 hover:bg-black/40 hover:text-white ring-1 ring-white/[0.06]'
+                  : 'bg-black/25 text-white/70 hover:bg-black/40 hover:text-white ring-1 ring-ring-faint'
               }`}
             >
               <EyeIcon className="w-3.5 h-3.5" />

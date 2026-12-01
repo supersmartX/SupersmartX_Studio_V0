@@ -22,7 +22,7 @@ export function RecordingBadge({ recordingState }: RecordingBadgeProps) {
 
   return (
     <div className="animate-fade-in" role="status" aria-live="polite">
-      <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md ring-1 ring-white/[0.08] shadow-md">
+      <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md ring-1 ring-ring-faint shadow-md">
         <span className={`relative flex h-2 w-2 ${isRecording ? 'animate-pulse-recording' : ''}`}>
           <span className={`inline-flex h-full w-full rounded-full ${isRecording ? 'bg-recording' : 'bg-warning'}`} />
         </span>

@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ASPECT_RATIO_PRESETS, NUDGE_AMOUNT_KEYBOARD, PLATFORM_PRESETS, DEFAULT_PLATFORM_ID } from '@/constants';
 
 import { useWelcomeModal } from '@/hooks/useWelcomeModal';
@@ -30,8 +31,6 @@ import { getEntitlements, isCreatorPlan, isPlatformLockedForUser, canVoiceFollow
 import { getPreviewCropGeometry } from '@/lib/composition';
 import { consumePendingDownloadExportId, hasPendingDownload } from '@/lib/auth-guard';
 import { isReviewState, resolveStudioPhase } from '@/lib/review-state';
-import { addDailyRecordingSeconds, canRecordToday, getDailyRecordingRemainingInFlight } from '@/lib/daily-recording';
-import { getTeleprompterSessionCap, getTeleprompterRemainingInSession } from '@/lib/teleprompter-session';
 import { runRecordingPreflight } from '@/lib/recording/preflight';
 import { readTrackCaptureInfo, buildPreferredAudioConstraints } from '@/lib/recording/capture-constraints';
 import { deriveAspectRatioLabel } from '@/lib/recording/aspect-ratio';
@@ -46,8 +45,9 @@ import {
 import { deleteChunkSession, type RecordingBackupState } from '@/lib/recording/chunk-store';
 
 import { Header } from '@/components/layout/Header';
-import { IconRail } from '@/components/layout/IconRail';
-import { CompactNavMenu } from '@/components/layout/CompactNavMenu';
+import { AppShellFrame } from '@/components/shell/AppShell';
+import { ShellProvider } from '@/components/shell/ShellContext';
+import { useShell } from '@/components/shell/ShellContext';
 import { InspectorPanel } from '@/components/layout/InspectorPanel';
 import { Canvas } from '@/components/layout/Canvas';
 import { RecordingFormatPicker, FreeRotateNudge } from '@/components/studio/RecordingFormatPicker';
@@ -70,14 +70,38 @@ import { AuthModal } from '@/components/auth/AuthModal';
 import { PlatformPreviewSwitcher } from '@/components/studio/PlatformPreviewSwitcher';
 import { RecordingsPanel } from '@/components/studio/LibraryPanel';
 import { RecordingStatusLine } from '@/components/studio/RecordingStatusLine';
+import { ReviewStatusLine } from '@/components/studio/ReviewStatusLine';
+import { ProjectPickerModal } from '@/components/studio/ProjectPickerModal';
+import {
+  projectSaveStatusLabel,
+  projectSaveStatusSupportsRetry,
+  reviewBackupLabel,
+  type ProjectSaveStatus,
+} from '@/lib/studio/project-save';
+import { uploadRecordingToProject } from '@/lib/studio/project-upload';
 import { ScreenWebcamPreview } from '@/components/studio/ScreenWebcamPreview';
 import { WebcamToolbar, ScreenShareActions } from '@/components/studio/WebcamToolbar';
 import { Toast } from '@/components/common/Toast';
-import { ScreenShareIcon, TrashIcon } from '@/components/icons';
+import { FilmIcon, ScreenShareIcon, TrashIcon } from '@/components/icons';
 import { formatTime } from '@/utils/format';
 import type { TabType, PlatformId, PlatformPreset, MasterRecording, CaptureSource } from '@/types';
 
-export default function HomePage() {
+function StudioTopBarSetter({ right }: { right: ReactNode }) {
+  const { setTopBarRight, setWorkspaceTitle } = useShell();
+  useLayoutEffect(() => {
+    setWorkspaceTitle('Record');
+    setTopBarRight(right);
+  }, [right, setTopBarRight, setWorkspaceTitle]);
+  useEffect(() => {
+    return () => {
+      setTopBarRight(null);
+      setWorkspaceTitle(null);
+    };
+  }, [setTopBarRight, setWorkspaceTitle]);
+  return null;
+}
+
+function StudioWorkspace() {
   // Base hooks (called first, no ordering dependency)
   const welcomeModal = useWelcomeModal();
   const { toast, showToast, queueLength } = useToast();
@@ -86,8 +110,37 @@ export default function HomePage() {
   const scriptStorage = useScriptStorage();
   const hydrated = useHydrated();
   const { data: session, status: sessionStatus, update } = useSession();
+  const searchParams = useSearchParams();
+  const projectIdParam = searchParams.get('project');
+  const [linkedProject, setLinkedProject] = useState<{ id: string; name: string } | null>(null);
+  const [savingToProject, setSavingToProject] = useState(false);
+  // IA §3.2 tail: post-save state. The cloud portion's REAL outcome, kept as a
+  // persistent status row in the review tray (a toast disappears exactly when
+  // the user needs to act on it). Cleared when a different take attaches.
+  const [projectSaveStatus, setProjectSaveStatus] = useState<ProjectSaveStatus | null>(null);
+  const [retryingUpload, setRetryingUpload] = useState(false);
+  const [isProjectPickerOpen, setIsProjectPickerOpen] = useState(false);
+  const router = useRouter();
   const userPlan = (session?.user?.plan as 'free' | 'creator_monthly' | 'creator_yearly' | 'pro_monthly' | 'pro_yearly') || 'free';
   const isCreatorUser = isCreatorPlan(userPlan);
+
+  useEffect(() => {
+    if (!projectIdParam || sessionStatus !== 'authenticated') {
+      setLinkedProject(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectIdParam)}`, { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && data?.project?.id) {
+          setLinkedProject({ id: data.project.id, name: data.project.name || 'Project' });
+        }
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, [projectIdParam, sessionStatus]);
 
   // Core infrastructure hooks
   const { settings, recordingConfig } = useStudioConfig();
@@ -190,6 +243,93 @@ export default function HomePage() {
     onSaveError: () =>
       showToast('Your video is ready here, but we could not save it to your library. Keep this tab open to export it.'),
   });
+
+  const saveMasterToLinkedProject = useCallback(async () => {
+    if (!linkedProject || !masterRecordingData) return;
+    setSavingToProject(true);
+    try {
+      // Cloud persistence: upload the actual take to R2 and register it as a
+      // MediaAsset (usage + quota are accounted server-side by /complete), so
+      // the project holds the recording itself — not just a metadata row for
+      // a blob that dies with the browser. Free is local-only by contract
+      // (F-01): the presign route 403s, and the metadata-only path below is
+      // the graceful fallback. The local recovery copy is kept until the
+      // upload is confirmed by the recordings attach below.
+      //
+      // IA §3.2: the upload portion lives in uploadRecordingToProject so the
+      // post-save "Retry upload" re-runs EXACTLY this code, not a drift copy.
+      const upload = await uploadRecordingToProject(
+        masterRecordingData.blob ?? null,
+        linkedProject,
+        {
+          id: masterRecordingData.id || null,
+          mimeType: masterRecordingData.mimeType,
+          duration: masterRecordingData.duration ?? null,
+        },
+      );
+
+      const res = await fetch(`/api/projects/${linkedProject.id}/recordings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recordingId: masterRecordingData.id || null,
+          r2Key: upload.r2Key,
+          name: `Studio recording ${new Date().toLocaleString()}`,
+          sourceType: 'studio-master',
+          durationSeconds: masterRecordingData.duration ?? null,
+          fileSizeBytes: masterRecordingData.blob?.size ?? null,
+          mimeType: masterRecordingData.blob?.type ?? masterRecordingData.mimeType ?? null,
+          metadata: { source: 'studio', masterRecordingId: masterRecordingData.id || null },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'Failed to save recording to project');
+      // Persistent post-save state replaces the success toast: the review tray
+      // shows what actually happened (uploaded / device-only / failed) until
+      // the take changes, with Retry upload / Open in Editor actions.
+      setProjectSaveStatus({ projectName: linkedProject.name, cloud: upload.cloud });
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Failed to save recording to project');
+    } finally {
+      setSavingToProject(false);
+    }
+  }, [linkedProject, masterRecordingData, showToast]);
+
+  // IA §3.2: re-runs ONLY the upload portion of the project save. The
+  // recordings row already exists (the save itself succeeded); the retry
+  // refreshes the cloud copy and the resulting status. Its outcome is
+  // reported in the same persistent status row — never as a success toast.
+  const retryProjectUpload = useCallback(async () => {
+    if (!linkedProject || !masterRecordingData || !projectSaveStatus) return;
+    setRetryingUpload(true);
+    try {
+      const upload = await uploadRecordingToProject(
+        masterRecordingData.blob ?? null,
+        linkedProject,
+        {
+          id: masterRecordingData.id || null,
+          mimeType: masterRecordingData.mimeType,
+          duration: masterRecordingData.duration ?? null,
+        },
+      );
+      setProjectSaveStatus({ projectName: linkedProject.name, cloud: upload.cloud });
+    } catch {
+      setProjectSaveStatus({ projectName: linkedProject.name, cloud: 'failed' });
+    } finally {
+      setRetryingUpload(false);
+    }
+  }, [linkedProject, masterRecordingData, projectSaveStatus]);
+
+  // A different take attaching (fresh completion, retake, library open,
+  // restore) invalidates the previous take's save status — the row described
+  // a recording that is no longer the one on screen.
+  const masterIdRef = useRef<string | null>(masterRecordingData?.id ?? null);
+  useEffect(() => {
+    const masterId = masterRecordingData?.id ?? null;
+    if (masterIdRef.current === masterId) return;
+    masterIdRef.current = masterId;
+    setProjectSaveStatus(null);
+  }, [masterRecordingData]);
   // Guard: completion effect must run once per recording blob.
   // `ui` is a new object every render, so including it in deps would
   // re-create the master recording (and revoke the preview URL) on every
@@ -564,12 +704,9 @@ export default function HomePage() {
     showToast('Signed in — your recording was kept. Download it from your library.');
     setActivePanel('library');
   }, [sessionStatus, session?.user, showToast]);
-  const entitlements = getEntitlements((session?.user?.plan as 'free' | 'creator_monthly' | 'creator_yearly' | 'pro_monthly' | 'pro_yearly') || 'free');
-  // Free: a single recording can never exceed the day's remaining budget
-  // (e.g. 4 min used → next recording auto-stops at 6 min). Creator: null = unlimited.
-  const recordingCap = isCreatorUser
-    ? null
-    : Math.max(1, Math.min(entitlements.maxDurationSeconds ?? 600, getDailyRecordingRemainingInFlight(0)));
+  // Recording duration is not gated by plan. Export format, resolution,
+  // storage, and watermark entitlements remain enforced separately.
+  const recordingCap = null;
   // Stopping a take releases the camera immediately (OS indicator off).
   // Review always plays the recorded Blob, never the live stream, and the
   // next Start re-acquires a clean stream (see handleRecordStart).
@@ -611,7 +748,6 @@ export default function HomePage() {
     resetOnComplete: false,
   });
 
-  const isRecordingOrPaused = recorder.recordingState === 'recording' || recorder.recordingState === 'paused';
   // Device (re)acquisition is only safe when no take is in flight or being
   // counted down to — same contract the TransportBar's device pickers use.
   const isIdlePreRecord = recorder.recordingState === 'idle' || recorder.recordingState === 'completed';
@@ -647,31 +783,10 @@ export default function HomePage() {
     showToast,
   ]);
 
-  // Free teleprompter: fresh 3 min allowance PER RECORDING SESSION (capped by the remaining
-  // daily recording budget). It hides at the cap but the camera keeps recording, and it never
-  // deducts from the 10 min/day recording budget.
   const prompterScript = scriptStorage.script.trim();
-  const teleprompterActive = prompterScript.length > 0;
-  const teleprompterActiveRef = useRef(teleprompterActive);
-  useEffect(() => {
-    teleprompterActiveRef.current = teleprompterActive;
-  }, [teleprompterActive]);
-  const teleprompterSessionCap = getTeleprompterSessionCap({ isCreator: isCreatorUser, recordingCapSeconds: recordingCap });
-  // Suppressed (hidden behind a screen share) prompter time does not drain the
-  // Free allowance: the user cannot read an overlay that is not rendered.
-  const teleprompterRemaining = getTeleprompterRemainingInSession(
-    teleprompterSessionCap,
-    isRecordingOrPaused && teleprompterActive && !isScreenShareActive ? elapsedSeconds : 0,
-  );
-  const teleprompterDisabled = teleprompterRemaining !== null && teleprompterActive && teleprompterRemaining <= 0;
-  const teleprompterRemainingDisplay = isCreatorUser ? null : teleprompterRemaining;
   const teleprompterNotice = isScreenShareActive
     ? 'Screen sharing is active — the teleprompter is hidden until sharing stops.'
-    : isCreatorUser
-      ? null
-      : teleprompterDisabled
-        ? `Teleprompter limit reached (3 min per recording on Free). Upgrade to Creator for unlimited.`
-        : `Free plan: ${Math.max(1, Math.ceil((teleprompterRemainingDisplay ?? 0) / 60))} min teleprompter for this recording`;
+    : null;
 
   // Camera on/off — defaults to ON. Toggling disables/enables the video track
   // on the live stream so the mic and the take stay alive while video is off.
@@ -725,7 +840,7 @@ export default function HomePage() {
   const isMobile = useMediaQuery('(max-width: 640px)');
   // The side rail + docked inspector need 1280px before they stop squeezing the
   // canvas, so everything below `xl` uses the bottom nav and a drawer inspector.
-  // Kept in sync with the `xl` breakpoint used by IconRail/CompactNavMenu/InspectorPanel.
+  // Kept in sync with the `xl` breakpoint used by AppRail/InspectorPanel.
   const isCompactLayout = useMediaQuery('(max-width: 1279px)');
   const [activePanel, setActivePanel] = useState<TabType | 'record' | 'share'>('studio');
   const [freshSessionNeedsCamera, setFreshSessionNeedsCamera] = useState(false);
@@ -967,9 +1082,6 @@ export default function HomePage() {
       // budget the normal completion path would have charged at its stop —
       // but only once the library row exists. A failed adoption is retried by
       // the next document and must not be charged again if that retry works.
-      if (saved && !isCreatorUser && take.duration > 0) {
-        addDailyRecordingSeconds(take.duration);
-      }
       openStoredRecording(storedFromRecovery);
       if (saved) {
         // Adoption succeeded: the recovery rows have served their purpose.
@@ -986,6 +1098,37 @@ export default function HomePage() {
     // this effect intentionally runs once (per document) instead of on master
     // changes.
   }, [hydrated, recoveryAdoptedRef, recoverySink, openStoredRecording, showToast, isCreatorUser, masterRecordingRef, scriptStorage.script]);
+
+  // Library hand-off (Workflow B from the global Library page): /library has
+  // no export pipeline of its own — one canonical export flow lives in the
+  // Studio. "Export" on a library recording routes here with ?recording=<id>,
+  // the stored take is adopted verbatim (no fork, no re-save) and Review opens
+  // with the inspector raised for export settings. The param is stripped after
+  // handling so a reload does not re-open the take over the user's actions.
+  const recordingParam = searchParams.get('recording');
+  const recordingParamHandledRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hydrated || !recordingParam) return;
+    if (recordingParamHandledRef.current === recordingParam) return;
+    recordingParamHandledRef.current = recordingParam;
+    router.replace('/studio', { scroll: false });
+    let cancelled = false;
+    (async () => {
+      try {
+        const stored = await getRecording(recordingParam);
+        if (!stored) {
+          showToast('That recording is not on this device. Record or import it here first.');
+          return;
+        }
+        if (cancelled) return;
+        openStoredRecording(stored);
+        setDrawerVisible(true);
+      } catch {
+        showToast('That recording could not be opened from this device.');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [hydrated, recordingParam, openStoredRecording, router, setDrawerVisible, showToast]);
 
   // DC-1 — the attached video's script SNAPSHOT is authoritative for that
   // video. Fires whenever a master attaches (fresh completion, library open,
@@ -1017,10 +1160,6 @@ export default function HomePage() {
       // per-recording allowance and is never banked separately.
       // `result.duration` is ACTIVE capture time (paused seconds excluded),
       // so the budget is charged for what was actually recorded.
-      if (!isCreatorUser && recorder.recordingResult?.duration) {
-        addDailyRecordingSeconds(recorder.recordingResult.duration);
-      }
-
       if (recorder.recordingResult?.blob) {
         // Extract actual video dimensions from the recorded blob
         // Camera track settings can differ from actual MediaRecorder output
@@ -1097,29 +1236,6 @@ export default function HomePage() {
     resetTimer();
   }, [recorder.recordingState, recorder.recordingResult, createMasterRecording, recordingConfig.width, recordingConfig.height, isCreatorUser, setDrawerVisible, resetTimer, scriptStorage.script, showToast]);
 
-  // Free: the teleprompter allowance runs per recording (3 min, capped by the recording
-  // budget). When it runs out mid-take the prompter hides — but the CAMERA KEEPS RECORDING.
-  const teleprompterWarnedRef = useRef(false);
-  const teleprompterLimitNotifiedRef = useRef(false);
-  useEffect(() => {
-    if (isCreatorUser || recorder.recordingState !== 'recording') {
-      teleprompterWarnedRef.current = false;
-      teleprompterLimitNotifiedRef.current = false;
-      return;
-    }
-    if (!teleprompterActiveRef.current || teleprompterSessionCap == null) return;
-    const remaining = getTeleprompterRemainingInSession(teleprompterSessionCap, elapsedSeconds);
-    if (remaining === null) return;
-    if (remaining <= 0) {
-      if (!teleprompterLimitNotifiedRef.current) {
-        teleprompterLimitNotifiedRef.current = true;
-        showToast('Teleprompter limit reached (3 min per recording on Free). Camera recording continues.');
-      }
-    } else if (remaining <= 60 && !teleprompterWarnedRef.current) {
-      teleprompterWarnedRef.current = true;
-      showToast('1 minute of teleprompter left (3 min per recording on Free)');
-    }
-  }, [elapsedSeconds, recorder, showToast, isCreatorUser, teleprompterSessionCap]);
 
   // The teleprompter driver pair, shared by Start, keyboard Resume and the
   // TransportBar Resume (previously three copies — two of which drifted).
@@ -1168,11 +1284,6 @@ export default function HomePage() {
   }, [settings.selectedAudioDevice]);
 
   const handleRecordStart = useCallback(async () => {
-    if (!isCreatorUser && !canRecordToday()) {
-      showToast('Your device-local Free recording allowance is used for today. Come back tomorrow, or upgrade to Creator for unlimited recording.');
-      return;
-    }
-
     recorder.resetRecording();
     resetTimer();
     resetVoiceFollow();
@@ -1430,14 +1541,6 @@ export default function HomePage() {
   //                   (already a pure switch) behaved differently from it.
   //   "New Video"  -> the explicit start-over action, present in BOTH rails.
   //
-  // Both navs now share this one handler, so the same label cannot drift into
-  // meaning two things again. The rail owns its own "New Video" entry
-  // (onNewVideo), which is where the reset belongs: it detaches the take into
-  // the library and never deletes it.
-  const handleCompactNav = useCallback((panel: TabType | 'record' | 'share') => {
-    setActivePanel(panel);
-  }, []);
-
   const isStudio = activePanel === 'studio';
 
   // Capture keeps live teleprompter settings accessible; the inspector itself
@@ -1566,6 +1669,35 @@ export default function HomePage() {
         cancelLabel: 'Keep editing',
       };
 
+  // One top-bar line, one button language: every control here shares the
+  // Header's action-button styling (icon + label, same height/radius), so the
+  // Record screen's top bar reads as a single row instead of mixed widgets.
+  // There is exactly ONE Library — the sidebar's. This screen's recordings
+  // panel is contextual and re-entered from the export flow only.
+  const studioTopBarRight = useMemo(() => (
+    <div className="flex items-center gap-0.5">
+      <a
+        href="/studio/editor"
+        title="Open the project editor"
+        className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-md text-[12px] font-medium text-text-secondary hover:text-text-primary hover:bg-elevated transition-colors min-w-[44px] min-h-[44px] justify-center"
+      >
+        <FilmIcon className="w-3.5 h-3.5" />
+        <span className="hidden sm:inline">Editor</span>
+      </a>
+      <Header
+        embedded
+        hasRecording={!!masterRecordingData}
+        onExport={() => ui.setIsDrawerVisible(true)}
+        onShare={share}
+        onToggleInspector={handleToggleInspector}
+        isInspectorOpen={isReview ? ui.isDrawerVisible : isInspectorOpen}
+        onSignIn={() => { setAuthIntent('login'); ui.handleAuthRequired(); }}
+        userPlan={userPlan}
+        onPricingClick={handlePricingClick}
+      />
+    </div>
+  ), [masterRecordingData, ui, share, handleToggleInspector, isReview, isInspectorOpen, setAuthIntent, userPlan, handlePricingClick]);
+
   return (
     <>
       <WelcomeModal
@@ -1583,45 +1715,35 @@ export default function HomePage() {
           inert as well as visually dimmed: without it the header/nav/main stayed
           focusable and clickable behind the backdrop. The sheet itself renders
           outside this shell, so it is unaffected. */}
-      <div
-        className="studio-shell flex flex-col bg-canvas overflow-hidden"
-        inert={ui.isDrawerVisible || undefined}
-      >
-        <Header
-          hasRecording={isReview && !!masterRecordingData}
-          onExport={() => ui.setIsDrawerVisible(true)}
-          onShare={share}
-          onToggleInspector={handleToggleInspector}
-          isInspectorOpen={isReview ? ui.isDrawerVisible : isInspectorOpen}
-          onSignIn={() => {
-            setAuthIntent('login');
-            ui.handleAuthRequired();
-          }}
-          userPlan={userPlan}
-          onPricingClick={handlePricingClick}
-          compactNav={
-            <CompactNavMenu
-              activePanel={activePanel}
-              onPanelChange={handleCompactNav}
-              onNewVideo={handleNewVideo}
-              onSettingsToggle={handleToggleInspector}
-            />
-          }
-        />
-
-        {/* Compact layouts no longer pin a navigation bar to the bottom of the
-            viewport: those destinations now live behind the hamburger in the
-            app bar above. The row keeps no bottom reservation, so the canvas
-            and the transport reclaim the 3.5rem they used to pay for it. */}
-        <div className="flex-1 min-h-0 flex overflow-hidden">
-          <IconRail
-            activePanel={activePanel}
-            onPanelChange={handleCompactNav}
-            onNewVideo={handleNewVideo}
-            onShowShortcuts={handleShowShortcuts}
-          />
-
-          <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden" role="main">
+      <AppShellFrame inert={ui.isDrawerVisible || !!pendingConfirm}>
+        <StudioTopBarSetter right={studioTopBarRight} />
+        {linkedProject && (
+          <div className="shrink-0 border-b border-border bg-surface-1/95 px-4 py-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 text-xs text-text-secondary">
+              <span className="text-text-muted">Project:</span>{' '}
+              <a href={`/projects/${linkedProject.id}`} className="font-medium text-text-primary hover:text-accent transition-colors">{linkedProject.name}</a>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1">
+<a href={`/projects/${linkedProject.id}`} className="rounded-button border border-border bg-surface-2 px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary transition-colors">Open project</a>
+<a href={`/studio/editor/${linkedProject.id}`} className="rounded-button border border-border bg-accent text-white px-3 py-1.5 text-xs font-medium hover:bg-accent-hover transition-colors">Open in Editor</a>
+</div>
+              <button
+                type="button"
+                onClick={() => void saveMasterToLinkedProject()}
+                disabled={!masterRecordingData || savingToProject}
+                className="rounded-button bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {savingToProject ? 'Saving…' : 'Save recording to project'}
+              </button>
+            </div>
+          </div>
+        )}
+        <div
+          className="flex-1 min-h-0 flex overflow-hidden"
+          inert={ui.isDrawerVisible || undefined}
+        >
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden" role="main">
             <div className={`relative flex-1 min-h-0 flex flex-col overflow-hidden ${isStudio ? '' : 'hidden'}`}>
               {/* Recording-format line: the one pre-record choice that changes
                   what the CAMERA captures. A single quiet line above the
@@ -1743,22 +1865,7 @@ export default function HomePage() {
                   </div>
                 )}
 
-                {teleprompterDisabled && !isScreenShareActive ? (
-                  <div className="absolute inset-0 z-20 flex items-center justify-center p-4">
-                    <div className="flex flex-col items-center gap-3 max-w-sm text-center rounded-xl bg-surface/95 border border-border-default p-5 shadow-2xl">
-                      <span className="text-[12px] font-bold uppercase tracking-wider text-warning">Teleprompter limit reached</span>
-                      <p className="text-[13px] text-text-secondary leading-relaxed">
-                        Free plan includes 3 min of teleprompter per recording. Your recording continues — upgrade to Creator for unlimited teleprompter.
-                      </p>
-                      <button
-                        onClick={handleUpgradeClick}
-                        className="px-4 py-2 rounded-lg bg-accent text-white text-[12px] font-semibold transition-colors hover:bg-accent/90"
-                      >
-                        Upgrade to Creator
-                      </button>
-                    </div>
-                  </div>
-                ) : prompterScript && !isScreenShareActive ? (
+                {prompterScript && !isScreenShareActive ? (
                   <TeleprompterOverlay
                     ref={prompterContainerRef}
                     script={scriptStorage.script}
@@ -1777,6 +1884,17 @@ export default function HomePage() {
                       ? { width: liveCaptureInfo.width, height: liveCaptureInfo.height, frameRate: liveCaptureInfo.frameRate || undefined }
                       : null}
                     backupState={recorder.recordingState === 'countdown' ? 'inactive' : backupState}
+                  />
+                )}
+
+                {/* IA §3.2: the capture-time status line used to unmount the
+                    moment review began, taking the honest recovery reporting
+                    with it. ReviewStatusLine keeps it alive through review —
+                    local recovery state and the cloud-save state together. */}
+                {isReview && masterRecordingData && (
+                  <ReviewStatusLine
+                    backupState={backupState}
+                    projectSaveStatus={projectSaveStatus}
                   />
                 )}
 
@@ -1904,7 +2022,11 @@ export default function HomePage() {
                           {formatTime(masterRecordingData.duration)}
                         </span>
                         <span aria-hidden="true" className="text-[11px] text-text-muted">·</span>
-                        <span className="text-[11px] text-text-muted">Saved in this browser</span>
+                        {/* IA §3.2: honest backup wording. This line only ever
+                            speaks for THIS browser — a cloud save gets its own
+                            status row below, so it can never take credit for
+                            work it did not do. */}
+                        <span className="text-[11px] text-text-muted">{reviewBackupLabel(backupState)}</span>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-center gap-2 lg:flex-col lg:items-stretch">
@@ -1925,7 +2047,7 @@ export default function HomePage() {
                           onClick={handleReviewRetake}
                           aria-label="Retake"
                           aria-describedby="review-retake-note"
-                          className="flex flex-col items-center justify-center min-h-[44px] px-4 rounded-lg bg-white/[0.06] ring-1 ring-white/[0.08] text-text-primary hover:bg-white/[0.1] transition-colors leading-tight"
+                          className="flex flex-col items-center justify-center min-h-[44px] px-4 rounded-lg bg-hover ring-1 ring-ring-faint text-text-primary hover:bg-hover-strongest transition-colors leading-tight"
                         >
                           <span className="text-[13px] font-semibold">Retake</span>
                           <span aria-hidden="true" className="text-[9px] font-normal text-text-muted">
@@ -1957,6 +2079,76 @@ export default function HomePage() {
                       <p id="review-retake-note" className="sr-only">
                         Retake starts a new take. This recording stays in your library.
                       </p>
+
+                      {/* IA §3.2 "project association tail": the take can be
+                          associated with a project right here — not only when
+                          the page was opened with ?project=<id>. Without a
+                          linked project the picker finds or creates one; with
+                          one, the save runs directly. After a save the
+                          persistent status row replaces the old transient
+                          toast and carries Retry upload / Open in Editor. */}
+                      <div className="flex flex-col gap-2 lg:gap-1.5" data-testid="review-project-section">
+                        {!linkedProject && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (session?.user) {
+                                setIsProjectPickerOpen(true);
+                              } else {
+                                // Guests need an account to own the project;
+                                // the standard auth flow returns them here.
+                                setAuthIntent('register');
+                                ui.handleAuthRequired();
+                              }
+                            }}
+                            className="min-h-[40px] px-3 rounded-lg bg-hover ring-1 ring-ring-faint text-[12px] font-medium text-text-primary hover:bg-hover-strongest transition-colors"
+                          >
+                            {session?.user ? 'Save to project…' : 'Sign in to save to a project'}
+                          </button>
+                        )}
+                        {linkedProject && !projectSaveStatus && (
+                          <button
+                            type="button"
+                            onClick={() => void saveMasterToLinkedProject()}
+                            disabled={savingToProject || !masterRecordingData}
+                            className="min-h-[40px] px-3 rounded-lg bg-hover ring-1 ring-ring-faint text-[12px] font-medium text-text-primary hover:bg-hover-strongest disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                          >
+                            {savingToProject ? 'Saving…' : `Save to "${linkedProject.name}"`}
+                          </button>
+                        )}
+                        {projectSaveStatus && (
+                          <div
+                            role="status"
+                            data-testid="project-save-status"
+                            className="rounded-lg border border-border-default bg-surface-2/60 p-2.5"
+                          >
+                            <p className="text-[11px] leading-relaxed text-text-secondary">
+                              {projectSaveStatusLabel(projectSaveStatus)}
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {projectSaveStatusSupportsRetry(projectSaveStatus) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void retryProjectUpload()}
+                                  disabled={retryingUpload}
+                                  className="min-h-[36px] px-2.5 rounded-md border border-border-default bg-elevated text-[11px] font-medium text-text-primary hover:border-border-strong disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                >
+                                  {retryingUpload ? 'Retrying…' : 'Retry upload'}
+                                </button>
+                              )}
+                              {linkedProject && (
+                                <button
+                                  type="button"
+                                  onClick={() => router.push(`/studio/editor/${linkedProject.id}`)}
+                                  className="min-h-[36px] px-2.5 rounded-md bg-accent text-[11px] font-semibold text-white hover:bg-accent/90 transition-colors"
+                                >
+                                  Open in Editor
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
 
                       <PlatformPreviewSwitcher
                         sidebar
@@ -2006,6 +2198,7 @@ export default function HomePage() {
                     !isCreatorUser && isPlatformLockedForUser(id, session?.user?.plan || 'free')
                   }
                   onLockedPlatformClick={handlePlatformUpgradeRequired}
+                  onBack={() => setActivePanel('studio')}
                 />
               </div>
             )}
@@ -2059,7 +2252,7 @@ export default function HomePage() {
                 }
               />
             )}
-          </main>
+          </div>
 
           <div className={isStudio ? '' : 'hidden'}>
             <InspectorPanel
@@ -2076,7 +2269,7 @@ export default function HomePage() {
           showShortcuts={isStudio}
           onShowShortcuts={handleShowShortcuts}
         />
-      </div>
+      </AppShellFrame>
 
       <ExportModal
         isVisible={ui.isDrawerVisible}
@@ -2172,7 +2365,30 @@ export default function HomePage() {
         mode="download"
       />
 
+      {/* IA §3.2: in-studio project association for takes recorded without a
+          ?project= deep link. Choosing (or creating) a project sets the SAME
+          linkedProject state the deep-link path uses, so the banner, save and
+          Open in Editor all activate. The deep-link behavior is untouched. */}
+      <ProjectPickerModal
+        isOpen={isProjectPickerOpen}
+        onClose={() => setIsProjectPickerOpen(false)}
+        onChoose={(project) => {
+          setIsProjectPickerOpen(false);
+          setLinkedProject(project);
+          setProjectSaveStatus(null);
+        }}
+      />
+
       <Toast message={toast?.message ?? null} queueLength={queueLength} />
     </>
+  );
+}
+
+
+export default function StudioPage() {
+  return (
+    <ShellProvider>
+      <StudioWorkspace />
+    </ShellProvider>
   );
 }

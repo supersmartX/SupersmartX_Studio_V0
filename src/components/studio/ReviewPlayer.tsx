@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioIcon, PauseIcon, PlayIcon, ReplayIcon, SpeakerMutedIcon } from '@/components/icons';
 import { formatTime } from '@/utils/format';
+import { Tooltip } from '@/components/ui/Tooltip';
 
 interface ReviewPlayerProps {
   videoUrl: string;
@@ -316,26 +317,18 @@ export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAu
           showBar ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
-        <div className="review-transport flex items-center gap-0.5 rounded-full bg-black/60 px-1 py-1 backdrop-blur-md ring-1 ring-white/[0.08] shadow-md">
-          <button
-            type="button"
-            onClick={togglePlay}
-            aria-label={isPlaying ? 'Pause playback' : 'Play playback'}
-            title={isPlaying ? 'Pause' : 'Play'}
-            className="flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full text-white/85 hover:text-white hover:bg-white/10 transition-colors"
-          >
-            {isPlaying ? <PauseIcon className="w-4 h-4" /> : <PlayIcon className="w-4 h-4" />}
-          </button>
+        <div className="review-transport flex items-center gap-0.5 rounded-full bg-black/60 px-1 py-1 backdrop-blur-md ring-1 ring-ring-faint shadow-md">
+          <Tooltip content={isPlaying ? 'Pause playback' : 'Play playback'} side="bottom">
+            <button type="button" onClick={togglePlay} aria-label={isPlaying ? 'Pause playback' : 'Play playback'} className="flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full text-white/85 hover:text-white hover:bg-white/10 transition-colors">
+              {isPlaying ? <PauseIcon className="w-4 h-4" /> : <PlayIcon className="w-4 h-4" />}
+            </button>
+          </Tooltip>
 
-          <button
-            type="button"
-            onClick={restart}
-            aria-label="Restart playback"
-            title="Restart"
-            className="flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full text-white/70 hover:text-white hover:bg-white/10 transition-colors"
-          >
-            <ReplayIcon className="w-4 h-4" />
-          </button>
+          <Tooltip content="Restart playback" side="bottom">
+            <button type="button" onClick={restart} aria-label="Restart playback" className="flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full text-white/70 hover:text-white hover:bg-white/10 transition-colors">
+              <ReplayIcon className="w-4 h-4" />
+            </button>
+          </Tooltip>
 
           <div className="flex-1 min-w-0 flex items-center h-11 px-1">
             <div
@@ -368,16 +361,11 @@ export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAu
           </span>
 
           {hasAudio && (
-            <button
-              type="button"
-              onClick={toggleMute}
-              aria-label={muted ? 'Unmute review playback' : 'Mute review playback'}
-              aria-pressed={!muted}
-              title={muted ? 'Unmute' : 'Mute'}
-              className="flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors"
-            >
-              {muted ? <SpeakerMutedIcon className="w-4 h-4" /> : <AudioIcon className="w-4 h-4" />}
-            </button>
+            <Tooltip content={muted ? 'Unmute playback' : 'Mute playback'} side="bottom">
+              <button type="button" onClick={toggleMute} aria-label={muted ? 'Unmute review playback' : 'Mute review playback'} aria-pressed={!muted} className="flex items-center justify-center min-w-[44px] min-h-[44px] rounded-full text-white/80 hover:text-white hover:bg-white/10 transition-colors">
+                {muted ? <SpeakerMutedIcon className="w-4 h-4" /> : <AudioIcon className="w-4 h-4" />}
+              </button>
+            </Tooltip>
           )}
         </div>
       </div>

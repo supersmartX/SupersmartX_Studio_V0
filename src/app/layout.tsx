@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter, Instrument_Serif } from 'next/font/google';
 import { AuthProvider } from '@/components/auth/AuthProvider';
+import { ThemeProvider } from '@/components/theme/ThemeProvider';
+import { THEME_BOOT_SCRIPT } from '@/components/theme/theme';
 import { SEO_CONFIG } from '@/lib/seo/config';
 import { JsonLd, organizationSchema, websiteSchema, softwareApplicationSchema } from '@/components/seo/JsonLd';
 import './globals.css';
@@ -29,7 +31,10 @@ export const viewport: Viewport = {
   // for low-vision users, which fails WCAG 2.1 SC 1.4.4 (Resize Text).
   // `width` + `initialScale` already give the correct default framing, and
   // leaving the maximum unset is what lets the browser honour user zoom.
-  themeColor: '#09090B',
+  themeColor: [
+    { media: '(prefers-color-scheme: dark)', color: '#09090B' },
+    { media: '(prefers-color-scheme: light)', color: '#FAFAFA' },
+  ],
 };
 
 export const metadata: Metadata = {
@@ -85,13 +90,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-theme="dark" suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{
             __html: `try{document.querySelectorAll('[fdprocessedid]').forEach(function(e){e.removeAttribute('fdprocessedid')})}catch(e){}`,
           }}
         />
+        {/* Resolve and apply the theme before first paint: no light/dark flash. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
         <JsonLd
           data={[organizationSchema(), websiteSchema(), softwareApplicationSchema()]}
         />
@@ -101,7 +108,9 @@ export default function RootLayout({
         style={{ background: 'var(--color-canvas)', color: 'var(--color-text-primary)' }}
         suppressHydrationWarning
       >
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          <ThemeProvider>{children}</ThemeProvider>
+        </AuthProvider>
       </body>
     </html>
   );

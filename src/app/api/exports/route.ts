@@ -8,6 +8,8 @@ export async function GET() {
     if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     const rows = await listUserExports(session.user.id, 100);
     // The public shape omits userId, matching the previous projection exactly.
+    // projectRefs is the resolved ProjectExportRef → Project join (empty or
+    // absent when the artifact was produced outside a project).
     const exports = rows.map((r) => ({
       id: r.id,
       r2Key: r.r2Key,
@@ -19,6 +21,7 @@ export async function GET() {
       status: r.status,
       createdAt: r.createdAt,
       jobId: r.jobId ?? null,
+      projectRefs: r.projectRefs ?? [],
     }));
     return NextResponse.json({ exports });
   } catch (e) {

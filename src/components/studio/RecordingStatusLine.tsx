@@ -39,7 +39,7 @@ export function RecordingStatusLine({ capture, backupState }: RecordingStatusLin
       role="status"
       aria-live="off"
     >
-      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md ring-1 ring-white/[0.07] text-white/65 text-[10px] font-medium tabular-nums">
+      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md ring-1 ring-ring-faint text-white/65 text-[10px] font-medium tabular-nums">
         <span>
           {capture!.width} × {capture!.height}
           {capture!.frameRate ? ` · ${capture!.frameRate} fps` : ''}

@@ -1,0 +1,743 @@
+'use client';
+
+import { useEffect, useMemo, useRef, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import type { ClipTransform, CompositionClip, CompositionTimeline } from '@/lib/project-compositions';
+import type { MediaAssetWithUrl } from '@/lib/media-assets';
+import {
+  computeDrawRect,
+  drawCaption,
+  drawClipSource,
+  drawTextOverlay,
+  measureCaption,
+  measureTextOverlay,
+  roundRect,
+  type OverlayBounds,
+} from '@/lib/composition-renderer';
+import { DEFAULT_CLIP_TRANSFORM, deriveLayoutTransform, getLayoutSlotCount, getFramingSlots } from '@/lib/editor/timeline-ops';
+import { resolveClipCrop } from '@/lib/editor/framing';
+
+/**
+ * Live preview compositor (IA §3.3 item 2): preview = export.
+ *
+ * Renders ALL clips covering the playhead on a canvas, layered by track
+ * order (bottom track first), applying clip.transform, the timeline
+ * background (solid color or image asset), text overlays and captions —
+ * mirroring renderFrame() in composition-renderer.ts by importing its exact
+ * draw helpers. A hidden <video>/<img> element per active asset is pooled
+ * and released when a clip goes inactive (bounded memory).
+ */
+
+interface PoolEntry {
+  kind: 'video' | 'image';
+  el: HTMLVideoElement | HTMLImageElement;
+  failed: boolean;
+  ready: boolean;
+}
+
+interface ActiveBox {
+  trackId: string;
+  clipId: string;
+  clipLabel: string;
+  boxX: number;
+  boxY: number;
+  boxW: number;
+  boxH: number;
+  /** An EMPTY FRAME: the track has no media at this time. Selectable, not draggable. */
+  empty?: boolean;
+  /** A floating overlay LAYER: dragging its interior moves it (no source pan). */
+  overlay?: boolean;
+  /** 1-based video frame index, drawn as a subtle badge in Directing Mode. */
+  frameIndex?: number;
+}
+
+interface ElementBoundsEntry {
+  id: string;
+  bounds: OverlayBounds;
+}
+
+export interface PreviewCompositorProps {
+  timeline: CompositionTimeline;
+  mediaById: Map<string, MediaAssetWithUrl>;
+  playheadMs: number;
+  playing: boolean;
+  /** Enables direct manipulation (drag to move, corner handle to resize). */
+  framingEnabled: boolean;
+  selectedClipId: string | null;
+  /** The currently selected text overlay / caption (canvas elements). */
+  selectedOverlayId?: string | null;
+  selectedCaptionId?: string | null;
+  /** The currently selected EMPTY frame (track with no media at the playhead). */
+  selectedEmptyTrackId: string | null;
+  /** Centered-layout padding, so empty frames match the applied layout geometry. */
+  framingPadding: number;
+  onSelect: (selection: { trackId: string; clipId: string | null } | null) => void;
+  /** Canvas element selection (text overlays and captions are real layers). */
+  onSelectTextOverlay?: (id: string) => void;
+  onSelectCaption?: (id: string) => void;
+  /** Direct manipulation of text/caption layers on the canvas. */
+  onMoveTextOverlay?: (id: string, patch: { x?: number; y?: number; fontSize?: number }) => void;
+  onMoveCaption?: (id: string, y: number) => void;
+  /** Clicking empty canvas (no frame, layer or element) opens the Add Media action. */
+  onEmptyCanvas?: (point: { x: number; y: number }) => void;
+  /** Called once at the start of an actual transform drag (history batch). */
+  onBeginTransform: () => void;
+  /** Called on every transform drag tick with the next full transform. */
+  onTransform: (trackId: string, clipId: string, next: ClipTransform) => void;
+  /** Drag-and-drop media assignment/replace straight onto a frame. */
+  onDropAsset?: (assetId: string, trackId: string, clipId: string | null) => void;
+  cssWidth: number;
+  cssHeight: number;
+}
+
+function internalDims(aspectW: number, aspectH: number) {
+  const LONG = 1280;
+  if (aspectW >= aspectH) return { w: LONG, h: Math.round((LONG * aspectH) / aspectW) };
+  return { w: Math.round((LONG * aspectW) / aspectH), h: LONG };
+}
+
+function getClipAt(clips: CompositionClip[], timeMs: number): CompositionClip | null {
+  for (let i = clips.length - 1; i >= 0; i--) {
+    const c = clips[i];
+    if (timeMs >= c.startMs && timeMs < c.startMs + c.durationMs) return c;
+  }
+  return null;
+}
+
+type DragMode = 'move' | 'resize';
+
+interface ElementDragState {
+  kind: 'text' | 'caption';
+  id: string;
+  mode: 'move' | 'resize';
+  startPx: number;
+  startPy: number;
+  baseX: number;
+  baseY: number;
+  baseFontSize: number;
+  canvasW: number;
+  canvasH: number;
+  pushed: boolean;
+}
+
+/** Selection chrome shared by text/caption layers (handles only when selected). */
+function drawElementSelection(ctx: CanvasRenderingContext2D, b: OverlayBounds, w: number) {
+  ctx.save();
+  ctx.setLineDash([6, 5]);
+  ctx.strokeStyle = 'rgba(139,92,246,0.95)';
+  ctx.lineWidth = Math.max(1.5, w * 0.0025);
+  ctx.strokeRect(b.x, b.y, b.width, b.height);
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(139,92,246,0.95)';
+  const size = Math.max(8, w * 0.012);
+  for (const [hx, hy] of [
+    [b.x, b.y],
+    [b.x + b.width, b.y],
+    [b.x, b.y + b.height],
+    [b.x + b.width, b.y + b.height],
+  ]) {
+    ctx.fillRect(hx - size / 2, hy - size / 2, size, size);
+  }
+  ctx.restore();
+}
+interface CanvasDragState {
+  trackId: string;
+  clipId: string;
+  mode: DragMode;
+  startPx: number;
+  startPy: number;
+  base: ClipTransform;
+  baseBox: { x: number; y: number; w: number; h: number };
+  canvasW: number;
+  canvasH: number;
+  pushed: boolean;
+}
+
+export function PreviewCompositor({
+  timeline,
+  mediaById,
+  playheadMs,
+  playing,
+  framingEnabled,
+  selectedClipId,
+  selectedOverlayId,
+  selectedCaptionId,
+  selectedEmptyTrackId,
+  framingPadding,
+  onSelect,
+  onSelectTextOverlay,
+  onSelectCaption,
+  onMoveTextOverlay,
+  onMoveCaption,
+  onEmptyCanvas,
+  onBeginTransform,
+  onTransform,
+  onDropAsset,
+  cssWidth,
+  cssHeight,
+}: PreviewCompositorProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const poolHostRef = useRef<HTMLDivElement | null>(null);
+  const poolRef = useRef<Map<string, PoolEntry>>(new Map());
+  const boxesRef = useRef<ActiveBox[]>([]);
+  const textBoxesRef = useRef<ElementBoundsEntry[]>([]);
+  const captionBoxesRef = useRef<ElementBoundsEntry[]>([]);
+  const dragRef = useRef<CanvasDragState | null>(null);
+  const elementDragRef = useRef<ElementDragState | null>(null);
+
+  const dims = useMemo(() => {
+    const parts = timeline.aspectRatio.split(':');
+    return { w: Number(parts[0]) || 16, h: Number(parts[1]) || 9 };
+  }, [timeline.aspectRatio]);
+  const internal = useMemo(() => internalDims(dims.w, dims.h), [dims]);
+
+  // Latest props for the always-on rAF draw loop.
+  const latest = useRef({ timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingPadding });
+  latest.current = { timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingPadding };
+
+  // Assets needed right now: every non-audio clip covering the playhead plus
+  // the optional background asset.
+  const neededSignature = useMemo(() => {
+    const ids: string[] = [];
+    for (const track of [...timeline.tracks].sort((a, b) => a.order - b.order)) {
+      if (track.kind === 'audio') continue;
+      const clip = getClipAt(track.clips, playheadMs);
+      if (clip) ids.push(clip.mediaAssetId);
+    }
+    if (timeline.backgroundMediaAssetId) ids.push(timeline.backgroundMediaAssetId);
+    return Array.from(new Set(ids)).sort().join('|');
+  }, [timeline, playheadMs]);
+
+  // Keep the element pool in sync with the needed assets: create missing
+  // entries, release inactive ones (pause + drop src) to bound memory.
+  useEffect(() => {
+    const pool = poolRef.current;
+    const host = poolHostRef.current;
+    const needed = new Set(neededSignature ? neededSignature.split('|') : []);
+    for (const [id, entry] of Array.from(pool.entries())) {
+      if (needed.has(id)) continue;
+      pool.delete(id);
+      if (entry.kind === 'video') {
+        const v = entry.el as HTMLVideoElement | null;
+        if (!v) continue; // placeholder entry for missing media — nothing to release
+        try { v.pause(); } catch { /* ignore */ }
+        v.removeAttribute('src');
+        try { v.load(); } catch { /* ignore */ }
+        v.remove();
+      }
+    }
+    for (const id of needed) {
+      if (pool.has(id)) continue;
+      const asset = mediaById.get(id);
+      if (!asset?.signedUrl) { pool.set(id, { kind: 'video', el: null as unknown as HTMLVideoElement, failed: true, ready: false }); continue; }
+      if (asset.type === 'image') {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        const entry: PoolEntry = { kind: 'image', el: img, failed: false, ready: false };
+        img.onload = () => { entry.ready = true; };
+        img.onerror = () => { entry.failed = true; };
+        img.src = asset.signedUrl;
+        pool.set(id, entry);
+      } else {
+        const v = document.createElement('video');
+        v.crossOrigin = 'anonymous';
+        v.preload = 'auto';
+        v.muted = false;
+        v.playsInline = true;
+        v.setAttribute('data-preview-pool', id);
+        const entry: PoolEntry = { kind: 'video', el: v, failed: false, ready: false };
+        v.addEventListener('loadeddata', () => { entry.ready = true; }, { once: true });
+        v.addEventListener('error', () => { entry.failed = true; });
+        v.src = asset.signedUrl;
+        if (host) host.appendChild(v);
+        pool.set(id, entry);
+      }
+    }
+  }, [neededSignature, mediaById]);
+
+  // Release everything on unmount.
+  useEffect(() => {
+    const pool = poolRef.current;
+    return () => {
+      for (const entry of pool.values()) {
+        if (entry.kind === 'video') {
+          const v = entry.el as HTMLVideoElement | null;
+          if (!v) continue; // placeholder entry for missing media — nothing to release
+          try { v.pause(); } catch { /* ignore */ }
+          v.removeAttribute('src');
+          try { v.load(); } catch { /* ignore */ }
+          v.remove();
+        }
+      }
+      pool.clear();
+    };
+  }, []);
+
+  // Always-on rAF draw loop: mirrors renderFrame() from composition-renderer.
+  useEffect(() => {
+    let raf = 0;
+    const draw = () => {
+      raf = requestAnimationFrame(draw);
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const { timeline: tl, mediaById: byId, playheadMs: timeMs, playing: isPlaying } = latest.current;
+      const w = canvas.width;
+      const h = canvas.height;
+      const pool = poolRef.current;
+      const boxes: ActiveBox[] = [];
+
+      ctx.save();
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = tl.background || '#000000';
+      ctx.fillRect(0, 0, w, h);
+
+      // Background media
+      if (tl.backgroundMediaAssetId) {
+        const bgAsset = byId.get(tl.backgroundMediaAssetId);
+        const entry = bgAsset ? pool.get(bgAsset.id) : undefined;
+        if (entry && !entry.failed && entry.kind === 'image' && entry.ready) {
+          const img = entry.el as HTMLImageElement;
+          const r = computeDrawRect(img.naturalWidth || 1, img.naturalHeight || 1, w, h, { x: 0, y: 0, width: 1, height: 1, scale: 1, opacity: 1, fit: tl.backgroundFit || 'cover' });
+          ctx.globalAlpha = r.opacity;
+          ctx.drawImage(img, r.drawX, r.drawY, r.drawW, r.drawH);
+          ctx.globalAlpha = 1;
+        } else if (entry && !entry.failed && entry.kind === 'video' && (entry.el as HTMLVideoElement).readyState >= 2) {
+          const v = entry.el as HTMLVideoElement;
+          const srcSec = (timeMs / 1000) % Math.max(0.1, Number.isFinite(v.duration) ? v.duration : 0.1);
+          if (Math.abs(v.currentTime - srcSec) > 0.35) { try { v.currentTime = srcSec; } catch { /* ignore */ } }
+          const r = computeDrawRect(v.videoWidth || w, v.videoHeight || h, w, h, { x: 0, y: 0, width: 1, height: 1, scale: 1, opacity: 1, fit: tl.backgroundFit || 'cover' });
+          ctx.drawImage(v, r.drawX, r.drawY, r.drawW, r.drawH);
+        }
+      }
+
+      // Tracks bottom-first
+      const tracks = [...tl.tracks].sort((a, b) => a.order - b.order);
+      for (const track of tracks) {
+        if (track.kind === 'audio') continue;
+        const clip = getClipAt(track.clips, timeMs);
+        if (!clip) continue;
+        // Hidden layers stay in the project (and in the inspector) but do not
+        // render — in preview or export.
+        if (clip.hidden) continue;
+        const entry = pool.get(clip.mediaAssetId);
+
+        if (!entry || entry.failed || !entry.ready) {
+          // Missing / unsigned / not-yet-loaded media: placeholder tile.
+          const r = computeDrawRect(16, 9, w, h, clip.transform);
+          ctx.save();
+          ctx.setLineDash([8, 6]);
+          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+          ctx.lineWidth = 2;
+          roundRect(ctx, r.boxX + 4, r.boxY + 4, Math.max(10, r.boxW - 8), Math.max(10, r.boxH - 8), 8);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(255,255,255,0.7)';
+          ctx.font = `500 ${Math.max(12, Math.round(h * 0.03))}px Inter, system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const asset = byId.get(clip.mediaAssetId);
+          ctx.fillText(entry?.failed ? 'Media unavailable' : (asset?.name || 'Loading…'), r.boxX + r.boxW / 2, r.boxY + r.boxH / 2, r.boxW * 0.9);
+          ctx.restore();
+          // The frame itself stays selectable even while its media is
+          // missing — the inspector must not dead-end on a failed asset.
+          boxes.push({
+            trackId: track.id,
+            clipId: clip.id,
+            clipLabel: clip.label || '',
+            boxX: r.boxX,
+            boxY: r.boxY,
+            boxW: r.boxW,
+            boxH: r.boxH,
+            overlay: track.kind === 'overlay',
+          });
+          continue;
+        }
+
+        const clipLocalMs = timeMs - clip.startMs;
+        const sourceSec = (clip.trimInMs + clipLocalMs * Math.max(0.1, clip.speed || 1)) / 1000;
+
+        let transitionAlpha = 1;
+        const tIn = clip.transitionIn;
+        if (tIn && tIn.type !== 'cut' && tIn.durationMs > 0) {
+          const tProgress = clipLocalMs / tIn.durationMs;
+          if (tProgress >= 0 && tProgress < 1) transitionAlpha = tProgress;
+        }
+
+        let srcW = 1;
+        let srcH = 1;
+        let el: CanvasImageSource;
+        if (entry.kind === 'image') {
+          const img = entry.el as HTMLImageElement;
+          srcW = img.naturalWidth || 1;
+          srcH = img.naturalHeight || 1;
+          el = img;
+        } else {
+          const v = entry.el as HTMLVideoElement;
+          // Sync: while playing, correct large drift; while paused, seek precisely.
+          if (isPlaying) {
+            v.playbackRate = Math.max(0.1, clip.speed || 1);
+            v.volume = Math.min(1, Math.max(0, clip.volume ?? 1));
+            v.muted = track.muted || (clip.volume ?? 1) === 0;
+            if (v.paused) {
+              try { v.currentTime = sourceSec; } catch { /* ignore */ }
+              void v.play().catch(() => { /* autoplay rejection is fine while paused-seek covers it */ });
+            } else if (Math.abs(v.currentTime - sourceSec) > 0.35) {
+              try { v.currentTime = sourceSec; } catch { /* ignore */ }
+            }
+          } else {
+            if (!v.paused) v.pause();
+            if (Math.abs(v.currentTime - sourceSec) > 0.03) { try { v.currentTime = sourceSec; } catch { /* ignore */ } }
+          }
+          if (v.readyState < 2) continue;
+          srcW = v.videoWidth || w;
+          srcH = v.videoHeight || h;
+          el = v;
+        }
+
+        // Persisted source selection and output geometry are resolved by the
+        // same composition helper used by the MP4 renderer.
+        const r = drawClipSource(
+          ctx,
+          el,
+          srcW,
+          srcH,
+          w,
+          h,
+          clip.transform,
+          resolveClipCrop(clip, clipLocalMs),
+          transitionAlpha,
+          clip.webcam,
+        );
+
+        const isOverlay = track.kind === 'overlay';
+        if (framingEnabled && latest.current.selectedClipId === clip.id) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(139,92,246,0.95)';
+          ctx.lineWidth = Math.max(2, w * 0.003);
+          ctx.strokeRect(r.boxX, r.boxY, r.boxW, r.boxH);
+          const hs = Math.max(10, w * 0.016);
+          ctx.fillStyle = 'rgba(139,92,246,0.95)';
+          ctx.fillRect(r.boxX + r.boxW - hs, r.boxY + r.boxH - hs, hs, hs);
+          ctx.restore();
+        }
+        const frameIndex = isOverlay
+          ? 0
+          : tl.tracks.filter((t) => t.kind === 'video').findIndex((t) => t.id === track.id) + 1;
+        if (framingEnabled && !isOverlay && frameIndex > 0) {
+          // A quiet frame badge: identifies Frame 1/2/3 without a permanent
+          // chrome that would compete with the composition.
+          const badge = Math.max(16, Math.round(w * 0.026));
+          ctx.save();
+          ctx.fillStyle = 'rgba(0,0,0,0.55)';
+          roundRect(ctx, r.boxX + badge * 0.4, r.boxY + badge * 0.4, badge, badge, badge * 0.3);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.font = `600 ${Math.round(badge * 0.55)}px Inter, system-ui, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(frameIndex), r.boxX + badge * 0.9, r.boxY + badge * 0.95);
+          ctx.restore();
+        }
+        // All active clip boxes are tracked so a click can select any of them.
+        boxes.push({
+          trackId: track.id,
+          clipId: clip.id,
+          clipLabel: clip.label || '',
+          boxX: r.boxX,
+          boxY: r.boxY,
+          boxW: r.boxW,
+          boxH: r.boxH,
+          overlay: isOverlay,
+          frameIndex,
+        });
+      }
+
+      // EMPTY FRAMES: video tracks without media at the playhead still render
+      // as their layout slot — a real, selectable frame region. Only slots the
+      // layout actually defines are drawn (a stray empty track beyond the
+      // layout's slot count is not a frame of this layout).
+      const layout = tl.framingLayout ?? 'solo';
+      const slotCount = getLayoutSlotCount(layout);
+      const slots = getFramingSlots(tl, timeMs);
+      slots.forEach((slot, index) => {
+        if (slot.clip) return; // occupied frames were drawn in the track loop
+        if (index >= slotCount) return;
+        const t = deriveLayoutTransform(layout, index, latest.current.framingPadding, tl.aspectRatio);
+        const r = computeDrawRect(16, 9, w, h, { ...DEFAULT_CLIP_TRANSFORM, ...t });
+        const isSelected = latest.current.selectedEmptyTrackId === slot.trackId;
+        ctx.save();
+        ctx.setLineDash([10, 7]);
+        ctx.strokeStyle = isSelected ? 'rgba(139,92,246,0.95)' : 'rgba(255,255,255,0.3)';
+        ctx.lineWidth = Math.max(2, w * 0.003);
+        roundRect(ctx, r.boxX + 6, r.boxY + 6, Math.max(10, r.boxW - 12), Math.max(10, r.boxH - 12), 10);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = isSelected ? 'rgba(139,92,246,0.95)' : 'rgba(255,255,255,0.55)';
+        ctx.font = `500 ${Math.max(12, Math.round(h * 0.028))}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('+ Add media', r.boxX + r.boxW / 2, r.boxY + r.boxH / 2, r.boxW * 0.9);
+        ctx.restore();
+        boxes.push({ trackId: slot.trackId, clipId: '', clipLabel: '', boxX: r.boxX, boxY: r.boxY, boxW: r.boxW, boxH: r.boxH, empty: true, frameIndex: index + 1 });
+      });
+
+      boxesRef.current = boxes;
+
+      // Text overlays then captions (same order as export). Their measured
+      // bounds drive canvas hit-testing, so clicking selects exactly what is
+      // painted and the selection outline follows the element.
+      const textEntries: ElementBoundsEntry[] = [];
+      for (const overlay of tl.textOverlays || []) {
+        if (timeMs >= overlay.startMs && timeMs < overlay.endMs) {
+          drawTextOverlay(ctx, overlay, w, h);
+          const bounds = measureTextOverlay(ctx, overlay, w, h);
+          textEntries.push({ id: overlay.id, bounds });
+          if (framingEnabled && latest.current.selectedOverlayId === overlay.id) drawElementSelection(ctx, bounds, w);
+        }
+      }
+      textBoxesRef.current = textEntries;
+
+      const captionEntries: ElementBoundsEntry[] = [];
+      for (const caption of tl.captions || []) {
+        if (timeMs >= caption.startMs && timeMs < caption.endMs) {
+          drawCaption(ctx, caption, w, h);
+          const bounds = measureCaption(ctx, caption, w, h);
+          captionEntries.push({ id: caption.id, bounds });
+          if (framingEnabled && latest.current.selectedCaptionId === caption.id) drawElementSelection(ctx, bounds, w);
+        }
+      }
+      captionBoxesRef.current = captionEntries;
+
+      ctx.restore();
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [framingEnabled]);
+
+  const toCanvasPx = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width,
+      y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height,
+    };
+  };
+
+  const onCanvasPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!framingEnabled) return;
+    const p = toCanvasPx(e);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const handle = Math.max(14, canvas.width * 0.022);
+
+    // 1) Text and caption layers are the topmost canvas elements: clicking
+    //    one selects it and starts a direct move/resize gesture.
+    const hitBounds = (entries: ElementBoundsEntry[]) =>
+      [...entries].reverse().find(
+        (entry) =>
+          p.x >= entry.bounds.x && p.x <= entry.bounds.x + entry.bounds.width &&
+          p.y >= entry.bounds.y && p.y <= entry.bounds.y + entry.bounds.height,
+      ) ?? null;
+
+    const textHit = hitBounds(textBoxesRef.current);
+    const textOverlay = textHit ? (timeline.textOverlays ?? []).find((o) => o.id === textHit.id) : null;
+    if (textHit && textOverlay && onMoveTextOverlay) {
+      const onResize = p.x >= textHit.bounds.x + textHit.bounds.width - handle * 1.6
+        && p.y >= textHit.bounds.y + textHit.bounds.height - handle * 1.6;
+      onSelect(null);
+      onSelectTextOverlay?.(textOverlay.id);
+      elementDragRef.current = {
+        kind: 'text',
+        id: textOverlay.id,
+        mode: onResize ? 'resize' : 'move',
+        startPx: p.x,
+        startPy: p.y,
+        baseX: textOverlay.x,
+        baseY: textOverlay.y,
+        baseFontSize: textOverlay.fontSize,
+        canvasW: canvas.width,
+        canvasH: canvas.height,
+        pushed: false,
+      };
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      return;
+    }
+
+    const captionHit = hitBounds(captionBoxesRef.current);
+    const caption = captionHit ? (timeline.captions ?? []).find((c) => c.id === captionHit.id) : null;
+    if (captionHit && caption && onMoveCaption) {
+      onSelect(null);
+      onSelectCaption?.(caption.id);
+      elementDragRef.current = {
+        kind: 'caption',
+        id: caption.id,
+        mode: 'move',
+        startPx: p.x,
+        startPy: p.y,
+        baseX: 0,
+        baseY: caption.style?.y ?? 0.85,
+        baseFontSize: caption.style?.fontSize ?? 0,
+        canvasW: canvas.width,
+        canvasH: canvas.height,
+        pushed: false,
+      };
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      return;
+    }
+
+    // 2) Frames and floating layers.
+    // Topmost first: boxes were collected in draw order (bottom track first).
+    const boxes = [...boxesRef.current].reverse();
+    const handleSize = Math.max(14, canvas.width * 0.022);
+    let hit: { box: ActiveBox; mode: DragMode } | null = null;
+    for (const b of boxes) {
+      const inside = p.x >= b.boxX && p.x <= b.boxX + b.boxW && p.y >= b.boxY && p.y <= b.boxY + b.boxH;
+      if (!inside) continue;
+      const onHandle = p.x >= b.boxX + b.boxW - handleSize && p.y >= b.boxY + b.boxH - handleSize;
+      // Frame regions are selectable but fixed. Floating overlay layers use
+      // the same hit boxes and remain directly movable.
+      if (onHandle) hit = { box: b, mode: 'resize' };
+      else hit = { box: b, mode: 'move' };
+      break;
+    }
+    if (!hit) {
+      onSelect(null);
+      // Clicking empty canvas area: offer the Add Media action for exactly
+      // where the user clicked (normalized canvas coordinates).
+      onEmptyCanvas?.({ x: p.x / Math.max(1, canvas.width), y: p.y / Math.max(1, canvas.height) });
+      return;
+    }
+    onSelect({ trackId: hit.box.trackId, clipId: hit.box.empty ? null : hit.box.clipId });
+    // Empty frame regions have no transform to move yet. Occupied frames and
+    // floating layers both use the same transform gesture; frame dragging is
+    // optional and preserves the selected frame's resize/position controls.
+    if (hit.box.empty) return;
+    const clip = timeline.tracks.find((t) => t.id === hit!.box.trackId)?.clips.find((c) => c.id === hit!.box.clipId);
+    dragRef.current = {
+      trackId: hit.box.trackId,
+      clipId: hit.box.clipId,
+      mode: hit.mode,
+      startPx: p.x,
+      startPy: p.y,
+      base: clip?.transform ?? { ...DEFAULT_CLIP_TRANSFORM },
+      baseBox: { x: hit.box.boxX, y: hit.box.boxY, w: hit.box.boxW, h: hit.box.boxH },
+      canvasW: canvas.width,
+      canvasH: canvas.height,
+      pushed: false,
+    };
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  };
+
+  const onCanvasPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const elementDrag = elementDragRef.current;
+    if (elementDrag) {
+      const p = toCanvasPx(e);
+      const dx = p.x - elementDrag.startPx;
+      const dy = p.y - elementDrag.startPy;
+      if (!elementDrag.pushed) {
+        if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+        elementDrag.pushed = true;
+        onBeginTransform();
+      }
+      const ratioX = dx / Math.max(1, elementDrag.canvasW);
+      const ratioY = dy / Math.max(1, elementDrag.canvasH);
+      if (elementDrag.kind === 'text') {
+        if (elementDrag.mode === 'resize') {
+          onMoveTextOverlay?.(elementDrag.id, { fontSize: Math.max(8, Math.min(240, elementDrag.baseFontSize + (dx + dy) * 0.35)) });
+        } else {
+          onMoveTextOverlay?.(elementDrag.id, {
+            x: Math.max(0, Math.min(1, elementDrag.baseX + ratioX)),
+            y: Math.max(0, Math.min(1, elementDrag.baseY + ratioY)),
+          });
+        }
+      } else {
+        onMoveCaption?.(elementDrag.id, Math.max(0.02, Math.min(0.98, elementDrag.baseY + ratioY)));
+      }
+      return;
+    }
+    const drag = dragRef.current;
+    if (!drag) return;
+    const p = toCanvasPx(e);
+    const dx = p.x - drag.startPx;
+    const dy = p.y - drag.startPy;
+    if (!drag.pushed) {
+      if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+      drag.pushed = true;
+      onBeginTransform();
+    }
+    const halfW = drag.canvasW / 2;
+    const halfH = drag.canvasH / 2;
+    if (drag.mode === 'move') {
+      const cx = drag.baseBox.x + drag.baseBox.w / 2 + dx;
+      const cy = drag.baseBox.y + drag.baseBox.h / 2 + dy;
+      onTransform(drag.trackId, drag.clipId, {
+        ...drag.base,
+        x: Math.max(-1, Math.min(1, (cx - halfW) / halfW)),
+        y: Math.max(-1, Math.min(1, (cy - halfH) / halfH)),
+      });
+    } else {
+      const minW = drag.canvasW * 0.05;
+      const minH = drag.canvasH * 0.05;
+      const newW = Math.max(minW, Math.min(drag.canvasW * 2, drag.baseBox.w + dx));
+      const newH = Math.max(minH, Math.min(drag.canvasH * 2, drag.baseBox.h + dy));
+      const cx = drag.baseBox.x + newW / 2;
+      const cy = drag.baseBox.y + newH / 2;
+      onTransform(drag.trackId, drag.clipId, {
+        ...drag.base,
+        x: Math.max(-1, Math.min(1, (cx - halfW) / halfW)),
+        y: Math.max(-1, Math.min(1, (cy - halfH) / halfH)),
+        width: Math.max(0.05, Math.min(2, newW / drag.canvasW)),
+        height: Math.max(0.05, Math.min(2, newH / drag.canvasH)),
+      });
+    }
+  };
+
+  const onCanvasPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (dragRef.current || elementDragRef.current) {
+      dragRef.current = null;
+      elementDragRef.current = null;
+      try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    }
+  };
+
+  // Drag-and-drop media assignment: drop an asset directly onto a frame —
+  // empty frames get media, occupied frames are replaced in place.
+  const isMediaDrag = (e: ReactDragEvent<HTMLCanvasElement>) =>
+    Array.from(e.dataTransfer.types || []).includes('application/x-sxs-media-asset');
+
+  const onCanvasDragOver = (e: ReactDragEvent<HTMLCanvasElement>) => {
+    if (onDropAsset && isMediaDrag(e)) e.preventDefault();
+  };
+
+  const onCanvasDrop = (e: ReactDragEvent<HTMLCanvasElement>) => {
+    if (!onDropAsset || !isMediaDrag(e)) return;
+    e.preventDefault();
+    const assetId = e.dataTransfer.getData('application/x-sxs-media-asset');
+    if (!assetId) return;
+    const p = toCanvasPx(e as unknown as ReactPointerEvent<HTMLCanvasElement>);
+    const boxes = [...boxesRef.current].reverse();
+    const box = boxes.find((b) => p.x >= b.boxX && p.x <= b.boxX + b.boxW && p.y >= b.boxY && p.y <= b.boxY + b.boxH);
+    if (box) onDropAsset(assetId, box.trackId, box.empty ? null : box.clipId);
+  };
+
+  return (
+    <>
+      <canvas
+        ref={canvasRef}
+        width={internal.w}
+        height={internal.h}
+        style={{ width: cssWidth, height: cssHeight, touchAction: 'none' }}
+        className={`block bg-black ${framingEnabled ? 'cursor-default' : ''}`}
+        data-testid="preview-compositor"
+        onPointerDown={onCanvasPointerDown}
+        onPointerMove={onCanvasPointerMove}
+        onPointerUp={onCanvasPointerUp}
+        onDragOver={onCanvasDragOver}
+        onDrop={onCanvasDrop}
+      />
+      <div ref={poolHostRef} className="hidden" aria-hidden="true" />
+    </>
+  );
+}

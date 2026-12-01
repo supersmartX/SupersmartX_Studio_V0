@@ -40,6 +40,10 @@ export function isPaddleCheckoutEnabled(): boolean {
   const environment = getPaddleEnvironment();
   if (!environment) return false;
   if (environment !== 'live') return true;
+  // Environment guard: a Preview deployment must never open live checkout,
+  // even if production env vars were copied into the preview environment by
+  // mistake. Live money can only ever move on a production deployment.
+  if (process.env.VERCEL_ENV === 'preview') return false;
   // Operator kill switch for live checkout. Sandbox checkout only needs an
   // environment to be selected.
   return process.env.PADDLE_LIVE_CHECKOUT_DISABLED?.trim().toLowerCase() !== 'true';

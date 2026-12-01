@@ -63,7 +63,7 @@ export function WelcomeModal({
   return (
     <div className={`fixed inset-0 z-onboard isolate flex items-center justify-center p-4 ${isClosing ? 'pointer-events-none' : ''}`} role="dialog" aria-modal="true" aria-label="Welcome" {...swipeHandlers}>
       <div
-        className={`absolute inset-0 bg-black/95 backdrop-blur-xl ${isClosing ? 'animate-fade-out' : 'animate-fade-in'}`}
+        className={`absolute inset-0 bg-canvas/80 backdrop-blur-xl ${isClosing ? 'animate-fade-out' : 'animate-fade-in'}`}
         onClick={closeModal}
       />
 
@@ -71,42 +71,42 @@ export function WelcomeModal({
           control stays pinned at the panel's top edge on short screens. Without
           the cap the panel grew past a 375×812 / 390×844 viewport and the Close
           button landed at a negative Y — unreachable. */}
-      <div ref={panelRef} className={`relative w-full max-w-xl bg-surface border border-border-default rounded-xl shadow-2xl max-h-[calc(100dvh-2rem)] flex flex-col ${isClosing ? 'animate-scale-out' : 'animate-scale-in'} overflow-hidden`}>
+      <div ref={panelRef} className={`relative w-full max-w-2xl bg-surface border border-border-default rounded-2xl shadow-2xl shadow-accent/10 max-h-[calc(100dvh-2rem)] flex flex-col ${isClosing ? 'animate-scale-out' : 'animate-scale-in'} overflow-hidden`}>
         <button
           onClick={closeModal}
-          className="absolute top-3 right-3 p-2.5 rounded-md bg-surface/80 backdrop-blur-sm text-text-muted hover:text-text-secondary hover:bg-elevated transition-colors z-10 min-w-[44px] min-h-[44px] flex items-center justify-center"
+          className="absolute top-4 right-4 p-2.5 rounded-xl bg-hover text-text-muted hover:text-text-primary hover:bg-hover-strong transition-colors z-10 min-w-[44px] min-h-[44px] flex items-center justify-center"
           aria-label="Close"
         >
           <CloseIcon className="w-4 h-4" />
         </button>
 
         <div data-welcome-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="relative px-5 sm:px-8 pt-10 pb-6 text-center">
-          <div className="absolute -top-16 -left-16 w-48 h-48 bg-accent/5 rounded-full blur-3xl pointer-events-none" />
+        <div className="relative px-5 sm:px-10 pt-8 pb-7 text-center">
+          <div className="absolute -top-24 -left-20 w-64 h-64 bg-accent/10 rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -bottom-24 -right-20 w-56 h-56 bg-accent/5 rounded-full blur-3xl pointer-events-none" />
 
-          <div className="w-16 h-16 mx-auto mb-5">
+          <div className="relative w-14 h-14 mx-auto mb-4 rounded-2xl border border-accent/20 bg-accent/10 p-2 shadow-lg shadow-accent/10">
             <img
               src="/brand/studio/logo/primary/studio-mark-approved-1024.png"
               alt="SupersmartX Logo"
-              className="w-full h-full object-contain drop-shadow-[0_0_15px_rgba(124,58,237,0.3)]"
+              className="w-full h-full object-contain"
             />
           </div>
 
           {/* Focus lands here when the CTA is below the fold (short viewport).
               It is a reading target, not a control, so it takes no focus ring
               (see globals.css) — the controls below keep theirs. */}
-          <h1 data-welcome-heading tabIndex={-1} className="text-xl font-bold text-text-primary mb-2">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-accent-text">SupersmartX Studio</p>
+          <h1 data-welcome-heading tabIndex={-1} className="text-2xl font-bold tracking-tight text-text-primary mb-2 sm:text-3xl">
             Welcome to{' '}
-            <span className="text-accent">SUPERSMARTX</span>{' '}
-            Studio
+            <span className="text-accent-text">your studio</span>
           </h1>
-          <p className="text-[13px] text-text-secondary max-w-sm mx-auto leading-relaxed">
-            Read naturally, maintain better eye contact, and record professional
-            videos from your browser.
+          <p className="text-sm text-text-secondary max-w-lg mx-auto leading-relaxed">
+            Record naturally, stay on script, and create polished videos from your browser.
           </p>
         </div>
 
-        <div className="px-5 sm:px-8 pb-6">
+        <div className="px-5 sm:px-10 pb-7">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
               {
@@ -140,9 +140,9 @@ export function WelcomeModal({
             ].map((feature) => (
               <div
                 key={feature.title}
-                className="p-3 bg-elevated border border-border-subtle rounded-lg flex flex-col gap-2"
+                className="group p-4 bg-elevated border border-border-subtle rounded-xl flex flex-col gap-3 transition-colors hover:border-accent/30 hover:bg-hover"
               >
-                <div className="w-8 h-8 rounded-md bg-accent/10 text-accent flex items-center justify-center">
+                <div className="w-9 h-9 rounded-lg bg-accent/10 text-accent-text flex items-center justify-center">
                   {feature.icon}
                 </div>
                 <div className="flex flex-col gap-0.5">
@@ -158,7 +158,7 @@ export function WelcomeModal({
           </div>
         </div>
 
-        <div className="px-5 sm:px-8 pb-8 flex flex-col gap-3">
+        <div className="px-5 sm:px-10 pb-8 flex flex-col gap-3">
           <Button
             variant="primary"
             size="lg"
@@ -169,7 +169,7 @@ export function WelcomeModal({
           </Button>
           <button
             onClick={closeModal}
-            className="w-full py-2.5 min-h-[44px] text-[13px] text-text-secondary hover:text-text-primary font-medium transition-colors active:scale-[0.98]"
+            className="w-full min-h-[44px] rounded-lg border border-border-default bg-elevated px-4 py-2.5 text-[13px] text-text-secondary hover:border-border-strong hover:text-text-primary font-medium transition-colors active:scale-[0.98]"
           >
             Explore Studio
           </button>

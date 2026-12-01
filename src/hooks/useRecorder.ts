@@ -10,6 +10,7 @@ import {
 import { readTrackCaptureInfo, readTrackCaptureMetadata, readTrackCaptureCapabilities } from '@/lib/recording/capture-constraints';
 import { getBestRecordingProfile, profileForActualCapture } from '@/lib/recording-profiles';
 import { inspectRecordedContainer, recordRecordingDiagnostic } from '@/lib/recording/diagnostics';
+import { DEFAULT_SOURCE_DIMENSIONS, DEFAULT_EXPORT_FPS } from '@/config/composition-presets';
 import type { RecordingRecoverySink } from '@/lib/recording/recovery';
 
 interface RecordingResult {
@@ -415,9 +416,9 @@ export function useRecorder(stream: MediaStream | null) {
           const buildMetadata = (blob: Blob, duration: number): RecordingMetadata => ({
             profileId: profile.id,
             actualProfileId: actualProfile.id,
-            requestedWidth: 1920,
-            requestedHeight: 1080,
-            requestedFps: 30,
+            requestedWidth: DEFAULT_SOURCE_DIMENSIONS.width,
+            requestedHeight: DEFAULT_SOURCE_DIMENSIONS.height,
+            requestedFps: DEFAULT_EXPORT_FPS,
             actualWidth: captureMetadata?.width ?? null,
             actualHeight: captureMetadata?.height ?? null,
             actualFps: captureMetadata?.frameRate || null,
@@ -557,9 +558,9 @@ export function useRecorder(stream: MediaStream | null) {
             actualAudioBitrate: Number.isFinite(recorder.audioBitsPerSecond) ? recorder.audioBitsPerSecond : null,
             profileId: profile.id,
             actualProfileId: actualProfile.id,
-            requestedWidth: 1920,
-            requestedHeight: 1080,
-            requestedFps: 30,
+            requestedWidth: DEFAULT_SOURCE_DIMENSIONS.width,
+            requestedHeight: DEFAULT_SOURCE_DIMENSIONS.height,
+            requestedFps: DEFAULT_EXPORT_FPS,
             actualWidth: captureMetadata?.width ?? null,
             actualHeight: captureMetadata?.height ?? null,
             actualFps: captureMetadata?.frameRate || null,

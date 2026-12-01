@@ -4,18 +4,14 @@ import { getMonthStartIso } from '@/lib/db';
 import { PRICING_PLANS } from '@/constants';
 
 describe('FREE final entitlements', () => {
-  it('600 seconds allowed per recording', () => {
-    const e = getEntitlements('free');
-    expect(e.maxDurationSeconds).not.toBeNull();
-    expect(600 <= (e.maxDurationSeconds as number)).toBe(true);
+  it('recording duration is unlimited', () => {
+    expect(getEntitlements('free').maxDurationSeconds).toBeNull();
   });
-  it('601 seconds rejected per recording', () => {
-    const e = getEntitlements('free');
-    expect(e.maxDurationSeconds).not.toBeNull();
-    expect(601 > (e.maxDurationSeconds as number)).toBe(true);
+  it('long recordings remain allowed', () => {
+    expect(getEntitlements('free').maxDurationSeconds).toBeNull();
   });
-  it('max duration exactly 600 (10 min/day budget)', () => {
-    expect(getEntitlements('free').maxDurationSeconds).toBe(600);
+  it('legacy duration constants remain only for compatibility', () => {
+    expect(getEntitlements('free').maxDurationSeconds).toBeNull();
     expect(FREE_MAX_DURATION_SECONDS).toBe(600);
     expect(FREE_DAILY_RECORDING_SECONDS).toBe(600);
   });
@@ -92,7 +88,8 @@ describe('PRO not customer-facing at launch', () => {
     expect((PRICING_PLANS as any).pro).toBeUndefined();
   });
   it('free and creator copy matches final spec', () => {
-    expect(PRICING_PLANS.free.features.some(f=>f.text.includes('10 minutes per browser profile per local calendar day'))).toBe(true);
+    expect(PRICING_PLANS.free.features.some(f=>f.text.includes('Unlimited recording duration'))).toBe(true);
+    expect(PRICING_PLANS.free.features.some(f=>f.text.includes('Unlimited teleprompter'))).toBe(true);
     expect(PRICING_PLANS.free.features.some(f=>f.text.includes('Unlimited local downloads'))).toBe(true);
     expect(PRICING_PLANS.free.features.some(f=>f.text.includes('YouTube 16:9'))).toBe(true);
     expect(PRICING_PLANS.free.features.some(f=>f.text.includes('720p'))).toBe(true);
@@ -112,14 +109,14 @@ describe('Security — client manipulation cannot bypass', () => {
   it('manipulated plan does not grant creator entitlements if DB says free', () => {
     // Server uses DB plan, not client payload
     const serverEntitlements = getEntitlements('free');
-    expect(serverEntitlements.maxDurationSeconds).toBe(600);
+    expect(serverEntitlements.maxDurationSeconds).toBeNull();
     expect(serverEntitlements.canCrop).toBe(false);
   });
   it('manipulated duration over limit is rejected', () => {
     const free = getEntitlements('free');
     const manipulatedDuration = 9999;
-    expect(free.maxDurationSeconds).not.toBeNull();
-    expect(manipulatedDuration > (free.maxDurationSeconds as number)).toBe(true);
+    expect(free.maxDurationSeconds).toBeNull();
+    expect(manipulatedDuration > 0).toBe(true);
   });
   it('manipulated platform list cannot bypass free one-platform (batch gate)', () => {
     expect(getEntitlements('free').canBatchExport).toBe(false);

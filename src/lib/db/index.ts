@@ -773,8 +773,21 @@ export async function listUserExports(userId: string, take = 100): Promise<Expor
     where: { userId },
     orderBy: { createdAt: 'desc' },
     take: limit,
+    include: {
+      // Durable project associations (project_export_refs -> projects),
+      // deduplicated per project id — an export may be referenced by the same
+      // project more than once.
+      projectRefs: { select: { project: { select: { id: true, name: true } } } },
+    },
   });
-  return rows.map(mapExport);
+  return rows.map((row) => {
+    const mapped = mapExport(row);
+    const seen = new Set<string>();
+    const projectRefs = (row.projectRefs ?? [])
+      .filter((ref) => ref.project && !seen.has(ref.project.id) && seen.add(ref.project.id))
+      .map((ref) => ({ projectId: ref.project.id, projectName: ref.project.name }));
+    return projectRefs.length > 0 ? { ...mapped, projectRefs } : mapped;
+  });
 }
 
 export async function deleteExportByIdAndUser(exportId: string, userId: string): Promise<boolean> {
@@ -950,19 +963,22 @@ export async function createExportJob(
 
 export function isValidExportJobTransition(fromStatus: ExportJobStatus, toStatus: ExportJobStatus): boolean {
   if (fromStatus === toStatus) return true;
-  if (fromStatus === 'completed' || fromStatus === 'failed') return false;
+  if (fromStatus === 'completed' || fromStatus === 'failed' || fromStatus === 'cancelled') return false;
 
   // `pending`/`encoding` -> `completed` is intentional: the client encodes
   // locally, so a job may be completed without ever reporting `uploading`
   // (presigned PUT + /api/exports/complete attach the R2 key at the end).
-  const allowed: Record<Exclude<ExportJobStatus, 'completed' | 'failed'>, ExportJobStatus[]> = {
+  // `cancelled` is terminal client-authored state (PATCH route): it has no
+  // outgoing transitions, so a cancelled job can never be resumed or reaped
+  // into another status.
+  const allowed: Record<Exclude<ExportJobStatus, 'completed' | 'failed' | 'cancelled'>, ExportJobStatus[]> = {
     pending: ['encoding', 'uploading', 'finalizing', 'completed', 'failed'],
     encoding: ['encoding', 'uploading', 'finalizing', 'completed', 'failed'],
     uploading: ['uploading', 'finalizing', 'completed', 'failed'],
     finalizing: [],
   };
 
-  return allowed[fromStatus]?.includes(toStatus) ?? false;
+  return allowed[fromStatus as Exclude<ExportJobStatus, 'completed' | 'failed' | 'cancelled'>]?.includes(toStatus) ?? false;
 }
 
 export async function updateExportJobStatus(
@@ -1001,7 +1017,7 @@ export async function updateExportJobStatus(
     data.finalizingAt = null;
     data.finalizingToken = null;
   }
-  if (status === 'completed' || status === 'failed') {
+  if (status === 'completed' || status === 'failed' || status === 'cancelled') {
     data.completedAt = new Date();
   }
   if (patch.progress !== undefined) data.progress = patch.progress;
@@ -1082,6 +1098,28 @@ export async function findExportJobByIdAndUser(
 }
 
 /**
+ * The user's export jobs created within `maxAgeMs`, newest first. Used by
+ * GET /api/export-jobs so the Exports page can show in-flight (and recently
+ * finished/failed/cancelled) work that has no `exports` row yet. Row shape is
+ * the shared `ExportJobRecord` projection; callers parse `configJson`.
+ */
+export async function listRecentExportJobs(
+  userId: string,
+  maxAgeMs: number,
+  take = 50,
+): Promise<ExportJobRecord[]> {
+  await ensureMigrated();
+  const cutoff = new Date(Date.now() - maxAgeMs);
+  const limit = Number.isFinite(take) && take > 0 ? Math.trunc(take) : 50;
+  const rows = await getPrisma().exportJob.findMany({
+    where: { userId, createdAt: { gt: cutoff } },
+    orderBy: { createdAt: 'desc' },
+    take: limit,
+  });
+  return rows.map(mapExportJob);
+}
+
+/**
  * Retention sweep for export jobs.
  *
  * Only abandoned work is eligible. A `completed` job's `result_r2_key` IS the
@@ -1099,7 +1137,7 @@ export async function findExportJobByIdAndUser(
  *   because `exports.job_id` is declared `ON DELETE SET NULL`: the export and
  *   its R2 object survive intact while the stale job row is reclaimed.
  */
-const CLEANABLE_EXPORT_JOB_STATUSES = ['pending', 'encoding', 'uploading', 'failed'] as const;
+const CLEANABLE_EXPORT_JOB_STATUSES = ['pending', 'encoding', 'uploading', 'failed', 'cancelled'] as const;
 
 export async function deleteOldExportJobs(maxAgeMs: number): Promise<number> {
   await ensureMigrated();
@@ -1119,7 +1157,7 @@ export async function getOldExportJobs(maxAgeMs: number): Promise<{ r2Key: strin
     SELECT result_r2_key FROM export_jobs
     WHERE created_at < ${cutoff}
       AND result_r2_key IS NOT NULL
-      AND status IN ('pending', 'encoding', 'uploading', 'failed')
+      AND status IN ('pending', 'encoding', 'uploading', 'failed', 'cancelled')
       AND result_r2_key NOT IN (SELECT r2_key FROM exports)`;
   return rows.map((row) => ({ r2Key: row.result_r2_key }));
 }

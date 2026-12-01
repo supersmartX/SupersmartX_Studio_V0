@@ -39,3 +39,103 @@ is triggered after each first-time webhook receipt and re-run by Vercel Cron onc
 daily (`0 3 * * *`) as a recovery sweep. It authenticates with `CRON_SECRET`.
 Failed events remain in `billing_events` with `status='review'` and `last_error`;
 there is no operator endpoint that releases entitlement for Paddle Billing.
+
+## Three-environment workflow (local / Preview / production)
+
+Vercel Git integration deploys `main` to Production and every other branch/PR to
+a Preview deployment. The table below is the per-environment assignment policy;
+`.env.preview.example` is the paste-ready Preview template and `.env.example`
+carries the same matrix inline.
+
+| Resource | Local (`npm run dev`) | Vercel Preview | Production |
+| --- | --- | --- | --- |
+| Database (`DATABASE_URL`, `DIRECT_URL`) | Disposable Postgres (Docker or a throwaway Supabase project) | Dedicated staging database | Production Supabase project |
+| R2 (`R2_*`) | Unset (local exports) or a staging bucket | Dedicated staging bucket + scoped token | Production bucket |
+| Paddle | Sandbox (`PADDLE_ENVIRONMENT=sandbox`) | Sandbox (live is force-disabled in code on previews) | `live` |
+| `NEXTAUTH_URL` / `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` | **Unset** — derived from the deployment origin | `https://studio.supersmartx.com` |
+| Google OAuth | Unset (email+password) or a staging OAuth client | Staging OAuth client, or unset | Production OAuth client |
+| Resend | Unset | Resend test sender/domain | Production sender |
+| `CRON_SECRET` / `CLEANUP_SECRET` | Unset | Preview-specific values | Production values |
+
+### Hard safeguards in code (not config)
+
+1. `src/lib/app-url.ts` — one resolver for every self-referential URL (reset
+   emails, billing worker trigger). On a Vercel Preview it uses the
+   deployment's own origin (`VERCEL_URL`, override with `PREVIEW_APP_URL`), so
+   a preview can never email or call back into production, even when
+   production URL variables leak into the preview environment.
+2. `src/lib/billing/paddle.ts` — `isPaddleCheckoutEnabled()` returns `false`
+   when `VERCEL_ENV === 'preview'`, regardless of `PADDLE_ENVIRONMENT` or the
+   kill switch. Live money can only move on a production deployment.
+3. `scripts/check-env.mjs` (`npm run env:check`, also runs before `npm run
+   dev`) — classifies the active environment file and warns when a
+   non-production environment points at production-like resources (Supabase
+   host, live Paddle token, production URLs, R2 credentials). It never prints
+   secret values. `STRICT_ENV_CHECK=1` makes findings fatal;
+   `ENV_CHECK_ACK=db,r2,urls,paddle` acknowledges deliberate cases (e.g. a
+   dedicated staging Supabase project).
+4. The vitest guard (`src/__tests__/helpers/test-database.ts`) already refuses
+   to run destructive DB suites against anything that looks like the deployed
+   database.
+5. `/api/health` reports `db_host` to signed-in operators, so any deployment
+   can be proven to target the intended database without reading secrets.
+
+### Remaining safeguards to configure manually (Vercel / GitHub dashboards)
+
+- GitHub branch protection on `main`: require PR + passing CI (lint,
+  typecheck, tests, build) before merge; no direct pushes.
+- Vercel: require at least one approval on Preview deployments before
+  promotion, and keep Production env vars assigned to the Production
+  environment only (staging values in Preview, nothing shared).
+- Supabase: create the staging project and its pooler credentials; note both
+  `DATABASE_URL` (`:6543`) and `DIRECT_URL` (`:5432`) forms.
+- Paddle sandbox: point a sandbox webhook at the stable staging URL (or
+  accept that per-preview webhook delivery is unconfigured; checkout quotes
+  still work without it).
+- Rotate any secret that has ever been pasted into more than one environment.
+
+### Database migrations across environments
+
+- Migrations are files in `prisma/migrations`, generated locally against a
+  disposable database (`DATABASE_URL` pointed at Docker Postgres, then
+  `npx prisma migrate dev`).
+- Staging: `DATABASE_URL`/`DIRECT_URL` set to staging, `npx prisma migrate
+  deploy`. Verify with `/api/health` (`schema_version`, `db_host`).
+- Production: same command with production credentials, run only after the
+  preview deploy of the same commit has been verified. `migrate deploy` is
+  forward-only and idempotent — never `db push` or `migrate reset` against
+  staging or production.
+
+### Testing a feature without touching production
+
+1. Branch from `main`; push the branch → Vercel builds a Preview.
+2. Confirm the Preview targets the staging database via `/api/health`
+   (`db_host` must be the staging host).
+3. Exercise the feature with staging data and sandbox Paddle; live checkout is
+   hard-disabled there.
+4. For purely local work, run `npm run dev` with a disposable database and no
+   R2/Resend credentials; `npm run env:check` flags any production leak.
+
+### Releasing an approved feature
+
+1. PR passes CI on GitHub (the branch-protection gate).
+2. Verify the PR's Preview deployment in the browser.
+3. Merge to `main` → Vercel Production build.
+4. If migrations are included, they must already have been applied to
+   production with `npx prisma migrate deploy` before or immediately with the
+   deploy (forward-only migrations are safe to apply just before the cutover).
+5. Post-deploy: `/api/health` (status `healthy`, correct commit SHA, correct
+   `db_host`), then one sandbox-free smoke pass (sign in, record, editor load,
+   export) and a watch on `billing_events` for the next webhook.
+
+### Rollback and backup
+
+- Application: Vercel instant rollback to the previous deployment (see
+  ROLLBACK.md / DEPLOYMENT.md §8). No data is affected.
+- Database: Supabase daily backups/PITR cover the production project; the
+  staging project should have its own backup schedule. Restore procedures are
+  in ROLLBACK.md. Forward-only migrations are reverted by writing a new
+  migration, never by rewinding `_prisma_migrations`.
+- Recordings/exports: R2 versioning or a periodic sync of the production
+  bucket gives recovery for user media; the MediaAsset rows in Postgres
+  remain the index of truth.

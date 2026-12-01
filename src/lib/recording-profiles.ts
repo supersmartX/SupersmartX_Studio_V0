@@ -1,5 +1,6 @@
 import type { CaptureCapabilities, CaptureDimensions } from './recording/capture-constraints';
 import type { SelectedRecordingCodec } from './recording/codec-capability';
+import { AAC_AUDIO_BITRATE } from '@/config/composition-presets';
 
 export type RecordingProfileId = '1080p30' | '1080p-low-fps' | '720p30' | '720p-low-fps' | '480p30' | 'device-default';
 
@@ -19,7 +20,7 @@ export interface RecordingProfileSelection {
   codec: SelectedRecordingCodec | null;
 }
 
-const AUDIO_BITRATE = 128_000;
+const AUDIO_BITRATE = AAC_AUDIO_BITRATE;
 const PROFILES: Array<Pick<RecordingProfile, 'id' | 'tier' | 'targetWidth' | 'targetHeight' | 'targetFps' | 'videoBitrate'>> = [
   { id: '1080p30', tier: 'high', targetWidth: 1920, targetHeight: 1080, targetFps: 30, videoBitrate: 8_000_000 },
   { id: '1080p-low-fps', tier: 'high', targetWidth: 1920, targetHeight: 1080, targetFps: 24, videoBitrate: 6_400_000 },

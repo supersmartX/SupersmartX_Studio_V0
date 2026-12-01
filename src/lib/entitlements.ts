@@ -4,14 +4,15 @@ import type { PlatformId } from '@/types';
 const CREATOR_PLANS: readonly PlanType[] = ['creator_monthly', 'creator_yearly', 'pro_monthly', 'pro_yearly'];
 
 // FINAL pricing contract:
-// Free: 10 min TOTAL recording/day, 720p, YouTube 16:9, unlimited local downloads, watermark.
-// Creator: unlimited recording, 1080p, all formats, unlimited exports, no watermark.
-// NOTE: recording allowance (min/day) and local downloads (unlimited) are different quotas.
+// Free recording and teleprompter use are unlimited. Free still uses the
+// standard resolution, supported format, local-storage, and watermark rules.
+// Creator adds cloud storage, higher resolution, and the remaining paid-plan
+// capabilities; it does not gate recording duration.
+/** @deprecated Kept for compatibility with old persisted/test data. */
 export const FREE_MAX_DURATION_SECONDS = 600;
+/** @deprecated Kept for compatibility with old persisted/test data. */
 export const FREE_DAILY_RECORDING_SECONDS = 600;
-// Free teleprompter: 3 min PER RECORDING SESSION (fresh allowance each take), never more than
-// the remaining daily recording budget. When it runs out the prompter hides but the camera
-// keeps recording. Teleprompter time does NOT deduct from the 10 min/day recording budget.
+/** @deprecated Kept for compatibility with old persisted/test data. */
 export const FREE_SESSION_TELEPROMPTER_SECONDS = 180;
 export const FREE_RESOLUTION = { width: 1280, height: 720 } as const;
 
@@ -40,7 +41,7 @@ const ENTITLEMENTS: Record<PlanType, PlanEntitlements> = {
     canBatchExport: false,
     canCrop: false,
     maxResolution: { width: FREE_RESOLUTION.width, height: FREE_RESOLUTION.height },
-    maxDurationSeconds: FREE_MAX_DURATION_SECONDS,
+    maxDurationSeconds: null,
     maxDownloads: null,
     // F-01 (owner decision 2026-10-07): Free is local/device-only — no Free
     // cloud uploads, no cloud library, no cloud quota. Both upload routes
@@ -238,9 +239,10 @@ export const RECORDING_FLOOR_BYTES_PER_SECOND = 12_000_000 / 8;
 // Daily recording allowance in seconds, or null for unlimited plans.
 // Unknown plans fail closed to the free budget.
 export function getDailyRecordingAllowanceSeconds(plan: PlanType | string | null | undefined): number | null {
-  if (!plan || plan === 'free') return FREE_DAILY_RECORDING_SECONDS;
-  if (isCreatorPlan(plan)) return null;
-  return FREE_DAILY_RECORDING_SECONDS;
+  // Recording duration is no longer a plan gate. Keep this resolver so older
+  // callers remain safe, but return null for every plan to mean unlimited.
+  void plan;
+  return null;
 }
 
 // Any non-finite, missing, zero, or negative claim charges nothing by

@@ -245,7 +245,7 @@ export async function POST(request: NextRequest) {
           try { await deleteRecording(finalKey); } catch {}
           try { await deleteRecording(stagingKey); } catch {}
           await releaseExportJobFinalization(jobId, session.user.id, finalizationToken);
-          return NextResponse.json({ error: 'Daily Free recording allowance reached. Creator recording duration and sessions are unlimited.' }, { status: 403 });
+          return NextResponse.json({ error: 'Recording duration is unlimited; please retry this export.' }, { status: 403 });
         }
         recordingConsumedSeconds = recordingCharge;
       }
@@ -299,6 +299,41 @@ export async function POST(request: NextRequest) {
       // Keep the staging key on the completed job so cleanup can retry if this
       // deletion fails. The presigned URL can write only this staging object.
       try { await deleteRecording(stagingKey); } catch {}
+
+      // M3: best-effort registration in the canonical media asset system.
+      try {
+        const { createMediaAsset, attachMediaAssetToProject } = await import('@/lib/media-assets');
+        const config = (() => { try { return JSON.parse(job.configJson || '{}'); } catch { return {}; } })();
+        const projectId = typeof config?.projectId === 'string' ? config.projectId : null;
+        const exportMime = String((source as any).contentType || 'video/mp4');
+        const asset = await createMediaAsset(session.user.id, {
+          r2Key: finalKey,
+          type: exportMime.startsWith('image/') ? 'image' : exportMime.startsWith('audio/') ? 'audio' : 'video',
+          name: `Export ${new Date().toLocaleDateString()}`,
+          width: expectedDimensions?.width ?? null,
+          height: expectedDimensions?.height ?? null,
+          mimeType: exportMime,
+          sizeBytes: source.size ?? null,
+          metadata: { source: 'export', exportId: result.export.id, jobId: job.id, platform: platformId },
+        });
+        if (projectId) {
+          await attachMediaAssetToProject(session.user.id, projectId, asset.id).catch(() => {});
+          // Export history: register the finished export in the project's
+          // export references so the project page can list its exports.
+          try {
+            const { attachExportToProject } = await import('@/lib/projects');
+            await attachExportToProject(session.user.id, projectId, {
+              exportId: result.export.id,
+              jobId: job.id,
+              label: `Export ${new Date().toLocaleDateString()}`,
+              metadata: { platform: platformId },
+            });
+          } catch { /* best-effort — the export itself is complete */ }
+        }
+      } catch (mediaErr) {
+        console.warn('Media asset registration for export failed:', mediaErr);
+      }
+
       return NextResponse.json({ exportId: result.export.id, r2Key: finalKey });
     } catch (error) {
       await revertQuotas();

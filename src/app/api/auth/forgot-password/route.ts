@@ -3,6 +3,7 @@ import { findUserByEmail } from '@/auth';
 import { createHash, randomBytes } from 'crypto';
 import { saveResetToken } from '@/lib/db';
 import { rateLimitDistributed } from '@/lib/rate-limit';
+import { resolveAppBaseUrl } from '@/lib/app-url';
 import { Resend } from 'resend';
 
 const TOKEN_EXPIRY_MS = 60 * 60 * 1000; // 1 hour
@@ -53,7 +54,7 @@ export async function POST(request: NextRequest) {
       // Send email
       const apiKey = process.env.RESEND_API_KEY;
       const fromEmail = process.env.RESEND_FROM_EMAIL || 'SupersmartX Studio <noreply@supersmartx.com>';
-      const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://www.supersmartx.com';
+      const appUrl = resolveAppBaseUrl();
       const resetUrl = `${appUrl}/auth/reset-password?token=${rawToken}`;
 
       if (!apiKey) {

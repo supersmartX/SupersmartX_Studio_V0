@@ -14,7 +14,7 @@ import { PlatformPreviewSwitcher } from '@/components/studio/PlatformPreviewSwit
 import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
 import type { PlanType } from '@/types/db';
 import type { PlatformId } from '@/types';
-import { CameraIcon, DownloadIcon, PlayIcon, SettingsIcon } from '@/components/icons';
+import { ArrowLeftIcon, CameraIcon, DownloadIcon, PlayIcon, SettingsIcon } from '@/components/icons';
 
 interface RecordingsPanelProps {
   onExportRecording?: (recording: StoredRecording) => void;
@@ -34,6 +34,17 @@ interface RecordingsPanelProps {
   onPreviewPlatformChange?: (id: PlatformId) => void;
   isPlatformLocked?: (id: PlatformId) => boolean;
   onLockedPlatformClick?: (id: PlatformId) => void;
+  /** Contextual opening (export flow, post-sign-in resume) lands the user on
+   *  this panel from inside the Studio — give them the way back. */
+  onBack?: () => void;
+  /**
+   * Library-page integration: render this group's content flat — no dashboard
+   * header, no boxed two-column layout. The Library page owns the tab row and
+   * the media-asset grid, so original recordings and saved exports live under
+   * the SAME tabs as every other asset type instead of separate boxes.
+   * 'all' renders both groups (recordings first, then exports).
+   */
+  sectionOnly?: 'recordings' | 'exports' | 'all';
 }
 
 export type DownloadOutcome =
@@ -243,6 +254,177 @@ function LocalExportRow({
 }
 
 /**
+ * A cloud (Creator library) export row. Same shape as the local row so the
+ * two read as one list wherever they render together.
+ */
+function CloudExportRow({
+  exp,
+  previewLoading,
+  onPreview,
+  onDownload,
+  onAskDelete,
+}: {
+  exp: { id: string; platform: string; outputWidth: number; outputHeight: number; fileSize: number; createdAt: string; status: string };
+  previewLoading: boolean;
+  onPreview: (id: string) => void;
+  onDownload: (id: string) => void;
+  onAskDelete: (id: string) => void;
+}) {
+  const quality = formatQualityLabel(exp.outputHeight);
+  return (
+    <div className="p-2.5 rounded-lg bg-elevated border border-border-subtle flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <span className="text-caption font-medium text-text-primary truncate">{platformDisplayName(exp.platform)}{quality ? ` · ${quality}` : ''}</span>
+        <span className="text-overline text-text-secondary">{exp.outputWidth}×{exp.outputHeight}</span>
+      </div>
+      <div className="flex items-center gap-2 text-overline text-text-secondary">
+        <span>{formatFileSize(exp.fileSize)}</span>
+        <span>·</span>
+        <span>{formatRelativeTime(exp.createdAt)}</span>
+        <span>·</span>
+        <span>{exportStatusLabel(exp.status)}</span>
+      </div>
+      <div className="flex gap-1.5 mt-1 items-center">
+        <Button size="sm" variant="secondary" onClick={() => onPreview(exp.id)} disabled={previewLoading}>Preview</Button>
+        <Button size="sm" variant="primary" onClick={() => onDownload(exp.id)}>Download</Button>
+        <Button size="sm" variant="destructive" className="ml-auto" onClick={() => onAskDelete(exp.id)}>Delete</Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * One original-recording card. Menu, inline rename and the details
+ * disclosure are card-local state, so the same card renders unchanged in the
+ * Studio dashboard and in the Library's tabbed grid. Deletion still asks
+ * through the panel-level ConfirmDialog — the card never deletes directly.
+ */
+function RecordingCard({
+  recording,
+  onPreview,
+  onExport,
+  onDeleteRequest,
+  onRename,
+}: {
+  recording: StoredRecording;
+  onPreview: (recording: StoredRecording) => void;
+  onExport?: (recording: StoredRecording) => void;
+  onDeleteRequest: (id: string) => void;
+  onRename: (id: string, name: string) => Promise<void> | void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [editName, setEditName] = useState('');
+  const editInputRef = useRef<HTMLInputElement>(null);
+  const [showDetails, setShowDetails] = useState(false);
+
+  // Dismiss the card menu on outside click or Escape — never for critical
+  // dialogs (this menu only holds safe actions; deletion still confirms).
+  useDismissOnOutsideClick(menuRef, menuOpen, () => setMenuOpen(false));
+
+  useEffect(() => {
+    if (editing && editInputRef.current) {
+      editInputRef.current.focus();
+      editInputRef.current.select();
+    }
+  }, [editing]);
+
+  const displayName = recording.name || 'Video recording';
+  const itemLabel = recording.name || 'video';
+
+  const startRename = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    setEditing(true);
+    setEditName(recording.name || `${recording.extension.toUpperCase()} Recording`);
+  };
+
+  const cancelRename = () => {
+    setEditing(false);
+    setEditName('');
+  };
+
+  const saveRename = async () => {
+    const trimmed = editName.trim();
+    if (trimmed) await onRename(recording.id, trimmed);
+    setEditing(false);
+    setEditName('');
+  };
+
+  return (
+    <div className="group relative overflow-visible rounded-xl border border-border-subtle bg-elevated shadow-sm transition-colors hover:border-border-strong">
+      <RecordingThumbnail recording={recording} />
+      <div className="p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            {editing ? (
+              <input
+                ref={editInputRef}
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                onBlur={() => void saveRename()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void saveRename();
+                  if (e.key === 'Escape') cancelRename();
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-[220px] rounded-md border border-accent bg-canvas px-2 py-1 text-sm font-medium text-text-primary outline-none"
+                maxLength={50}
+              />
+            ) : (
+              <h3 className="truncate text-sm font-semibold text-text-primary">
+                {displayName}
+              </h3>
+            )}
+          </div>
+          <div className="relative shrink-0" ref={menuRef}>
+            <button
+              onClick={() => setMenuOpen((open) => !open)}
+              className="flex h-8 w-8 items-center justify-center rounded-md text-lg leading-none text-text-muted hover:bg-elevated hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              aria-label={`More actions for ${itemLabel}`}
+              aria-expanded={menuOpen}
+            >
+              <span aria-hidden="true">•••</span>
+            </button>
+            {menuOpen && (
+              <div className="absolute right-0 top-9 z-20 min-w-40 rounded-lg border border-border-default bg-surface p-1 shadow-xl" role="menu">
+                <button onClick={() => { onExport?.(recording); setMenuOpen(false); }} className="block w-full rounded-md px-3 py-2 text-left text-xs text-text-secondary hover:bg-elevated hover:text-text-primary" role="menuitem">Export recording</button>
+                <button onClick={(event) => { startRename(event); setMenuOpen(false); }} className="block w-full rounded-md px-3 py-2 text-left text-xs text-text-secondary hover:bg-elevated hover:text-text-primary" role="menuitem">Rename</button>
+                <button onClick={() => { setShowDetails((current) => !current); setMenuOpen(false); }} className="block w-full rounded-md px-3 py-2 text-left text-xs text-text-secondary hover:bg-elevated hover:text-text-primary" role="menuitem">Details</button>
+                <button onClick={() => { onDeleteRequest(recording.id); setMenuOpen(false); }} className="block w-full rounded-md px-3 py-2 text-left text-xs text-recording hover:bg-red-500/10" role="menuitem">Delete</button>
+              </div>
+            )}
+          </div>
+        </div>
+        <p className="mt-1 text-xs text-text-secondary">
+          Recorded {formatDate(recording.createdAt)}
+        </p>
+        <p className="mt-0.5 text-xs text-text-secondary">
+          {formatTime(recording.duration)} · {recording.width} × {recording.height} · {formatFileSize(recording.blob.size)}
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="primary" onClick={() => onPreview(recording)} aria-label={`Preview ${itemLabel}`}>
+            <PlayIcon className="h-3.5 w-3.5" /> Preview
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => onExport?.(recording)} aria-label={`Export ${itemLabel}`}>
+            Export
+          </Button>
+        </div>
+        {showDetails && (
+          <div className="mt-3 rounded-md border border-border-subtle bg-elevated/50 p-3 text-overline text-text-secondary">
+            <div className="flex items-center gap-1.5 font-medium text-text-primary"><SettingsIcon className="h-3 w-3" /> Recording details</div>
+            <p className="mt-1">Format: {formatRecordingFormat(recording.mimeType, recording.extension)}</p>
+            <p className="mt-0.5">Sound: {recording.hasAudio ? 'With sound' : 'Silent'}</p>
+            <p className="mt-0.5">Saved: On this device · 24 hours</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
  * One column of the recordings dashboard. Both halves render their header and
  * body frame through this, so the two cards cannot drift apart in icon tile,
  * heading rhythm or internal padding the way two copies of the markup would.
@@ -296,6 +478,15 @@ function SectionEmptyState({ title, description }: { title: string; description?
   );
 }
 
+/** Small group label used in the flat (Library tab) layout. */
+function FlatGroupHeading({ id, title }: { id: string; title: string }) {
+  return (
+    <h3 id={id} className="mb-3 text-sm font-semibold text-text-primary">
+      {title}
+    </h3>
+  );
+}
+
 export function RecordingsPanel({
   onExportRecording,
   isAuthenticated,
@@ -307,15 +498,14 @@ export function RecordingsPanel({
   onPreviewPlatformChange,
   isPlatformLocked,
   onLockedPlatformClick,
+  onBack,
+  sectionOnly,
 }: RecordingsPanelProps) {
   // Cloud library is a Creator entitlement — Free is local-first.
   const canUseCloudLibrary = isCreatorPlan(userPlan);
   const [recordings, setRecordings] = useState<StoredRecording[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState('');
-  const editInputRef = useRef<HTMLInputElement>(null);
 
   // Cloud + local exports
   const [cloudExports, setCloudExports] = useState<Array<{ id: string; r2Key: string; platform: string; outputWidth: number; outputHeight: number; fileSize: number; createdAt: string; status: string }>>([]);
@@ -325,18 +515,10 @@ export function RecordingsPanel({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewCloudMeta, setPreviewCloudMeta] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const [detailsId, setDetailsId] = useState<string | null>(null);
   const [previewRecording, setPreviewRecording] = useState<StoredRecording | null>(null);
   // Inline confirm for export deletion — deleting an export used to happen on
   // the first stray click while recordings got a confirm step.
   const [confirmDeleteExportKey, setConfirmDeleteExportKey] = useState<string | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  // Dismiss the card menu on outside click or Escape — never for critical
-  // dialogs (this menu only holds safe actions: export/rename/details/delete
-  // prompt, and both recording and export deletion ask for confirmation).
-  useDismissOnOutsideClick(menuRef, openMenuId !== null, () => setOpenMenuId(null));
 
   const loadRecordings = useCallback(async () => {
     const all = await getAllRecordings();
@@ -352,56 +534,15 @@ export function RecordingsPanel({
     // appeared in the list until the tab was unmounted and re-entered.
   }, [loadRecordings, recordingsKey]);
 
-  useEffect(() => {
-    if (editingId && editInputRef.current) {
-      editInputRef.current.focus();
-      editInputRef.current.select();
-    }
-  }, [editingId]);
-
   const handleDelete = useCallback(async (id: string) => {
     await deleteRecording(id);
     setRecordings((prev) => prev.filter((r) => r.id !== id));
     setConfirmDeleteId(null);
   }, []);
 
-  const handleStartRename = useCallback((recording: StoredRecording, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setEditingId(recording.id);
-    setEditName(recording.name || `${recording.extension.toUpperCase()} Recording`);
-  }, []);
-
-  const handleSaveRename = useCallback(async (id: string) => {
-    const trimmed = editName.trim();
-    if (trimmed) {
-      await renameRecording(id, trimmed);
-      setRecordings((prev) => prev.map((r) => r.id === id ? { ...r, name: trimmed } : r));
-    }
-    setEditingId(null);
-    setEditName('');
-  }, [editName]);
-
-  const handleCancelRename = useCallback(() => {
-    setEditingId(null);
-    setEditName('');
-  }, []);
-
-  const getDisplayName = useCallback((recording: StoredRecording) => {
-    return recording.name || 'Video recording';
-  }, []);
-
-  /**
-   * The recording as it should read INSIDE a control's accessible name.
-   *
-   * `getDisplayName` is a standalone card title ("Video recording"), which
-   * becomes ungrammatical once it follows a verb — "Export Video recording".
-   * Action labels therefore take a plain noun phrase: "Export video",
-   * "Preview video", or the user's own title ("Export My intro"). The name still
-   * opens with the button's visible text, so voice control and speech input
-   * users can say the word they can see.
-   */
-  const getItemLabel = useCallback((recording: StoredRecording) => {
-    return recording.name || 'video';
+  const handleRename = useCallback(async (id: string, name: string) => {
+    await renameRecording(id, name);
+    setRecordings((prev) => prev.map((r) => r.id === id ? { ...r, name } : r));
   }, []);
 
   const loadCloudExports = useCallback(async () => {
@@ -527,206 +668,106 @@ export function RecordingsPanel({
     />
   );
 
-  return (
-    <div className="flex h-full flex-col">
-      {/* Header — the page title names the whole dashboard. The two cards below
-          carry their own headings and descriptions, so neither half has to be
-          inferred from its position in a vertical stack. */}
-      <div className="px-4 pt-4 pb-3 sm:px-6 lg:px-8">
-        <div className="flex items-end justify-between gap-4">
-          <h2 className="text-xl font-semibold tracking-tight text-text-primary">Recordings</h2>
-          {/* Only show a count once the list has loaded — "0 recordings"
-              during load was a lie the skeleton below immediately contradicted. */}
-          {isLoaded && (
-            <span className="shrink-0 text-caption text-text-muted">{recordings.length} {recordings.length === 1 ? 'recording' : 'recordings'}</span>
-          )}
-        </div>
-      </div>
+  // --- Shared bodies -------------------------------------------------------
+  // The dashboard (Studio) renders these inside the boxed two-column layout;
+  // the flat mode (Library tabs) renders them full-width in card grids, so
+  // recordings and exports use the same arrangement as every other asset type.
 
-      <div className="h-px bg-border-subtle" />
+  // Recordings sit in the same responsive grid as media assets in the flat
+  // layout; the dashboard keeps its stacked list inside its box.
+  const recordingsGridClass = sectionOnly
+    ? 'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4'
+    : 'flex flex-col gap-2';
+  const exportRowsClass = sectionOnly
+    ? 'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3'
+    : 'flex flex-col gap-3';
 
-      {/* One dashboard, two equal columns. The grid's default stretch makes
-          both cards as tall as the taller one, so the empty state never reads
-          as lopsided. Tablets keep two columns; phones collapse to one. */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
-        <div className="grid auto-rows-fr grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
-          <LibrarySection
-            id="library-originals-heading"
-            icon={<CameraIcon className="h-4 w-4" />}
-            title="Original recordings"
-            description="Available for 24 hours"
-          >
-            {!isLoaded ? (
-              <div className="flex flex-col gap-2">
-                {[1, 2, 3].map((i) => (
-                  <div key={i} className="p-3 rounded-lg bg-elevated/50 animate-pulse">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <div className="h-3 w-24 bg-border-subtle rounded" />
-                          <div className="h-3 w-10 bg-border-subtle rounded" />
-                        </div>
-                        <div className="h-2.5 w-36 bg-border-subtle rounded mt-1.5" />
-                      </div>
-                    </div>
-                  </div>
-                ))}
+  const recordingsBody = !isLoaded ? (
+    <div className={recordingsGridClass}>
+      {[1, 2, 3].map((i) => (
+        <div key={i} className="p-3 rounded-lg bg-elevated/50 animate-pulse">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <div className="h-3 w-24 bg-border-subtle rounded" />
+                <div className="h-3 w-10 bg-border-subtle rounded" />
               </div>
-            ) : recordings.length === 0 ? (
-              <SectionEmptyState
-                title="No recordings yet"
-                description="Your next recording will appear here for 24 hours. Start from New Video when you are ready."
-              />
-            ) : (
-              recordings.map((recording) => (
-                <div
-                  key={recording.id}
-                  className="group relative overflow-visible rounded-xl border border-border-subtle bg-elevated shadow-sm transition-colors hover:border-border-strong"
-                >
-                  {/* Deletion asks in the shared ConfirmDialog at the panel
-                      root, so the card itself never has to swap out. */}
-                  <RecordingThumbnail recording={recording} />
-                  <div className="p-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        {editingId === recording.id ? (
-                          <input
-                            ref={editInputRef}
-                            type="text"
-                            value={editName}
-                            onChange={(e) => setEditName(e.target.value)}
-                            onBlur={() => handleSaveRename(recording.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleSaveRename(recording.id);
-                              if (e.key === 'Escape') handleCancelRename();
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                            className="w-full max-w-[220px] rounded-md border border-accent bg-canvas px-2 py-1 text-sm font-medium text-text-primary outline-none"
-                            maxLength={50}
-                          />
-                        ) : (
-                          <h3 className="truncate text-sm font-semibold text-text-primary">
-                            {getDisplayName(recording)}
-                          </h3>
-                        )}
-                      </div>
-                      <div className="relative shrink-0" ref={openMenuId === recording.id ? menuRef : undefined}>
-                        <button
-                          onClick={() => setOpenMenuId((current) => current === recording.id ? null : recording.id)}
-                          className="flex h-8 w-8 items-center justify-center rounded-md text-lg leading-none text-text-muted hover:bg-elevated hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-                          aria-label={`More actions for ${getItemLabel(recording)}`}
-                          aria-expanded={openMenuId === recording.id}
-                        >
-                          <span aria-hidden="true">•••</span>
-                        </button>
-                        {openMenuId === recording.id && (
-                          <div className="absolute right-0 top-9 z-20 min-w-40 rounded-lg border border-border-default bg-surface p-1 shadow-xl" role="menu">
-                            <button onClick={() => { onExportRecording?.(recording); setOpenMenuId(null); }} className="block w-full rounded-md px-3 py-2 text-left text-xs text-text-secondary hover:bg-elevated hover:text-text-primary" role="menuitem">Export recording</button>
-                            <button onClick={(event) => { handleStartRename(recording, event); setOpenMenuId(null); }} className="block w-full rounded-md px-3 py-2 text-left text-xs text-text-secondary hover:bg-elevated hover:text-text-primary" role="menuitem">Rename</button>
-                            <button onClick={() => { setDetailsId((current) => current === recording.id ? null : recording.id); setOpenMenuId(null); }} className="block w-full rounded-md px-3 py-2 text-left text-xs text-text-secondary hover:bg-elevated hover:text-text-primary" role="menuitem">Details</button>
-                            <button onClick={() => { setConfirmDeleteId(recording.id); setOpenMenuId(null); }} className="block w-full rounded-md px-3 py-2 text-left text-xs text-recording hover:bg-red-500/10" role="menuitem">Delete</button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <p className="mt-1 text-xs text-text-secondary">
-                      Recorded {formatDate(recording.createdAt)}
-                    </p>
-                    <p className="mt-0.5 text-xs text-text-secondary">
-                      {formatTime(recording.duration)} · {recording.width} × {recording.height} · {formatFileSize(recording.blob.size)}
-                    </p>
-                    <div className="mt-4 flex flex-wrap items-center gap-2">
-                      <Button size="sm" variant="primary" onClick={() => setPreviewRecording(recording)} aria-label={`Preview ${getItemLabel(recording)}`}>
-                        <PlayIcon className="h-3.5 w-3.5" /> Preview
-                      </Button>
-                      <Button size="sm" variant="secondary" onClick={() => onExportRecording?.(recording)} aria-label={`Export ${getItemLabel(recording)}`}>
-                        Export
-                      </Button>
-                    </div>
-                    {detailsId === recording.id && (
-                      <div className="mt-3 rounded-md border border-border-subtle bg-elevated/50 p-3 text-overline text-text-secondary">
-                        <div className="flex items-center gap-1.5 font-medium text-text-primary"><SettingsIcon className="h-3 w-3" /> Recording details</div>
-                        <p className="mt-1">Format: {formatRecordingFormat(recording.mimeType, recording.extension)}</p>
-                        <p className="mt-0.5">Sound: {recording.hasAudio ? 'With sound' : 'Silent'}</p>
-                        <p className="mt-0.5">Saved: On this device · 24 hours</p>
-                      </div>
-                    )}
-                  </div>
-                  </div>
-                ))
-              )}
-          </LibrarySection>
-
-          <LibrarySection
-            id="library-exports-heading"
-            icon={<DownloadIcon className="h-4 w-4" />}
-            title="Saved exports"
-            description={
-              isAuthenticated && canUseCloudLibrary
-                ? 'Videos you\'ve exported · Saved in your Creator library'
-                : 'Videos you\'ve exported · Saved for 7 days on this device'
-            }
-          >
-            {isAuthenticated && canUseCloudLibrary ? (
-              <>
-                {cloudLoading ? (
-                  <div className="flex flex-col gap-2" role="status" aria-label="Loading cloud exports">
-                    {[1, 2].map((i) => (
-                      <div key={i} className="p-2.5 rounded-lg bg-elevated/50 border border-border-subtle animate-pulse">
-                        <div className="h-3 w-32 bg-border-subtle rounded" />
-                        <div className="h-2.5 w-40 bg-border-subtle rounded mt-2" />
-                        <div className="flex gap-1.5 mt-3">
-                          <div className="h-7 w-16 bg-border-subtle rounded" />
-                          <div className="h-7 w-20 bg-border-subtle rounded" />
-                          <div className="h-7 w-16 bg-border-subtle rounded ml-auto" />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : cloudError ? (
-                  <p className="text-[12px] text-recording" role="alert">{cloudError}</p>
-                ) : cloudExports.length === 0 ? (
-                  <SectionEmptyState title="No cloud exports yet." description="Export a recording and your finished video will appear here." />
-                ) : (
-                  cloudExports.map(exp => {
-                    const quality = formatQualityLabel(exp.outputHeight);
-                    return (
-                      <div key={exp.id} className="p-2.5 rounded-lg bg-elevated border border-border-subtle flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-caption font-medium text-text-primary truncate">{platformDisplayName(exp.platform)}{quality ? ` · ${quality}` : ''}</span>
-                          <span className="text-overline text-text-secondary">{exp.outputWidth}×{exp.outputHeight}</span>
-                        </div>
-                        <div className="flex items-center gap-2 text-overline text-text-secondary">
-                          <span>{formatFileSize(exp.fileSize)}</span>
-                          <span>·</span>
-                          <span>{formatRelativeTime(exp.createdAt)}</span>
-                          <span>·</span>
-                          <span>{exportStatusLabel(exp.status)}</span>
-                        </div>
-                        <div className="flex gap-1.5 mt-1 items-center">
-                          <Button size="sm" variant="secondary" onClick={() => handlePreviewCloud(exp.id)} disabled={previewLoading}>Preview</Button>
-                          <Button size="sm" variant="primary" onClick={() => handleDownloadCloud(exp.id)}>Download</Button>
-                          <Button size="sm" variant="destructive" className="ml-auto" onClick={() => setConfirmDeleteExportKey(`cloud:${exp.id}`)}>Delete</Button>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-                {localExports.map(renderLocalRow)}
-              </>
-            ) : localExports.length === 0 ? (
-              <SectionEmptyState
-                title="No saved exports yet"
-                description="Export a recording and your finished video will appear here for download."
-              />
-            ) : (
-              localExports.map(renderLocalRow)
-            )}
-          </LibrarySection>
+              <div className="h-2.5 w-36 bg-border-subtle rounded mt-1.5" />
+            </div>
+          </div>
         </div>
-      </div>
+      ))}
+    </div>
+  ) : recordings.length === 0 ? (
+    <SectionEmptyState
+      title="No recordings yet"
+      description="Your next recording will appear here for 24 hours. Start from New Video when you are ready."
+    />
+  ) : (
+    <div className={recordingsGridClass}>
+      {recordings.map((recording) => (
+        <RecordingCard
+          key={recording.id}
+          recording={recording}
+          onPreview={setPreviewRecording}
+          onExport={onExportRecording}
+          onDeleteRequest={setConfirmDeleteId}
+          onRename={handleRename}
+        />
+      ))}
+    </div>
+  );
 
-      {/* Centered preview modals (recordings + cloud exports) */}
+  const cloudRows = cloudExports.map((exp) => (
+    <CloudExportRow
+      key={exp.id}
+      exp={exp}
+      previewLoading={previewLoading}
+      onPreview={handlePreviewCloud}
+      onDownload={handleDownloadCloud}
+      onAskDelete={(id) => setConfirmDeleteExportKey(`cloud:${id}`)}
+    />
+  ));
+  const localRows = localExports.map(renderLocalRow);
+
+  const exportsBody = isAuthenticated && canUseCloudLibrary ? (
+    <>
+      {cloudLoading ? (
+        <div className={exportRowsClass} role="status" aria-label="Loading cloud exports">
+          {[1, 2].map((i) => (
+            <div key={i} className="p-2.5 rounded-lg bg-elevated/50 border border-border-subtle animate-pulse">
+              <div className="h-3 w-32 bg-border-subtle rounded" />
+              <div className="h-2.5 w-40 bg-border-subtle rounded mt-2" />
+              <div className="flex gap-1.5 mt-3">
+                <div className="h-7 w-16 bg-border-subtle rounded" />
+                <div className="h-7 w-20 bg-border-subtle rounded" />
+                <div className="h-7 w-16 bg-border-subtle rounded ml-auto" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : cloudError ? (
+        <p className="text-[12px] text-recording" role="alert">{cloudError}</p>
+      ) : cloudExports.length === 0 ? (
+        <SectionEmptyState title="No cloud exports yet." description="Export a recording and your finished video will appear here." />
+      ) : (
+        <div className={exportRowsClass}>{cloudRows}</div>
+      )}
+      {localRows.length > 0 && <div className={exportRowsClass}>{localRows}</div>}
+    </>
+  ) : localExports.length === 0 ? (
+    <SectionEmptyState
+      title="No saved exports yet"
+      description="Export a recording and your finished video will appear here for download."
+    />
+  ) : (
+    <div className={exportRowsClass}>{localRows}</div>
+  );
+
+  // Centered preview modals (recordings + cloud exports) and the two confirm
+  // dialogs are shared by both layouts.
+  const overlays = (
+    <>
       {previewRecording && (
         <ExistingRecordingModal
           recording={previewRecording}
@@ -779,6 +820,97 @@ export function RecordingsPanel({
         }}
         onCancel={() => setConfirmDeleteExportKey(null)}
       />
+    </>
+  );
+
+  // --- Flat layout (Library page tabs) -------------------------------------
+  // No dashboard header and no boxed columns: the requested group renders as
+  // plain content under the page's own tab. Group labels appear only when both
+  // groups share one tab ('all'), where they are the only orientation cue.
+  if (sectionOnly) {
+    const showRecordings = sectionOnly !== 'exports';
+    const showExports = sectionOnly !== 'recordings';
+    const showLabels = showRecordings && showExports;
+
+    return (
+      <div className="flex flex-col gap-6">
+        {showRecordings && (
+          <div {...(showLabels ? { 'aria-labelledby': 'library-originals-flat-heading' } : {})}>
+            {showLabels && <FlatGroupHeading id="library-originals-flat-heading" title="Original recordings" />}
+            {recordingsBody}
+          </div>
+        )}
+        {showExports && (
+          <div {...(showLabels ? { 'aria-labelledby': 'library-exports-flat-heading' } : {})}>
+            {showLabels && <FlatGroupHeading id="library-exports-flat-heading" title="Saved exports" />}
+            {exportsBody}
+          </div>
+        )}
+        {overlays}
+      </div>
+    );
+  }
+
+  // --- Dashboard layout (Studio) -------------------------------------------
+  return (
+    <div className="flex h-full flex-col">
+      {/* Header — the page title names the whole dashboard. The two cards below
+          carry their own headings and descriptions, so neither half has to be
+          inferred from its position in a vertical stack. */}
+      <div className="px-4 pt-4 pb-3 sm:px-6 lg:px-8">
+        <div className="flex items-end justify-between gap-4">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-md text-[12px] font-medium text-text-secondary hover:text-text-primary hover:bg-elevated transition-colors self-center"
+              data-testid="recordings-back-to-studio"
+            >
+              <ArrowLeftIcon className="w-3.5 h-3.5" />
+              Back to studio
+            </button>
+          )}
+          <h2 className="text-xl font-semibold tracking-tight text-text-primary">Recordings</h2>
+          {/* Only show a count once the list has loaded — "0 recordings"
+              during load was a lie the skeleton below immediately contradicted. */}
+          {isLoaded && (
+            <span className="shrink-0 text-caption text-text-muted">{recordings.length} {recordings.length === 1 ? 'recording' : 'recordings'}</span>
+          )}
+        </div>
+      </div>
+
+      <div className="h-px bg-border-subtle" />
+
+      {/* One dashboard, two equal columns. The grid's default stretch makes
+          both cards as tall as the taller one, so the empty state never reads
+          as lopsided. Tablets keep two columns; phones collapse to one. */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 lg:px-8">
+        <div className="grid auto-rows-fr grid-cols-1 gap-4 md:grid-cols-2 md:gap-5">
+          <LibrarySection
+            id="library-originals-heading"
+            icon={<CameraIcon className="h-4 w-4" />}
+            title="Original recordings"
+            description="Available for 24 hours"
+          >
+            {recordingsBody}
+          </LibrarySection>
+
+          <LibrarySection
+            id="library-exports-heading"
+            icon={<DownloadIcon className="h-4 w-4" />}
+            title="Saved exports"
+            description={
+              isAuthenticated && canUseCloudLibrary
+                ? 'Videos you\'ve exported · Saved in your Creator library'
+                : 'Videos you\'ve exported · Saved for 7 days on this device'
+            }
+          >
+            {exportsBody}
+          </LibrarySection>
+        </div>
+      </div>
+
+      {overlays}
     </div>
   );
 }

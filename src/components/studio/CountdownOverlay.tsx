@@ -91,7 +91,7 @@ export function CountdownOverlay({ countdownText, isVisible, onCancel }: Countdo
         <button
           onClick={onCancel}
           aria-label="Cancel countdown"
-          className="px-4 py-2 rounded-full bg-white/[0.08] ring-1 ring-white/10 text-white/80 text-[12px] font-medium hover:bg-white/[0.14] hover:text-white transition-colors min-h-[44px]"
+          className="px-4 py-2 rounded-full bg-hover ring-1 ring-white/10 text-white/80 text-[12px] font-medium hover:bg-hover-strongest hover:text-white transition-colors min-h-[44px]"
         >
           Cancel
         </button>

@@ -1,8 +1,25 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type APIRequestContext } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { dismissWelcomeModal, grantMediaPermissions, openAuthFromLanding, openCompactNav } from './helpers';
+import { apiRegister, db, dismissWelcomeModal, grantMediaPermissions, openAuthFromLanding } from './helpers';
 import { readMp4Artifact } from '../src/lib/export/mp4-metadata';
 import type { Page } from '@playwright/test';
+
+async function cleanupTestUser(email: string) {
+  try {
+    const r = await db().execute({ sql: `SELECT id FROM users WHERE email = ?`, args: [email.toLowerCase()] });
+    for (const row of r.rows) {
+      const id = row.id as string;
+      await db().execute({ sql: `DELETE FROM export_jobs WHERE user_id = ?`, args: [id] }).catch(() => {});
+      await db().execute({ sql: `DELETE FROM exports WHERE user_id = ?`, args: [id] }).catch(() => {});
+      await db().execute({ sql: `DELETE FROM user_stats WHERE user_id = ?`, args: [id] }).catch(() => {});
+      await db().execute({ sql: `DELETE FROM users WHERE id = ?`, args: [id] }).catch(() => {});
+    }
+  } catch {}
+}
+
+function uniqueEmail(prefix: string): string {
+  return `${prefix}${Date.now()}@example.com`;
+}
 
 // Rendered text only: textContent('body') includes inline <script>/<style>
 // payloads (e.g. Next.js flight IDs containing "4K"), which makes
@@ -25,7 +42,7 @@ async function openScriptEditor(page: Page) {
   if (await headerToggle.isVisible().catch(() => false)) {
     await headerToggle.click();
   } else {
-    await openCompactNav(page);
+    // Compact shell: the toggle lives in the overflow area of the top bar.
     await page.getByRole('button', { name: 'Settings' }).first().click();
   }
 
@@ -56,7 +73,9 @@ test.describe('Smoke Test - Landing Page', () => {
 
   test('CTA: "Launch Studio in Browser — No Card Required" navigates to studio', async ({ page }) => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'Launch Studio in Browser — No Card Required' }).first().click();
+    // The page copy uses a plain hyphen, not an em-dash; match either so this
+    // stays robust to copy edits.
+    await page.getByRole('button', { name: /Launch Studio in Browser [-—] No Card Required/ }).first().click();
     await expect(page).toHaveURL(/\/studio/);
   });
 
@@ -287,23 +306,25 @@ test.describe('Smoke Test - Pricing Modal', () => {
 });
 
 test.describe('Smoke Test - Payment Success Page', () => {
-  // The plan label may still render in the receipt, but the page must not claim
-  // the payment succeeded: nothing here is server-verified, so the heading has to
-  // stay neutral. See e2e/support.spec.ts for the full verification contract.
-  test('displays Creator (not Pro) for creator plans', async ({ page }) => {
+  // A browser redirect cannot activate a plan: the page must stay neutral
+  // ("Confirming your payment") until the server sees a verified Paddle
+  // transaction, and it must never name a plan or claim success client-side.
+  // See e2e/support.spec.ts for the full verification contract.
+  test('stays neutral for a creator plan redirect', async ({ page }) => {
     await page.goto('/support/success?order_id=test123&plan=creator_monthly');
     await page.waitForLoadState('networkidle');
-    await expect(page.getByText('Creator (1 month)').first()).toBeVisible();
-    await expect(page.locator('h1').getByText('Pro')).not.toBeVisible();
-    await expect(page.getByRole('heading', { name: /payment successful/i })).toHaveCount(0);
+    await expect(page.getByText('Confirming your payment').first()).toBeVisible();
+    await expect(page.getByText('Confirming your payment')).toHaveCount(1);
+    await expect(page.getByRole('heading', { name: /payment successful|payment confirmed/i })).toHaveCount(0);
+    await expect(page.getByText(/Creator \(|Pro \(/)).toHaveCount(0);
   });
 
-  test('displays Creator (not Pro) for legacy pro plan', async ({ page }) => {
+  test('stays neutral for a legacy pro plan redirect', async ({ page }) => {
     await page.goto('/support/success?order_id=test123&plan=pro_yearly');
     await page.waitForLoadState('networkidle');
-    await expect(page.getByText('Creator (1 year)').first()).toBeVisible();
-    await expect(page.locator('h1').getByText('Pro')).not.toBeVisible();
-    await expect(page.getByRole('heading', { name: /payment successful/i })).toHaveCount(0);
+    await expect(page.getByText('Confirming your payment').first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: /payment successful|payment confirmed/i })).toHaveCount(0);
+    await expect(page.getByText(/Creator \(|Pro \(/)).toHaveCount(0);
   });
 });
 
@@ -389,15 +410,14 @@ test.describe('Smoke Test - API Contract', () => {
 });
 
 async function gotoLibrary(page: Page) {
-  // At xl the destination is a button in the side rail; below xl it is behind
-  // the hamburger, so open the menu first when the rail is not on screen.
-  const railRecordings = page
-    .getByRole('navigation', { name: 'Main navigation' })
-    .getByRole('button', { name: 'Recordings' });
-  if (!(await railRecordings.isVisible().catch(() => false))) {
-    await openCompactNav(page);
-  }
-  await page.getByRole('button', { name: 'Recordings' }).first().click();
+  // The Library is a first-class shell destination (/library); recordings,
+  // exports and media assets share its tabbed browser.
+  await page.goto('/library');
+  await page.waitForLoadState('networkidle');
+}
+
+async function openLibraryTab(page: Page, label: string) {
+  await page.getByRole('tab', { name: label }).click();
 }
 
 test.describe('Smoke Test - Studio UI States', () => {
@@ -414,7 +434,7 @@ test.describe('Smoke Test - Studio UI States', () => {
     await page.waitForLoadState('networkidle');
     await dismissWelcomeModal(page);
     await expect(page.getByRole('button', { name: 'Enable Camera & Microphone' })).toBeVisible();
-    await expect(page.getByText('Studio Ready')).toBeVisible();
+    await expect(page.getByText('Your studio is ready')).toBeVisible();
   });
 
   test('device pickers open from the transport chips', async ({ page }) => {
@@ -452,47 +472,38 @@ test.describe('Smoke Test - Studio UI States', () => {
     }
   });
 
-  test('inspector is reachable as a drawer below the 1280px breakpoint', async ({ page }) => {
-    // Below 1280px there is no IconRail, so the compact menu's Settings entry
-    // is the only way in. It must actually open something.
-    await page.setViewportSize({ width: 1100, height: 800 });
-    await page.goto('/studio');
-    await page.waitForLoadState('networkidle');
-    await dismissWelcomeModal(page);
-
-    await openCompactNav(page);
-    const settingsButton = page.getByRole('button', { name: 'Settings' }).first();
-    await expect(settingsButton).toBeVisible();
-    await settingsButton.click();
-    await expect(page.getByRole('dialog', { name: 'Inspector panel' })).toBeVisible();
-  });
-
-  test('below the breakpoint the side rail is hidden and the compact menu is shown', async ({ page }) => {
-    await page.setViewportSize({ width: 1100, height: 800 });
-    await page.goto('/studio');
-    await page.waitForLoadState('networkidle');
-    await dismissWelcomeModal(page);
-
-    await expect(page.getByRole('navigation', { name: 'Compact navigation' })).toBeVisible();
-    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
-
-    // The destinations are no longer pinned to the bottom of the viewport;
-    // they are disclosed by the hamburger, and each one is still reachable.
-    await expect(page.getByRole('button', { name: 'Open navigation menu' })).toBeVisible();
-    await openCompactNav(page);
-    await expect(
-      page.getByRole('navigation', { name: 'Compact navigation' }).getByRole('button', { name: 'New Video' }),
-    ).toBeVisible();
-  });
-
-  test('at the breakpoint the side rail replaces the bottom nav', async ({ page }) => {
+  test('the shell rail carries primary navigation from md up', async ({ page }) => {
+    // The app shell's rail (md+) is the single primary navigation: Home,
+    // Record, Create, Projects, Library, Exports. The old studio-local rail +
+    // compact menu pair is gone — one navigation system for every module.
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/studio');
     await page.waitForLoadState('networkidle');
     await dismissWelcomeModal(page);
 
-    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
-    await expect(page.getByRole('navigation', { name: 'Compact navigation' })).toHaveCount(0);
+    const rail = page.getByRole('navigation', { name: 'Primary' });
+    await expect(rail).toBeVisible();
+    for (const label of ['Record', 'Create', 'Projects', 'Library']) {
+      await expect(rail.getByRole('link', { name: label })).toBeVisible();
+    }
+  });
+
+  test('below md the rail collapses into a drawer with the same destinations', async ({ page }) => {
+    await page.setViewportSize({ width: 640, height: 900 });
+    await page.goto('/studio');
+    await page.waitForLoadState('networkidle');
+    await dismissWelcomeModal(page);
+
+    await expect(page.getByRole('navigation', { name: 'Primary' })).toHaveCount(0);
+    const trigger = page.getByRole('button', { name: 'Open navigation' });
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    const drawer = page.getByRole('dialog', { name: 'Navigation' });
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole('link', { name: 'Library' })).toBeVisible();
+    await expect(drawer.getByRole('link', { name: 'Projects' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(drawer).not.toBeVisible();
   });
 
   test('mic toggle flips mute state', async ({ page }) => {
@@ -513,13 +524,15 @@ test.describe('Smoke Test - Studio UI States', () => {
     await page.waitForLoadState('networkidle');
     await dismissWelcomeModal(page);
     // Desktop renders an inline aside (assert its open state); mobile renders
-    // a slide-in dialog (assert its transition class instead).
+    // a slide-in dialog (assert its transition class instead). The shell rail
+    // is also an <aside>, so target the inspector by its label.
     const headerToggle = page.getByRole('button', { name: 'Toggle inspector panel' });
     const toggle = await headerToggle.isVisible().catch(() => false)
       ? headerToggle
       : page.getByRole('button', { name: 'Settings' }).first();
-    if (await page.locator('aside').count() > 0) {
-      const aside = page.locator('aside').first();
+    const inspectorAside = page.locator('aside[aria-label="Inspector panel"]');
+    if (await inspectorAside.count() > 0) {
+      const aside = inspectorAside.first();
       const before = await aside.getAttribute('aria-hidden');
       await toggle.click();
       await expect.poll(async () => aside.getAttribute('aria-hidden')).not.toBe(before);
@@ -560,12 +573,18 @@ test.describe('Smoke Test - Studio UI States', () => {
     }
   });
 
-  test('timer shows Ready 00:00 before recording', async ({ page }) => {
+  test('idle transport shows the quiet 00:00 clock where it fits (2xl+)', async ({ page }) => {
+    // The idle clock is shown only where the transport has room for it (2xl+).
+    // Below that the canvas Timer carries elapsed time while recording, and
+    // the state is carried by the primary control.
+    await page.setViewportSize({ width: 1600, height: 900 });
     await page.goto('/studio');
     await page.waitForLoadState('networkidle');
     await dismissWelcomeModal(page);
     await expect(page.getByText('00:00').first()).toBeVisible();
-    await expect(page.getByText('Ready').first()).toBeVisible();
+    await expect(
+      page.getByLabel('Recording controls').getByRole('button', { name: 'Start Recording' }),
+    ).toBeVisible();
   });
 
   test('typing a script shows it in the teleprompter', async ({ page }) => {
@@ -583,11 +602,10 @@ test.describe('Smoke Test - Studio UI States', () => {
   });
 
   test('library shows empty states on a fresh profile', async ({ page }) => {
-    await page.goto('/studio');
-    await page.waitForLoadState('networkidle');
-    await dismissWelcomeModal(page);
     await gotoLibrary(page);
+    await openLibraryTab(page, 'Recordings');
     await expect(page.getByText('No recordings yet')).toBeVisible();
+    await openLibraryTab(page, 'Exports');
     await expect(page.getByText('No saved exports yet')).toBeVisible();
   });
 });
@@ -676,6 +694,7 @@ test.describe('Smoke Test - Camera Journey (chromium)', () => {
   test('library preview modal shows user-worded metadata', async ({ page }) => {
     await recordTake(page);
     await gotoLibrary(page);
+    await openLibraryTab(page, 'Recordings');
     await page.getByRole('button', { name: /^Preview video$/ }).first().click();
     // The library's existing-recording surface. Workflow B: it previews and
     // exports the stored take, so its dialog is named for the visible title.
@@ -711,14 +730,23 @@ test.describe('Smoke Test - Camera Journey (chromium)', () => {
   });
 
   test('export encodes, completes, and downloads a real file', async ({ page }) => {
-    test.setTimeout(180_000);
-    await recordTake(page);
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Export recording' });
-    await expect(dialog).toBeVisible({ timeout: 15000 });
-    await dialog.getByRole('button', { name: /Export YouTube/ }).click();
-    const downloadBtn = dialog.getByRole('button', { name: /Download Video/i });
-    await expect(downloadBtn).toBeVisible({ timeout: 150000 });
+    // Export is an account moment by design: a guest clicking Export is asked
+    // to sign in with the take preserved, and the render runs for the signed-in
+    // Free plan (YouTube 16:9 is Free-eligible). The guest gate itself is
+    // asserted in 'locked platform proposes an upgrade, export stays on
+    // YouTube' and by unit tests; this journey verifies the full authenticated
+    // encode → complete → download → real-MP4-bytes pipeline.
+    test.setTimeout(240_000);
+    const email = uniqueEmail('smokeexport');
+    try {
+      await apiRegister(page.request, email);
+      await recordTake(page);
+      await page.getByRole('button', { name: 'Export', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Export recording' });
+      await expect(dialog).toBeVisible({ timeout: 15000 });
+      await dialog.getByRole('button', { name: /Export YouTube/ }).click();
+      const downloadBtn = dialog.getByRole('button', { name: /Download Video/i });
+      await expect(downloadBtn).toBeVisible({ timeout: 150000 });
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       downloadBtn.click(),
@@ -742,5 +770,8 @@ test.describe('Smoke Test - Camera Journey (chromium)', () => {
     expect({ width: artifact?.width, height: artifact?.height }).toEqual({ width: 1280, height: 720 });
     expect(artifact?.durationSeconds ?? 0, 'container duration must be positive').toBeGreaterThan(0);
     expect(Number.isFinite(artifact?.durationSeconds), 'container duration must be finite').toBe(true);
+    } finally {
+      await cleanupTestUser(email);
+    }
   });
 });

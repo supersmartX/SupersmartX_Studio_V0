@@ -4,7 +4,8 @@
   "description": "Interactive Teleprompter and Video Script Reader",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/check-env.mjs && next dev",
+    "env:check": "node scripts/check-env.mjs",
     "postinstall": "prisma generate",
     "build": "next build",
     "start": "next start",

@@ -84,12 +84,8 @@ interface TransportBarProps {
   onAudioDeviceChange: (deviceId: string) => void;
   onRefreshDevices: () => void;
   /**
-   * The Free daily recording budget, already resolved by the caller from real
-   * state (`null` remaining = Creator/unlimited). When provided it renders the
-   * DailyRecordingIndicator in the bar's right zone — until now that budget
-   * was only ever announced in toasts and enforced by an auto-stop, with no
-   * always-visible read-out. Omitted (tests, other hosts) renders the zone
-   * exactly as before: an empty optical mirror.
+   * Compatibility input for older hosts. Recording duration is now unlimited,
+   * so the indicator no longer renders a countdown or enforces a quota.
    */
   dailyBudget?: { remainingSeconds: number | null; totalSeconds: number } | null;
 }
@@ -209,10 +205,10 @@ function DeviceChip({
     <div
       className={`relative flex items-center rounded-full transition-colors ${
         inactive
-          ? 'bg-white/[0.03] ring-1 ring-white/[0.05]'
+          ? 'bg-hover ring-1 ring-ring-faint'
           : isOff
             ? 'bg-recording/10 ring-1 ring-recording/25'
-            : 'bg-white/[0.04] ring-1 ring-white/[0.06] hover:bg-white/[0.07]'
+            : 'bg-hover ring-1 ring-ring-faint hover:bg-hover'
       }`}
     >
       <button
@@ -241,7 +237,7 @@ function DeviceChip({
         aria-expanded={isOpen}
         aria-label={`${deviceName} device options`}
         title="Device options"
-        className="flex items-center justify-center w-7 max-sm:w-6 h-11 rounded-full text-text-muted transition-colors hover:text-text-primary hover:bg-white/[0.06] disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+        className="flex items-center justify-center w-7 max-sm:w-6 h-11 rounded-full text-text-muted transition-colors hover:text-text-primary hover:bg-hover disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
       >
         <ChevronDownIcon className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
@@ -302,7 +298,7 @@ function DeviceMenuList({
               className={`mx-1.5 flex w-[calc(100%_-_0.75rem)] items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-[12px] transition-colors min-h-10 ${
                 selected
                   ? 'bg-accent/10 text-text-primary'
-                  : 'text-text-secondary hover:bg-white/[0.05] hover:text-text-primary'
+                  : 'text-text-secondary hover:bg-hover hover:text-text-primary'
               }`}
             >
               <span className="truncate">{item.label}</span>
@@ -440,11 +436,11 @@ export function TransportBar({
           setOpenMenu(null);
         }}
       />
-      <div className="border-t border-white/[0.06]">
+      <div className="border-t border-border-faint">
         <button
           onClick={onRefreshDevices}
           aria-label="Refresh devices"
-          className="w-full flex items-center gap-2 px-3.5 py-2 text-[12px] text-text-muted hover:text-text-primary hover:bg-white/[0.05] transition-colors min-h-10"
+          className="w-full flex items-center gap-2 px-3.5 py-2 text-[12px] text-text-muted hover:text-text-primary hover:bg-hover transition-colors min-h-10"
         >
           <RefreshIcon className="w-3.5 h-3.5" />
           <span>Refresh devices</span>
@@ -465,11 +461,11 @@ export function TransportBar({
           setOpenMenu(null);
         }}
       />
-      <div className="border-t border-white/[0.06]">
+      <div className="border-t border-border-faint">
         <button
           onClick={onRefreshDevices}
           aria-label="Refresh devices"
-          className="w-full flex items-center gap-2 px-3.5 py-2 text-[12px] text-text-muted hover:text-text-primary hover:bg-white/[0.05] transition-colors min-h-10"
+          className="w-full flex items-center gap-2 px-3.5 py-2 text-[12px] text-text-muted hover:text-text-primary hover:bg-hover transition-colors min-h-10"
         >
           <RefreshIcon className="w-3.5 h-3.5" />
           <span>Refresh devices</span>
@@ -489,7 +485,7 @@ export function TransportBar({
       // content (inspector open at 1280–1439, mode labels at 2xl, the daily
       // budget indicator) overflowed into the centre column instead of
       // competing for space.
-      className="relative h-16 lg:h-14 border-t border-border-subtle bg-surface/95 backdrop-blur-sm grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 lg:gap-3 px-3 sm:px-6 shrink-0 z-20"
+      className="relative h-16 lg:h-14 border-t border-border-subtle bg-surface/95 backdrop-blur-sm grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] max-sm:grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 lg:gap-3 max-sm:gap-1.5 px-3 sm:px-6 shrink-0 z-20"
       aria-label="Recording controls"
     >
       {/* UX-002: a disabled Start used to be a dimmed circle whose only
@@ -562,7 +558,7 @@ export function TransportBar({
             live controls for the finished one. The review surface owns the
             re-acquire/start-fresh path instead. */}
         {!hasRecording && (
-          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex flex-1 items-center gap-1 sm:gap-1.5 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {/* Capture source — Camera, Screen, or Screen + Webcam. Switching
                 is only allowed while idle so a live take is never disrupted:
                 the group itself unmounts during a take. The mode labels yield
@@ -580,7 +576,7 @@ export function TransportBar({
                 aria-checked={captureSource === 'camera'}
                 onClick={() => onCaptureSourceChange('camera')}
                 disabled={devicePickUnavailable}
-                className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors min-h-[36px] ${
+                className={`flex items-center gap-1 px-2 max-sm:px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors min-h-[36px] ${
                   captureSource === 'camera'
                     ? 'bg-elevated text-text-primary shadow-sm'
                     : 'text-text-muted hover:text-text-secondary'
@@ -597,7 +593,7 @@ export function TransportBar({
                 aria-checked={captureSource === 'screen'}
                 onClick={() => onCaptureSourceChange('screen')}
                 disabled={devicePickUnavailable || !screenShareSupported}
-                className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors min-h-[36px] ${
+                className={`flex items-center gap-1 px-2 max-sm:px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors min-h-[36px] ${
                   captureSource === 'screen'
                     ? 'bg-elevated text-text-primary shadow-sm'
                     : 'text-text-muted hover:text-text-secondary'
@@ -614,7 +610,7 @@ export function TransportBar({
                 aria-checked={captureSource === 'screen-camera'}
                 onClick={() => onCaptureSourceChange('screen-camera')}
                 disabled={devicePickUnavailable || !screenShareSupported}
-                className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors min-h-[36px] ${
+                className={`flex items-center gap-1 px-2 max-sm:px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors min-h-[36px] ${
                   captureSource === 'screen-camera'
                     ? 'bg-elevated text-text-primary shadow-sm'
                     : 'text-text-muted hover:text-text-secondary'
@@ -668,7 +664,11 @@ export function TransportBar({
               >
                 <span className="flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 text-sm font-medium">
                   <ScreenShareIcon className="w-4 h-4" />
-                  <span className="hidden sm:inline">
+                  {/* Long source names ("Entire Screen") are the widest thing in
+                      the chip row. Below 3xl they stay screen-reader-only so the
+                      mic and camera chips keep their slot instead of scrolling
+                      out of view on laptop widths. */}
+                  <span className="sr-only 3xl:not-sr-only">
                     {isScreenSharing
                       ? screenShareSurface === 'monitor'
                         ? 'Entire Screen'
@@ -720,7 +720,12 @@ export function TransportBar({
           pause/stop is absolutely positioned so the primary never drifts off
           centre: to its right from sm up, to its left on phones (the device
           chips own the right edge there). */}
-      <div className="relative flex items-center justify-center gap-2 sm:gap-3 shrink-0 col-start-2 row-start-1">
+      {/* On phones the bar is a straight left→right row: chips get the full
+          1fr width and the primary action sits flush right (next to the
+          budget pill). The desktop's centred mirror layout was the thing that
+          squeezed the device chips into ~120px on a 375px screen, clipping
+          half the mic chip behind the Record button. */}
+      <div className="relative flex items-center justify-center gap-2 sm:gap-3 shrink-0 col-start-2 row-start-1 max-sm:justify-self-end max-sm:pr-0">
         {/* In review, Export is the primary action and Retake lives on the
             review surface. Leaving a second Record here duplicated the action
             and implied the finished take could be overwritten in place. */}
@@ -793,7 +798,7 @@ export function TransportBar({
         {isCountdown && (
           <button
             onClick={onCancelCountdown}
-            className="flex items-center justify-center gap-1.5 h-11 sm:h-12 px-4 max-sm:px-2.5 max-sm:min-w-[44px] rounded-full bg-white/[0.06] ring-1 ring-white/[0.08] text-text-secondary hover:text-text-primary hover:bg-white/[0.09] transition-colors shrink-0"
+            className="flex items-center justify-center gap-1.5 h-11 sm:h-12 px-4 max-sm:px-2.5 max-sm:min-w-[44px] rounded-full bg-hover ring-1 ring-ring-faint text-text-secondary hover:text-text-primary hover:bg-hover-strong transition-colors shrink-0"
             aria-label="Stop countdown"
           >
             <StopIcon className="w-4 h-4" />
@@ -815,7 +820,7 @@ export function TransportBar({
             // cluster means "stop" — letting Pause take that click would
             // stop the take from a button that says Pause. It is removed
             // rather than merely disabled so a second tap can only mean Stop.
-            className="absolute top-1/2 right-full mr-1.5 -translate-y-1/2 flex items-center justify-center gap-1.5 px-2.5 rounded-full transition-colors min-w-[44px] min-h-[44px] shrink-0 text-text-muted hover:text-text-primary hover:bg-white/[0.06] lg:left-full lg:right-auto lg:ml-1.5 lg:mr-0"
+            className="absolute top-1/2 right-full mr-1.5 -translate-y-1/2 flex items-center justify-center gap-1.5 px-2.5 rounded-full transition-colors min-w-[44px] min-h-[44px] shrink-0 text-text-muted hover:text-text-primary hover:bg-hover lg:left-full lg:right-auto lg:ml-1.5 lg:mr-0"
           >
             <PauseIcon className="w-4 h-4" />
           </button>

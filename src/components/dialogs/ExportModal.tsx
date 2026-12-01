@@ -17,6 +17,7 @@ import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
 import { formatTime, platformDisplayName, formatQualityLabel } from '@/utils/format';
 import { getPreviewCropGeometry } from '@/lib/composition';
 import { resolveInitialExportPlatform } from '@/lib/export/export-config';
+import { DEFAULT_SOURCE_DIMENSIONS } from '@/config/composition-presets';
 import { useModalAnimation } from '@/hooks/useModalAnimation';
 
 interface ExportModalProps {
@@ -129,6 +130,19 @@ export function ExportModal({
 
   const isGuest = !isAuthenticated;
   const entitlementsView = getEntitlements(userPlan as 'free' | 'creator_monthly' | 'creator_yearly' | 'pro_monthly' | 'pro_yearly');
+  // Access policy: a guest never renders an export — Export is the sign-in
+  // moment. The sheet stays mounted behind the auth modal (the AuthModal is
+  // raised on top by the studio page without closing this drawer), so the
+  // take, preview and platform choice survive sign-in and this ref resumes
+  // the exact export the guest asked for once they come back authenticated.
+  const resumeExportAfterAuthRef = useRef(false);
+  useEffect(() => {
+    if (!isAuthenticated || !resumeExportAfterAuthRef.current) return;
+    resumeExportAfterAuthRef.current = false;
+    if (!masterRecording || !exportConfig) return;
+    setPendingAutoExport(true);
+    setStep('encoding');
+  }, [isAuthenticated, masterRecording, exportConfig]);
   // Free plan has unlimited local downloads — mirror entitlements instead of an old hardcoded reject.
   const canDownloadFile = isAuthenticated && entitlementsView.canDownload;
 
@@ -164,8 +178,8 @@ export function ExportModal({
     autoSelectedRef.current = chosen;
     onSelectPlatform(
       chosen,
-      masterRecording.sourceWidth || 1920,
-      masterRecording.sourceHeight || 1080,
+      masterRecording.sourceWidth || DEFAULT_SOURCE_DIMENSIONS.width,
+      masterRecording.sourceHeight || DEFAULT_SOURCE_DIMENSIONS.height,
       entitlements.maxResolution,
     );
   }, [isVisible, masterRecording, exportConfig, isGuest, userPlan, initialPlatformId, onSelectPlatform]);
@@ -176,6 +190,14 @@ export function ExportModal({
     const entitlements = getEntitlements(userPlan as 'free' | 'creator_monthly' | 'creator_yearly' | 'pro_monthly' | 'pro_yearly');
     if (!entitlements.canExport) {
       onDownloadLimitReached();
+      return;
+    }
+    if (isGuest) {
+      // Server-authoritative rule mirrored client-side: guests have no
+      // downloadable export. Ask for sign-in instead of rendering; the take
+      // stays exactly where it is (IndexedDB + this open sheet).
+      resumeExportAfterAuthRef.current = true;
+      onAuthRequired();
       return;
     }
     if (isLockedPlatform(exportConfig.platformId)) {
@@ -215,7 +237,7 @@ export function ExportModal({
       setIsExporting(false);
       setExportProgress(0);
     }
-  }, [masterRecording, exportConfig, onStartExport, showToast, isGuest, isLockedPlatform, onDownloadLimitReached, userPlan]);
+  }, [masterRecording, exportConfig, onStartExport, showToast, isGuest, isLockedPlatform, onDownloadLimitReached, onAuthRequired, userPlan]);
 
   // Free users skip the crop step entirely: the platform step flags a pending export and,
   // once a fresh config exists (auto-selected YouTube 16:9), encoding starts immediately.
@@ -502,8 +524,8 @@ export function ExportModal({
               {isGuest && (
                 <div className="flex items-center gap-3 p-3 rounded-lg bg-elevated border border-border-subtle">
                   <div className="flex flex-col gap-0.5">
-                    <span className="text-[12px] font-medium text-text-primary">Export as guest — YouTube 16:9 included</span>
-                    <span className="text-[12px] text-text-secondary">Sign in for all formats, higher quality, and cloud library.</span>
+                    <span className="text-[12px] font-medium text-text-primary">Sign in to export your video</span>
+                    <span className="text-[12px] text-text-secondary">Your recording is saved on this device — it will be here after you sign in. A free account includes YouTube 16:9 exports.</span>
                   </div>
                   <Button variant="secondary" size="sm" onClick={onAuthRequired} className="shrink-0 ml-auto">
                     Sign in
@@ -530,8 +552,8 @@ export function ExportModal({
                 videoStyle={
                   exportConfig
                     ? getPreviewCropGeometry(
-                        masterRecording.sourceWidth || 1920,
-                        masterRecording.sourceHeight || 1080,
+                        masterRecording.sourceWidth || DEFAULT_SOURCE_DIMENSIONS.width,
+                        masterRecording.sourceHeight || DEFAULT_SOURCE_DIMENSIONS.height,
                         exportConfig.outputWidth,
                         exportConfig.outputHeight,
                       ).style
@@ -575,6 +597,13 @@ export function ExportModal({
                   size="lg"
                   data-modal-initial-focus
                   onClick={() => {
+                    if (isGuest) {
+                      // Contextual conversion: the export intent is remembered and
+                      // resumed right after sign-in (same sheet, same format).
+                      resumeExportAfterAuthRef.current = true;
+                      onAuthRequired();
+                      return;
+                    }
                     if (isLockedPlatform(exportConfig.platformId)) {
                       onDownloadLimitReached();
                       return;

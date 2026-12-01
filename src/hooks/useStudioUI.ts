@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { executePendingDownload } from '@/lib/auth-guard';
 
 export function useStudioUI() {
@@ -20,15 +20,25 @@ export function useStudioUI() {
     setIsPricingModalOpen(true);
   }, []);
 
-  return {
-    isDrawerVisible,
-    setIsDrawerVisible,
-    isAuthModalOpen,
-    setIsAuthModalOpen,
-    isPricingModalOpen,
-    setIsPricingModalOpen,
-    handleAuthRequired,
-    handleAuthSuccess,
-    handlePricingClick,
-  };
+  return useMemo(
+    () => ({
+      isDrawerVisible,
+      setIsDrawerVisible,
+      isAuthModalOpen,
+      setIsAuthModalOpen,
+      isPricingModalOpen,
+      setIsPricingModalOpen,
+      handleAuthRequired,
+      handleAuthSuccess,
+      handlePricingClick,
+    }),
+    [
+      isDrawerVisible,
+      isAuthModalOpen,
+      isPricingModalOpen,
+      handleAuthRequired,
+      handleAuthSuccess,
+      handlePricingClick,
+    ],
+  );
 }

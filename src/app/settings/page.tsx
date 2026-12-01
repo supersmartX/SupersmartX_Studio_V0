@@ -1,17 +1,19 @@
-import type { Metadata } from 'next';
-import { redirect } from 'next/navigation';
-import { auth } from '@/auth';
 import { SettingsClient } from '@/components/settings/SettingsClient';
+import { AppShell } from '@/components/shell/AppShell';
 
-export const metadata: Metadata = {
+export const metadata = {
   title: 'Account settings — SupersmartX Studio',
   robots: { index: false },
 };
 
 export const dynamic = 'force-dynamic';
 
-export default async function SettingsPage() {
-  const session = await auth();
-  if (!session?.user?.id) redirect('/');
-  return <SettingsClient />;
+// Open to guests by design: appearance, recording, editor and export
+// preferences are device-local and fully functional without a session. The
+// account-only sections inside SettingsClient (profile, plan & billing,
+// security, danger zone) render in a disabled guest state instead of a
+// redirect — nothing here mutates account data without an authenticated
+// server action behind it.
+export default function SettingsPage() {
+  return <AppShell><SettingsClient /></AppShell>;
 }

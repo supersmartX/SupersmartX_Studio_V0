@@ -3,6 +3,7 @@
 import { useState, useCallback, useMemo } from 'react';
 import type { RecordingConfiguration, PlatformId, AspectRatio } from '@/types';
 import { PLATFORM_PRESETS, DEFAULT_PLATFORM_ID } from '@/constants';
+import { DEFAULT_SOURCE_DIMENSIONS } from '@/config/composition-presets';
 
 interface UseRecordingConfigReturn {
   config: RecordingConfiguration;
@@ -37,8 +38,8 @@ function deriveResolution(
 ): { width: number; height: number } {
   if (platformId === 'custom') {
     // Validate custom dimensions
-    const validWidth = Math.max(1, Math.min(1920, Math.floor(customWidth)));
-    const validHeight = Math.max(1, Math.min(1080, Math.floor(customHeight)));
+    const validWidth = Math.max(1, Math.min(DEFAULT_SOURCE_DIMENSIONS.width, Math.floor(customWidth)));
+    const validHeight = Math.max(1, Math.min(DEFAULT_SOURCE_DIMENSIONS.height, Math.floor(customHeight)));
     return { width: validWidth, height: validHeight };
   }
   const preset = getPlatformPreset(platformId);
@@ -48,8 +49,8 @@ function deriveResolution(
 export function useRecordingConfig(): UseRecordingConfigReturn {
   const [platformId, setPlatformIdState] = useState<PlatformId>(DEFAULT_PLATFORM_ID);
   const [customAspectRatio, setCustomAspectRatioState] = useState<AspectRatio>('16:9');
-  const [customWidth, setCustomWidth] = useState(1920);
-  const [customHeight, setCustomHeight] = useState(1080);
+  const [customWidth, setCustomWidth] = useState<number>(DEFAULT_SOURCE_DIMENSIONS.width);
+  const [customHeight, setCustomHeight] = useState<number>(DEFAULT_SOURCE_DIMENSIONS.height);
   const [videoDeviceId, setVideoDeviceId] = useState('');
   const [audioDeviceId, setAudioDeviceId] = useState('');
   const [isMirrored, setIsMirrored] = useState(true);
@@ -88,8 +89,8 @@ export function useRecordingConfig(): UseRecordingConfigReturn {
 
   // Set custom dimensions with validation
   const setCustomDimensions = useCallback((width: number, height: number) => {
-    const validWidth = Math.max(1, Math.min(1920, Math.floor(width)));
-    const validHeight = Math.max(1, Math.min(1080, Math.floor(height)));
+    const validWidth = Math.max(1, Math.min(DEFAULT_SOURCE_DIMENSIONS.width, Math.floor(width)));
+    const validHeight = Math.max(1, Math.min(DEFAULT_SOURCE_DIMENSIONS.height, Math.floor(height)));
     setCustomWidth(validWidth);
     setCustomHeight(validHeight);
   }, []);
@@ -138,8 +139,8 @@ export function useRecordingConfig(): UseRecordingConfigReturn {
   const resetConfig = useCallback(() => {
     setPlatformIdState(DEFAULT_PLATFORM_ID);
     setCustomAspectRatioState('16:9');
-    setCustomWidth(1920);
-    setCustomHeight(1080);
+    setCustomWidth(DEFAULT_SOURCE_DIMENSIONS.width);
+    setCustomHeight(DEFAULT_SOURCE_DIMENSIONS.height);
     setIsMirrored(true);
   }, []);
 

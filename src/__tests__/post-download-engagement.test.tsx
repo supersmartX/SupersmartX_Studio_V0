@@ -194,6 +194,9 @@ describe('ExportModal post-download gating', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: HEADING })).toBeNull());
   });
 
+  // Freemium access policy: guests never render an export — Export is the
+  // sign-in moment (see export-guest-gate.test.tsx). The popup must not open
+  // and no encoding may start for an unauthenticated visitor.
   it('does not open the popup when a guest is asked to sign in', async () => {
     const props = renderModal({
       isAuthenticated: false,
@@ -206,9 +209,10 @@ describe('ExportModal post-download gating', () => {
       }) as ExportJob),
     });
 
-    await exportAndDownload();
+    fireEvent.click(screen.getByRole('button', { name: /^Export YouTube/ }));
 
     await waitFor(() => expect(props.onAuthRequired).toHaveBeenCalled());
+    expect(props.onStartExport).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: HEADING })).toBeNull();
   });
 

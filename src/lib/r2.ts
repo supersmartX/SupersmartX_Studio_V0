@@ -179,6 +179,10 @@ export async function deleteRecording(key: string): Promise<void> {
   await client.send(command);
 }
 
+export async function deleteFile(key: string): Promise<void> {
+  return deleteRecording(key);
+}
+
 export async function getSignedUploadUrl(
   key: string,
   contentType: string = 'video/mp4',
@@ -306,4 +310,23 @@ export function generateRecordingKey(
   }
   const uuid = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return `recordings/${userId}/${uuid}.${extension}`;
+}
+
+const MEDIA_ASSET_EXTENSIONS = [
+  'mp4', 'webm', 'mov', 'mkv', 'avi',
+  'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'avif',
+  'mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac',
+];
+
+export function generateMediaAssetKey(userId: string, extension: string): string {
+  const ext = extension.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!MEDIA_ASSET_EXTENSIONS.includes(ext)) {
+    throw new Error(`Invalid media extension: ${extension}`);
+  }
+  const uuid = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `media/${userId}/${uuid}.${ext}`;
+}
+
+export function isAllowedMediaAssetExtension(extension: string): boolean {
+  return MEDIA_ASSET_EXTENSIONS.includes(extension.toLowerCase().replace(/[^a-z0-9]/g, ''));
 }

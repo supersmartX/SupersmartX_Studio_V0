@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { useSession, signOut } from 'next-auth/react';
-import { ShareIcon, DownloadIcon, SettingsIcon } from '@/components/icons';
+import { ShareIcon, DownloadIcon, PanelRightIcon } from '@/components/icons';
 import { isCreatorPlan } from '@/lib/entitlements';
 import { useDismissOnOutsideClick } from '@/hooks/useDismissOnOutsideClick';
 import { useAccountBilling } from '@/hooks/useAccountBilling';
@@ -25,6 +25,8 @@ interface HeaderProps {
    * desktop where the side rail already provides those destinations.
    */
   compactNav?: React.ReactNode;
+  /** When true, render only the right-side actions for embedding in the app shell top bar. */
+  embedded?: boolean;
 }
 
 export function Header({
@@ -37,6 +39,7 @@ export function Header({
   userPlan = 'free',
   onPricingClick,
   compactNav,
+  embedded = false,
 }: HeaderProps) {
   const { data: session } = useSession();
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -70,22 +73,7 @@ export function Header({
       ? formatBillingDate(billing.planExpiresAt)
       : null;
 
-  return (
-    <header className="h-12 border-b border-border-subtle bg-surface flex items-center px-3 sm:px-5 justify-between shrink-0 z-30">
-      {/* Left: menu (compact) + Logo */}
-      <div className="flex items-center min-w-0">
-        {compactNav}
-        <Link href="/" className="py-2.5 text-[14px] font-semibold tracking-tight text-text-primary truncate hover:text-text-secondary transition-colors" aria-label="SupersmartX Studio">
-          SupersmartX
-          {/* Phones run out of room once Share/Export/Inspector appear, and the
-              brand ellipsised to "SupersmartX S…". Drop the qualifier there —
-              the app bar is already inside the Studio — so the name stays whole.
-              The link keeps the full accessible name. */}
-          <span className="hidden sm:inline text-accent-text font-normal"> Studio</span>
-        </Link>
-      </div>
-
-      {/* Right: Actions */}
+  const rightSide = (
       <div className="flex items-center gap-0.5">
         {hasRecording && (
           <button
@@ -116,13 +104,13 @@ export function Header({
         {onToggleInspector && (
           <button
             onClick={onToggleInspector}
-            className="p-2 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
+            className={`p-2 rounded-md text-text-secondary hover:text-text-primary hover:bg-elevated transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center ${isInspectorOpen ? 'bg-accent-muted text-accent-text' : ''}`}
             aria-label={hasRecording ? 'Export settings' : 'Toggle inspector panel'}
-            title={hasRecording ? 'Export settings' : 'Studio settings'}
+            title={hasRecording ? 'Export settings' : 'Studio inspector'}
             aria-haspopup={hasRecording ? 'dialog' : undefined}
             aria-expanded={isInspectorOpen}
           >
-            <SettingsIcon className="w-4 h-4" />
+            <PanelRightIcon className="w-4 h-4" />
           </button>
         )}
 
@@ -160,9 +148,9 @@ export function Header({
                     </span>
                     <span
                       className="text-[12px] text-text-secondary truncate"
-                      title={isCreator ? 'Unlimited recording duration and sessions' : 'Free recording is limited to up to 10 minutes per browser profile per local calendar day. This device-local limit may reset if site data is cleared or you switch browser profiles.'}
+                      title="Unlimited recording duration and teleprompter"
                     >
-                      {isCreator ? 'Unlimited recording duration' : 'Up to 10 min/day per browser profile'}
+                      Unlimited recording duration
                     </span>
                   </div>
                   {accessUntil && (
@@ -275,6 +263,36 @@ export function Header({
           </button>
         )}
       </div>
+  );
+
+  if (embedded) return rightSide;
+
+  return (
+    <header
+      className="h-14 bg-surface border-b border-border-subtle flex items-center justify-between px-3 sm:px-5 shrink-0 relative z-30"
+    >
+      {/* Left: Logo + mobile nav */}
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <Link href="/" className="flex items-center gap-2 group shrink-0">
+          <div className="w-8 h-8 rounded-lg overflow-hidden flex-shrink-0">
+            <img
+              src="/brand/studio/logo/primary/studio-mark-approved-1024.png"
+              alt="SupersmartX Studio logo"
+              className="w-full h-full object-cover"
+              width={32}
+              height={32}
+            />
+          </div>
+          <span className="text-[14px] sm:text-[15px] font-bold text-text-primary tracking-tight whitespace-nowrap">
+            SupersmartX
+            <span className="hidden sm:inline text-accent-text font-normal"> Studio</span>
+          </span>
+        </Link>
+        {compactNav}
+      </div>
+
+      {rightSide}
     </header>
   );
+
 }

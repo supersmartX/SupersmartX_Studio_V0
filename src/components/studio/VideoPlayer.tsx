@@ -6,6 +6,7 @@ import { formatTime } from '@/utils/format';
 import type { AspectRatio } from '@/types';
 import { ASPECT_RATIO_PRESETS } from '@/constants';
 import { GUEST_PREVIEW_MAX_SECONDS } from '@/lib/preview';
+import { Tooltip } from '@/components/ui/Tooltip';
 
 interface VideoPlayerProps {
   videoUrl: string;
@@ -382,29 +383,29 @@ export function VideoPlayer({
 
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <button onClick={togglePlay} aria-label={isPlaying ? 'Pause' : 'Play'} className="text-white hover:text-accent transition-colors">
-                {isPlaying ? <PauseIcon className="w-5 h-5" /> : <PlayIcon className="w-5 h-5" />}
-              </button>
+              <Tooltip content={isPlaying ? 'Pause playback' : 'Play playback'} side="top">
+                <button onClick={togglePlay} aria-label={isPlaying ? 'Pause' : 'Play'} className="text-white hover:text-accent transition-colors">
+                  {isPlaying ? <PauseIcon className="w-5 h-5" /> : <PlayIcon className="w-5 h-5" />}
+                </button>
+              </Tooltip>
 
               {!isPreview && (
                 <>
-                  <button onClick={() => skip(-10)} aria-label="Skip back 10 seconds" className="text-text-secondary hover:text-text-primary text-xs font-mono">
-                    -10s
-                  </button>
-                  <button onClick={() => skip(10)} aria-label="Skip forward 10 seconds" className="text-text-secondary hover:text-text-primary text-xs font-mono">
-                    +10s
-                  </button>
+                  <Tooltip content="Skip back 10 seconds" side="top">
+                    <button onClick={() => skip(-10)} aria-label="Skip back 10 seconds" className="text-text-secondary hover:text-text-primary text-xs font-mono">-10s</button>
+                  </Tooltip>
+                  <Tooltip content="Skip forward 10 seconds" side="top">
+                    <button onClick={() => skip(10)} aria-label="Skip forward 10 seconds" className="text-text-secondary hover:text-text-primary text-xs font-mono">+10s</button>
+                  </Tooltip>
                 </>
               )}
 
               <div className="flex items-center gap-1">
-                <button onClick={toggleMute} aria-label={isMuted ? 'Unmute' : 'Mute'} className="text-text-secondary hover:text-text-primary">
-                  {isMuted || volume === 0 ? (
-                    <SpeakerMutedIcon className="w-4 h-4" />
-                  ) : (
-                    <AudioIcon className="w-4 h-4" />
-                  )}
-                </button>
+                <Tooltip content={isMuted ? 'Unmute' : 'Mute'} side="top">
+                  <button onClick={toggleMute} aria-label={isMuted ? 'Unmute' : 'Mute'} className="text-text-secondary hover:text-text-primary">
+                    {isMuted || volume === 0 ? <SpeakerMutedIcon className="w-4 h-4" /> : <AudioIcon className="w-4 h-4" />}
+                  </button>
+                </Tooltip>
                 <input
                   type="range"
                   min="0"
@@ -427,15 +428,17 @@ export function VideoPlayer({
             <div className="flex items-center gap-2">
               {!isPreview && (
                 <div className="relative" ref={speedMenuRef}>
-                  <button
-                    onClick={() => setShowSpeedMenu(!showSpeedMenu)}
-                    aria-label={`Playback speed: ${playbackRate}x`}
-                    aria-haspopup="true"
-                    aria-expanded={showSpeedMenu}
-                    className="text-micro text-text-secondary hover:text-text-primary font-mono px-1.5 py-0.5 rounded bg-elevated"
-                  >
-                    {playbackRate}x
-                  </button>
+                  <Tooltip content="Change playback speed" side="top">
+                    <button
+                      onClick={() => setShowSpeedMenu(!showSpeedMenu)}
+                      aria-label={`Playback speed: ${playbackRate}x`}
+                      aria-haspopup="true"
+                      aria-expanded={showSpeedMenu}
+                      className="text-micro text-text-secondary hover:text-text-primary font-mono px-1.5 py-0.5 rounded bg-elevated"
+                    >
+                      {playbackRate}x
+                    </button>
+                  </Tooltip>
                   {showSpeedMenu && (
                     <div
                       role="menu"
@@ -460,15 +463,13 @@ export function VideoPlayer({
                 </div>
               )}
 
-              <button onClick={toggleFullscreen} aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} className="text-text-secondary hover:text-text-primary">
-                {isFullscreen ? (
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" />
-                  </svg>
-                ) : (
-                  <FullscreenIcon className="w-4 h-4" />
-                )}
-              </button>
+              <Tooltip content={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} side="top">
+                <button onClick={toggleFullscreen} aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} className="text-text-secondary hover:text-text-primary">
+                  {isFullscreen ? (
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M9 9V4.5M9 9H4.5M9 9L3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5l5.25 5.25" /></svg>
+                  ) : <FullscreenIcon className="w-4 h-4" />}
+                </button>
+              </Tooltip>
             </div>
           </div>
         </div>

@@ -146,7 +146,7 @@ export function WebcamToolbar({
   );
 
   const toolbarButton =
-    'flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg px-2 text-[11px] font-medium text-text-secondary transition-colors hover:bg-white/[0.07] hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40';
+    'flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg px-2 text-[11px] font-medium text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40';
 
   return (
     <div ref={rowRef} className="flex w-full min-w-0 justify-center">
@@ -219,7 +219,7 @@ export function WebcamToolbar({
               onClick={() => moveCorner(corner)}
               aria-label={label}
               title={label}
-              className="flex h-[17px] w-[17px] items-center justify-center rounded-[3px] p-0 text-text-muted transition-colors hover:bg-white/[0.1] hover:text-text-primary"
+              className="flex h-[17px] w-[17px] items-center justify-center rounded-[3px] p-0 text-text-muted transition-colors hover:bg-hover-strongest hover:text-text-primary"
             >
               <span
                 aria-hidden="true"

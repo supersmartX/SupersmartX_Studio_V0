@@ -20,6 +20,8 @@
  * rather than constructing a MediaRecorder that throws.
  */
 
+import { AAC_AUDIO_BITRATE } from '@/config/composition-presets';
+
 export interface SelectedRecordingCodec {
   mimeType: string;
   extension: string;
@@ -94,7 +96,7 @@ export function bitrateForDimensions(
  * configured with (echo cancellation + noise suppression stay ON for the
  * teleprompter use case); higher totals add bytes without audible gain.
  */
-export const RECORDING_AUDIO_BITRATE = 128_000;
+export const RECORDING_AUDIO_BITRATE = AAC_AUDIO_BITRATE;
 
 /** True when this browser can construct a MediaRecorder at all. */
 export function isMediaRecorderSupported(): boolean {

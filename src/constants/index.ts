@@ -24,10 +24,9 @@ export const PRICING_PLANS = {
     priceLabel: '$0',
     forLabel: 'For trying the complete workflow',
     features: [
-      { text: 'Standard teleprompter', highlight: false },
-      { text: '3 min teleprompter per recording', highlight: false },
+      { text: 'Unlimited teleprompter', highlight: false },
       { text: 'Video recording', highlight: false },
-      { text: 'Up to 10 minutes per browser profile per local calendar day', highlight: false },
+      { text: 'Unlimited recording duration', highlight: false },
       { text: 'YouTube 16:9', highlight: false },
       { text: '720p with watermark', highlight: false },
       { text: 'Unlimited local downloads', highlight: true },
