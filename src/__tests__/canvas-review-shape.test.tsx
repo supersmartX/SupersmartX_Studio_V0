@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { Canvas } from '@/components/layout/Canvas';
 import { ASPECT_RATIO_PRESETS } from '@/constants';
 import type { AspectRatio } from '@/types';
@@ -95,5 +95,19 @@ describe('Canvas review box shape per platform', () => {
     expect(video).not.toBeNull();
     expect(video!.style.objectFit).toBe('cover');
     expect(video!.style.objectPosition).toBe('50% 50%');
+  });
+
+  it('disables Focus View when the capture mode is not camera-only', () => {
+    render(
+      <Canvas
+        focusViewEnabled={false}
+        onFocusViewToggle={() => {}}
+        focusViewDisabled
+        aspectRatio="16:9"
+      >
+        <div />
+      </Canvas>,
+    );
+    expect(screen.getByRole('button', { name: 'Focus View' })).toBeDisabled();
   });
 });

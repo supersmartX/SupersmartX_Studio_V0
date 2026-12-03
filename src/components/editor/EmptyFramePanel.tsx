@@ -39,12 +39,13 @@ export function EmptyFramePanel({ frameIndex, media, uploading, onAssign, onUplo
           ))}
         </div>
       )}
-      <label className={`inline-flex px-3 py-1.5 rounded-button border border-border-default bg-elevated cursor-pointer ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
+      <label className={`inline-flex px-3 py-1.5 rounded-button border border-border-default bg-elevated cursor-pointer focus-within:outline-none focus-within:ring-2 focus-within:ring-accent/50 ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
         {uploading ? 'Uploading…' : 'Upload media'}
         <input
           type="file"
           accept="video/*,image/*"
-          className="hidden"
+          aria-label={`Upload media for frame ${frameIndex}`}
+          className="sr-only"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }}
         />
       </label>

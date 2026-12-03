@@ -59,6 +59,7 @@
 
   --dt-shadow-glow:            0 0 20px rgba(124, 58, 237, 0.3);
   --dt-shadow-glow-recording:  0 0 20px rgba(239, 68, 68, 0.3);
+  --dt-shadow-canvas:          0 8px 32px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.04);
 }
 
 [data-theme='light'] {
@@ -95,6 +96,7 @@
 
   --dt-shadow-glow:            0 0 20px rgba(124, 58, 237, 0.2);
   --dt-shadow-glow-recording:  0 0 20px rgba(239, 68, 68, 0.25);
+  --dt-shadow-canvas:          0 8px 32px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.04);
 }
 
 @theme inline {
@@ -194,6 +196,7 @@
   --shadow-2xl:  0 25px 50px -12px rgba(0, 0, 0, 0.6);
   --shadow-glow: var(--dt-shadow-glow);
   --shadow-glow-recording: var(--dt-shadow-glow-recording);
+  --shadow-canvas: var(--dt-shadow-canvas);
 
   /* ── Typography: Font Sizes ────────────────────────────────────────────── */
   /* Tailwind v4 derives font-size utilities from the `--text-*` namespace.

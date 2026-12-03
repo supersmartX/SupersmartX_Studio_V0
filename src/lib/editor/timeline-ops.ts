@@ -144,12 +144,16 @@ export function trimClipEnd(timeline: CompositionTimeline, trackId: string, clip
  * Returns the timeline unchanged when the split point is inside the clip
  * margins (<= 150ms from either edge) or outside the clip entirely.
  */
+export function canSplitClipAtTime(clip: CompositionClip, atMs: number): boolean {
+  const offset = atMs - clip.startMs;
+  return offset > 150 && offset < clip.durationMs - 150;
+}
+
 export function splitClipAtTime(timeline: CompositionTimeline, trackId: string, clipId: string, atMs: number, newId: string): { timeline: CompositionTimeline; rightClipId: string | null } {
   const track = timeline.tracks.find((t) => t.id === trackId);
   const clip = track?.clips.find((c) => c.id === clipId);
-  if (!track || !clip) return { timeline, rightClipId: null };
+  if (!track || !clip || !canSplitClipAtTime(clip, atMs)) return { timeline, rightClipId: null };
   const offset = atMs - clip.startMs;
-  if (offset <= 150 || offset >= clip.durationMs - 150) return { timeline, rightClipId: null };
   const left: CompositionClip = { ...clip, durationMs: offset };
   const right: CompositionClip = {
     ...clip,

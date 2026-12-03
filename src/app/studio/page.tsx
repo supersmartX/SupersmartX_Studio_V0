@@ -35,6 +35,8 @@ import { runRecordingPreflight } from '@/lib/recording/preflight';
 import { readTrackCaptureInfo, buildPreferredAudioConstraints } from '@/lib/recording/capture-constraints';
 import { deriveAspectRatioLabel } from '@/lib/recording/aspect-ratio';
 import { getRecording, saveRecording, type StoredRecording } from '@/lib/recording-store';
+import { saveLocalProject } from '@/lib/local-projects-store';
+import { createDefaultTimeline } from '@/lib/project-compositions';
 import {
   createRecordingRecoverySink,
   findRecoverableSession,
@@ -46,7 +48,6 @@ import { deleteChunkSession, type RecordingBackupState } from '@/lib/recording/c
 
 import { Header } from '@/components/layout/Header';
 import { AppShellFrame } from '@/components/shell/AppShell';
-import { ShellProvider } from '@/components/shell/ShellContext';
 import { useShell } from '@/components/shell/ShellContext';
 import { InspectorPanel } from '@/components/layout/InspectorPanel';
 import { Canvas } from '@/components/layout/Canvas';
@@ -82,22 +83,36 @@ import { uploadRecordingToProject } from '@/lib/studio/project-upload';
 import { ScreenWebcamPreview } from '@/components/studio/ScreenWebcamPreview';
 import { WebcamToolbar, ScreenShareActions } from '@/components/studio/WebcamToolbar';
 import { Toast } from '@/components/common/Toast';
-import { FilmIcon, ScreenShareIcon, TrashIcon } from '@/components/icons';
+import { ScreenShareIcon, TrashIcon } from '@/components/icons';
 import { formatTime } from '@/utils/format';
+import { playInteractionSound } from '@/lib/interaction-sounds';
+import { PREMIUM_VISUAL_PRESETS, type PremiumVisualPresetId } from '@/config/composition-presets';
 import type { TabType, PlatformId, PlatformPreset, MasterRecording, CaptureSource } from '@/types';
 
-function StudioTopBarSetter({ right }: { right: ReactNode }) {
-  const { setTopBarRight, setWorkspaceTitle } = useShell();
+function StudioTopBarSetter({ right, linkedProject }: { right: ReactNode; linkedProject: { id: string; name: string } | null }) {
+  const { setTopBarRight, setWorkspaceTitle, setWorkspaceHeader, setAuthCallbackUrl } = useShell();
   useLayoutEffect(() => {
     setWorkspaceTitle('Record');
     setTopBarRight(right);
-  }, [right, setTopBarRight, setWorkspaceTitle]);
+    setWorkspaceHeader({
+      title: 'Record',
+      subtitle: linkedProject ? `Project: ${linkedProject.name}` : 'Teleprompter recording studio',
+      breadcrumbs: [
+        { label: 'Home', href: '/home' },
+        { label: 'Record' },
+      ],
+      showBackButton: !!linkedProject,
+      onBack: () => window.history.back(),
+    });
+    setAuthCallbackUrl('/studio');
+  }, [right, linkedProject, setTopBarRight, setWorkspaceTitle, setWorkspaceHeader, setAuthCallbackUrl]);
   useEffect(() => {
     return () => {
       setTopBarRight(null);
       setWorkspaceTitle(null);
+      setWorkspaceHeader(null);
     };
-  }, [setTopBarRight, setWorkspaceTitle]);
+  }, [setTopBarRight, setWorkspaceTitle, setWorkspaceHeader]);
   return null;
 }
 
@@ -146,6 +161,9 @@ function StudioWorkspace() {
   const { settings, recordingConfig } = useStudioConfig();
   const [captureSource, setCaptureSource] = useState<CaptureSource>('camera');
   const camera = useCamera();
+  useEffect(() => {
+    if (captureSource !== 'camera' && focusView.isEnabled) focusView.toggle();
+  }, [captureSource, focusView.isEnabled, focusView.toggle]);
 
   const screenMicStreamRef = useRef<MediaStream | null>(null);
   const [screenMicStream, setScreenMicStream] = useState<MediaStream | null>(null);
@@ -245,7 +263,7 @@ function StudioWorkspace() {
   });
 
   const saveMasterToLinkedProject = useCallback(async () => {
-    if (!linkedProject || !masterRecordingData) return;
+    if (!linkedProject || !masterRecordingData) return false;
     setSavingToProject(true);
     try {
       // Cloud persistence: upload the actual take to R2 and register it as a
@@ -288,8 +306,10 @@ function StudioWorkspace() {
       // shows what actually happened (uploaded / device-only / failed) until
       // the take changes, with Retry upload / Open in Editor actions.
       setProjectSaveStatus({ projectName: linkedProject.name, cloud: upload.cloud });
+      return true;
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Failed to save recording to project');
+      return false;
     } finally {
       setSavingToProject(false);
     }
@@ -716,13 +736,15 @@ function StudioWorkspace() {
   const recorderStop = recorder.stopRecording;
   const cameraStop = camera.stop;
   const handleStopAndReleaseCamera = useCallback(() => {
+    const wasRecording = recorder.recordingState === 'recording' || recorder.recordingState === 'paused';
     recorderStop();
+    if (wasRecording) playInteractionSound('record-stop', settings.soundEffectsEnabled);
     cameraStop();
     if (captureSource !== 'camera') {
       screenCapture.stop();
       stopScreenMicStream();
     }
-  }, [recorderStop, cameraStop, captureSource, screenCapture, stopScreenMicStream]);
+  }, [recorderStop, cameraStop, captureSource, screenCapture, stopScreenMicStream, recorder.recordingState, settings.soundEffectsEnabled]);
 
   handleScreenStreamEndedRef.current = () => {
     const state = recorder.recordingState;
@@ -868,6 +890,7 @@ function StudioWorkspace() {
   // Preview as — separate from export platform. Declared up here because
   // "New Video" resets it as part of ending the creation session.
   const [previewPlatformId, setPreviewPlatformId] = useState<PlatformId>(DEFAULT_PLATFORM_ID);
+  const [previewVisualPresetId, setPreviewVisualPresetId] = useState<PremiumVisualPresetId>('clean-studio');
 
   useEffect(() => {
     if (isCompactLayout) setIsInspectorOpen(false);
@@ -1395,13 +1418,14 @@ function StudioWorkspace() {
     }
 
     const { scrollCallback, checkEndCallback } = buildScrollAndCheckEnd();
+    playInteractionSound('record-start', settings.soundEffectsEnabled);
     recorder.startRecording(scrollCallback, checkEndCallback, liveStream, {
       countdown: settings.countdownEnabled,
       onScriptEnd: () => showToast('Script ended — recording stopped'),
       onError: (message: string) => showToast(message),
       recovery: recoverySink,
     });
-  }, [captureSource, camera.stream, camera.hasInitialized, composition, ensureScreenMicStream, handleCameraInitialize, isCameraOn, isCreatorUser, isReview, recorder, recoverySink, resetTimer, resetVoiceFollow, screenCapture, settings.countdownEnabled, showToast, buildScrollAndCheckEnd]);
+  }, [captureSource, camera.stream, camera.hasInitialized, composition, ensureScreenMicStream, handleCameraInitialize, isCameraOn, isCreatorUser, isReview, recorder, recoverySink, resetTimer, resetVoiceFollow, screenCapture, settings.countdownEnabled, settings.soundEffectsEnabled, showToast, buildScrollAndCheckEnd]);
 
   const handleRecordStop = useCallback(() => {
     if (recorder.recordingState === 'recording' || recorder.recordingState === 'paused') {
@@ -1608,6 +1632,72 @@ function StudioWorkspace() {
   }, [isBlockingModalOpen, isCompactLayout]);
 
   const previewPreset = PLATFORM_PRESETS.find((p) => p.id === previewPlatformId) ?? PLATFORM_PRESETS[0];
+  const previewVisualPreset = PREMIUM_VISUAL_PRESETS.find((preset) => preset.id === previewVisualPresetId)?.config;
+  const openCompositionFromReview = useCallback(async () => {
+    // Guest handoff (Journey D): no account, no cloud project. Persist the
+    // take as a device-local project (IndexedDB) and open the guest editor —
+    // the same project system guests use everywhere else. The editor's guest
+    // bootstrap places the recording on the timeline automatically.
+    if (sessionStatus !== 'authenticated' && masterRecordingData) {
+      try {
+        const localId = `local-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`}`;
+        await saveLocalProject({
+          id: localId,
+          name: `Studio recording ${new Date().toLocaleString()}`,
+          timeline: createDefaultTimeline(),
+          media: [{
+            id: `local-media-${masterRecordingData.id || Date.now()}`,
+            name: 'Studio recording',
+            type: 'video',
+            mimeType: masterRecordingData.mimeType,
+            sizeBytes: masterRecordingData.blob.size,
+            durationSeconds: masterRecordingData.duration ?? null,
+            blob: masterRecordingData.blob,
+          }],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+        const params = new URLSearchParams({ handoff: 'instant-review', aspect: previewPreset.aspectRatio, visual: previewVisualPresetId });
+        router.push(`/studio/editor/${encodeURIComponent(localId)}?${params.toString()}`);
+      } catch {
+        showToast('Could not open the editor — storage is unavailable in this browser.');
+      }
+      return;
+    }
+    let project = linkedProject;
+    if (!project) {
+      // Create a project on demand so review can hand off to the editor even
+      // when recording was not started from an existing project.
+      try {
+        const res = await fetch('/api/projects', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: `Studio recording ${new Date().toLocaleString()}`, kind: 'recording', metadata: { initialSettings: { aspectRatio: previewPreset.aspectRatio, premiumVisualPresetId: previewVisualPresetId } } }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.project?.id) {
+          project = { id: data.project.id, name: data.project.name || 'Project' };
+          setLinkedProject(project);
+        }
+      } catch {}
+    }
+    if (!project) return;
+    if (!projectSaveStatus && masterRecordingData) {
+      const saved = await saveMasterToLinkedProject();
+      if (!saved) return;
+    }
+    // Persist the reviewed aspect ratio and visual preset onto the project so
+    // reopening it later restores the same composition starting point.
+    try {
+      await fetch(`/api/projects/${encodeURIComponent(project.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ metadata: { initialSettings: { aspectRatio: previewPreset.aspectRatio, premiumVisualPresetId: previewVisualPresetId } } }),
+      });
+    } catch {}
+    const params = new URLSearchParams({ handoff: 'instant-review', aspect: previewPreset.aspectRatio, visual: previewVisualPresetId });
+    router.push(`/studio/editor/${encodeURIComponent(project.id)}?${params.toString()}`);
+  }, [sessionStatus, linkedProject, projectSaveStatus, masterRecordingData, saveMasterToLinkedProject, router, previewPreset.aspectRatio, previewVisualPresetId, setLinkedProject, showToast]);
   // Review crop geometry from the SAME production math the export uses
   // (getDefaultCrop → cover). Shape (Canvas box) and crop move together.
   const reviewCropStyle = isReview && masterRecordingData
@@ -1634,6 +1724,7 @@ function StudioWorkspace() {
     onSettingsChange: settings.setTeleprompter,
     focusViewEnabled: focusView.isEnabled,
     onFocusViewToggle: focusView.toggle,
+    focusViewDisabled: captureSource !== 'camera',
     mirrorCamera: settings.isMirrored,
     onMirrorCameraToggle: () => settings.setIsMirrored((prev) => !prev),
     countdownEnabled: settings.countdownEnabled,
@@ -1676,14 +1767,6 @@ function StudioWorkspace() {
   // panel is contextual and re-entered from the export flow only.
   const studioTopBarRight = useMemo(() => (
     <div className="flex items-center gap-0.5">
-      <a
-        href="/studio/editor"
-        title="Open the project editor"
-        className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-md text-[12px] font-medium text-text-secondary hover:text-text-primary hover:bg-elevated transition-colors min-w-[44px] min-h-[44px] justify-center"
-      >
-        <FilmIcon className="w-3.5 h-3.5" />
-        <span className="hidden sm:inline">Editor</span>
-      </a>
       <Header
         embedded
         hasRecording={!!masterRecordingData}
@@ -1697,6 +1780,86 @@ function StudioWorkspace() {
       />
     </div>
   ), [masterRecordingData, ui, share, handleToggleInspector, isReview, isInspectorOpen, setAuthIntent, userPlan, handlePricingClick]);
+
+  const transportControls = (
+    <TransportBar
+      recordingState={recorder.recordingState}
+      // Enabled with a live stream, after a released take (Start
+      // re-acquires), or straight out of a restored review — the return trip
+      // after an upgrade lands in a fresh document with no camera, and the
+      // review canvas covers the Enable-camera overlay. Pre-permission users
+      // outside review go through that overlay instead; the button stays
+      // disabled for them. Never during an in-flight permission request.
+      canRecord={canStartRecording}
+      hasRecording={isReview}
+      isMicMuted={isMicMuted}
+      elapsedSeconds={elapsedSeconds}
+      recordBlockerHint={recordBlockerHint}
+      captureSource={captureSource}
+      onCaptureSourceChange={setCaptureSource}
+      isScreenSharing={screenCapture.isActive}
+      screenShareSupported={screenCapture.isSupported}
+      screenShareSurface={screenCapture.displaySurface}
+      captureControls={
+        captureSource === 'screen-camera' ? (
+          <WebcamToolbar
+            overlay={settings.webcamOverlay}
+            onOverlayChange={settings.setWebcamOverlay}
+            canvasAspect={
+              composition.canvasEl && composition.canvasEl.width > 0
+                ? composition.canvasEl.width / composition.canvasEl.height
+                : FALLBACK_CANVAS_WIDTH / FALLBACK_CANVAS_HEIGHT
+            }
+            cameraAspect={cameraAspect}
+            isCameraOn={isCameraOn}
+            onCameraToggle={handleCameraToggle}
+            videoDevices={camera.videoDevices}
+            selectedVideoDevice={settings.selectedVideoDevice}
+            onVideoDeviceChange={handleVideoDeviceChange}
+            deviceChangeLocked={!isIdlePreRecord}
+            showShareActions={!!screenCapture.stream && recorder.recordingState === 'idle'}
+            onChangeSource={() => { void screenCapture.start(); }}
+            onStopSharing={() => screenCapture.stop()}
+          />
+        ) : captureSource === 'screen' &&
+          !!screenCapture.stream &&
+          recorder.recordingState === 'idle' ? (
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            <ScreenShareActions
+              onChangeSource={() => { void screenCapture.start(); }}
+              onStopSharing={() => screenCapture.stop()}
+            />
+          </div>
+        ) : null
+      }
+      onMicToggle={handleMicToggle}
+      onCameraToggle={handleCameraToggle}
+      isCameraOn={isCameraOn}
+      // No live stream means these chips are not live controls. They used to
+      // read "Camera on / Mic on" before permission was granted, and stayed
+      // "on" through a permission failure.
+      captureActive={!!camera.stream && camera.status === 'ready'}
+      // Camera device selection is in the dock's always-visible contextual
+      // controls alongside webcam overlay controls in Screen + Cam mode.
+      videoDevices={camera.videoDevices}
+      audioDevices={camera.audioDevices}
+      selectedVideoDevice={settings.selectedVideoDevice}
+      selectedAudioDevice={settings.selectedAudioDevice}
+      onVideoDeviceChange={handleVideoDeviceChange}
+      onAudioDeviceChange={handleAudioDeviceChange}
+      onRefreshDevices={camera.refreshDevices}
+      onStart={handleRecordStart}
+      onPause={recorder.pauseRecording}
+      onResume={() => {
+        const { scrollCallback, checkEndCallback } = buildScrollAndCheckEnd();
+        recorder.resumeRecording(scrollCallback, checkEndCallback);
+      }}
+      onStop={handleStopAndReleaseCamera}
+      onCancelCountdown={() =>
+        recorder.cancelCountdown(masterRecordingData ? 'completed' : 'idle')
+      }
+    />
+  );
 
   return (
     <>
@@ -1716,7 +1879,7 @@ function StudioWorkspace() {
           focusable and clickable behind the backdrop. The sheet itself renders
           outside this shell, so it is unaffected. */}
       <AppShellFrame inert={ui.isDrawerVisible || !!pendingConfirm}>
-        <StudioTopBarSetter right={studioTopBarRight} />
+        <StudioTopBarSetter right={studioTopBarRight} linkedProject={linkedProject} />
         {linkedProject && (
           <div className="shrink-0 border-b border-border bg-surface-1/95 px-4 py-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 text-xs text-text-secondary">
@@ -1743,7 +1906,7 @@ function StudioWorkspace() {
           className="flex-1 min-h-0 flex overflow-hidden"
           inert={ui.isDrawerVisible || undefined}
         >
-          <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden" role="main">
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
             <div className={`relative flex-1 min-h-0 flex flex-col overflow-hidden ${isStudio ? '' : 'hidden'}`}>
               {/* Recording-format line: the one pre-record choice that changes
                   what the CAMERA captures. A single quiet line above the
@@ -1789,12 +1952,14 @@ function StudioWorkspace() {
               <Canvas
                 focusViewEnabled={focusView.isEnabled}
                 onFocusViewToggle={focusView.toggle}
+                focusViewDisabled={captureSource !== 'camera'}
                 aspectRatio={isReview ? previewPreset.aspectRatio : settings.aspectRatio}
                 reviewVideoUrl={isReview && masterRecordingData ? masterRecordingData.url : undefined}
                 reviewAspectRatio={isReview ? previewPreset.aspectRatio : undefined}
                 reviewVideoStyle={reviewCropStyle}
                 reviewDuration={isReview && masterRecordingData ? masterRecordingData.duration : undefined}
                 reviewHasAudio={isReview && masterRecordingData ? masterRecordingData.hasAudio : false}
+                reviewVisualPreset={isReview ? previewVisualPreset : undefined}
                 reviewActive={isReview && isStudio && !ui.isDrawerVisible && !reviewPlaybackSuppressed}
                 statusBadge={<RecordingBadge recordingState={recorder.recordingState} />}
               >
@@ -1954,50 +2119,8 @@ function StudioWorkspace() {
                 )}
               </Canvas>
 
-              {/* Screen-share tools live OUTSIDE the platform frame: this tray
-                  sits below the canvas on every platform format and viewport,
-                  so no control ever covers the recorded pixels. It stays
-                  mounted for the whole capture session (the toolbar is
-                  DOM-only chrome; the idle-only share actions join the pill
-                  behind a divider, so the row height never changes when a
-                  take starts or stops) and only unmounts on review or when
-                  leaving a screen capture mode. */}
-              {(captureSource === 'screen-camera' || captureSource === 'screen') && !isReview && (
-                <div className="shrink-0 w-full px-3 pb-2">
-                  {captureSource === 'screen-camera' ? (
-                    <WebcamToolbar
-                      overlay={settings.webcamOverlay}
-                      onOverlayChange={settings.setWebcamOverlay}
-                      canvasAspect={
-                        composition.canvasEl && composition.canvasEl.width > 0
-                          ? composition.canvasEl.width / composition.canvasEl.height
-                          : FALLBACK_CANVAS_WIDTH / FALLBACK_CANVAS_HEIGHT
-                      }
-                      cameraAspect={cameraAspect}
-                      isCameraOn={isCameraOn}
-                      onCameraToggle={handleCameraToggle}
-                      videoDevices={camera.videoDevices}
-                      selectedVideoDevice={settings.selectedVideoDevice}
-                      onVideoDeviceChange={handleVideoDeviceChange}
-                      deviceChangeLocked={!isIdlePreRecord}
-                      showShareActions={!!screenCapture.stream && recorder.recordingState === 'idle'}
-                      onChangeSource={() => { void screenCapture.start(); }}
-                      onStopSharing={() => screenCapture.stop()}
-                    />
-                  ) : (
-                    !!screenCapture.stream && recorder.recordingState === 'idle' && (
-                      <div className="flex w-full justify-center">
-                        <div className="flex items-center gap-0.5 rounded-2xl border border-border-default bg-surface/95 p-1 shadow-2xl">
-                          <ScreenShareActions
-                            onChangeSource={() => { void screenCapture.start(); }}
-                            onStopSharing={() => screenCapture.stop()}
-                          />
-                        </div>
-                      </div>
-                    )
-                  )}
-                </div>
-              )}
+              {isStudio && !isReview && transportControls}
+
               </div>
 
               {/* Review controls occupy their own space so the entire platform
@@ -2136,13 +2259,13 @@ function StudioWorkspace() {
                                   {retryingUpload ? 'Retrying…' : 'Retry upload'}
                                 </button>
                               )}
-                              {linkedProject && (
+                              {(linkedProject || masterRecordingData) && (
                                 <button
                                   type="button"
-                                  onClick={() => router.push(`/studio/editor/${linkedProject.id}`)}
+                                  onClick={() => void openCompositionFromReview()}
                                   className="min-h-[36px] px-2.5 rounded-md bg-accent text-[11px] font-semibold text-white hover:bg-accent/90 transition-colors"
                                 >
-                                  Open in Editor
+                                Open in Editor
                                 </button>
                               )}
                             </div>
@@ -2160,6 +2283,19 @@ function StudioWorkspace() {
                           handlePlatformUpgradeRequired(id);
                         }}
                       />
+                      <div className="space-y-2 border-t border-border-subtle pt-3">
+                        <div>
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">Visual preset</div>
+                          <div className="text-[11px] text-text-muted">Preview styling only — your original take stays untouched.</div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {PREMIUM_VISUAL_PRESETS.map((preset) => (
+                            <button key={preset.id} type="button" onClick={() => setPreviewVisualPresetId(preset.id)} aria-pressed={previewVisualPresetId === preset.id} className={`rounded-lg border px-2 py-2 text-left text-[11px] transition-colors ${previewVisualPresetId === preset.id ? 'border-accent bg-accent/10 text-text-primary' : 'border-border-subtle bg-elevated text-text-secondary hover:border-accent/50'}`}>
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2203,55 +2339,7 @@ function StudioWorkspace() {
               </div>
             )}
 
-            {(isStudio || recorder.recordingState !== 'idle') && (
-              <TransportBar
-                recordingState={recorder.recordingState}
-                // Enabled with a live stream, after a released take (Start
-                // re-acquires), or straight out of a restored review — the
-                // return trip after an upgrade lands in a fresh document with
-                // no camera, and the review canvas covers the Enable-camera
-                // overlay. Pre-permission users outside review go through that
-                // overlay instead; the button stays disabled for them. Never
-                // during an in-flight permission request.
-                canRecord={canStartRecording}
-                hasRecording={isReview}
-                isMicMuted={isMicMuted}
-                elapsedSeconds={elapsedSeconds}
-                recordBlockerHint={recordBlockerHint}
-                  captureSource={captureSource}
-                  onCaptureSourceChange={setCaptureSource}
-                  isScreenSharing={screenCapture.isActive}
-                  screenShareSupported={screenCapture.isSupported}
-                  screenShareSurface={screenCapture.displaySurface}
-                onMicToggle={handleMicToggle}
-                onCameraToggle={handleCameraToggle}
-                isCameraOn={isCameraOn}
-                // No live stream means these chips are not live controls. They
-                // used to read "Camera on / Mic on" before permission was even
-                // granted, and stayed "on" through a permission failure.
-                captureActive={!!camera.stream && camera.status === 'ready'}
-                // Device picking lives behind the mic / camera chevrons now
-                // (clean-canvas redesign) — same state and handlers the old
-                // DeviceSelectorBar wrote; only the surface moved.
-                videoDevices={camera.videoDevices}
-                audioDevices={camera.audioDevices}
-                selectedVideoDevice={settings.selectedVideoDevice}
-                selectedAudioDevice={settings.selectedAudioDevice}
-                onVideoDeviceChange={handleVideoDeviceChange}
-                onAudioDeviceChange={handleAudioDeviceChange}
-                onRefreshDevices={camera.refreshDevices}
-                onStart={handleRecordStart}
-                onPause={recorder.pauseRecording}
-                onResume={() => {
-                  const { scrollCallback, checkEndCallback } = buildScrollAndCheckEnd();
-                  recorder.resumeRecording(scrollCallback, checkEndCallback);
-                }}
-                onStop={handleStopAndReleaseCamera}
-                onCancelCountdown={() =>
-                  recorder.cancelCountdown(masterRecordingData ? 'completed' : 'idle')
-                }
-              />
-            )}
+            {(isReview || (!isStudio && recorder.recordingState !== 'idle')) && transportControls}
           </div>
 
           <div className={isStudio ? '' : 'hidden'}>
@@ -2387,8 +2475,6 @@ function StudioWorkspace() {
 
 export default function StudioPage() {
   return (
-    <ShellProvider>
-      <StudioWorkspace />
-    </ShellProvider>
+    <StudioWorkspace />
   );
 }

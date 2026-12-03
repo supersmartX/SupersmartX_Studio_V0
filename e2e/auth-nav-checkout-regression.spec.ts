@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { apiRegister, dismissWelcomeModal } from './helpers';
+import { apiRegister, dismissWelcomeModal, presetCookieConsent } from './helpers';
 
 // Regression coverage for the three reported production UX defects:
 //   1. "Log in" must open directly on the email sign-in step (email + social
@@ -17,6 +17,10 @@ const TEST_PASSWORD = 'Correct-horse-battery-staple-1';
 // cold server (warm runs: ~1s). Give every test room for one cold start.
 test.beforeEach(async ({}, testInfo) => {
   testInfo.setTimeout(90_000);
+});
+
+test.beforeEach(async ({ context }) => {
+  await presetCookieConsent(context);
 });
 
 /** Opens the landing auth modal the way the header/burger "Log in" does. */
@@ -121,7 +125,7 @@ test.describe('Regression: upgrade-before-login resumes checkout', () => {
 });
 
 test.describe('Regression: main-logo navigation preserves the session', () => {
-  test('Studio → logo → landing keeps the same account signed in', async ({ page, request }) => {
+  test('Studio → logo → home workspace keeps the same account signed in', async ({ page, request }) => {
     const email = `nav-logo-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
     await apiRegister(request, email);
 
@@ -131,15 +135,18 @@ test.describe('Regression: main-logo navigation preserves the session', () => {
     await fillLoginStep(modal, email);
     await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible({ timeout: 15000 });
 
-    // From Studio, click the main logo.
+    // From Studio, click the main logo. In the unified workspace shell the
+    // brand mark returns to the signed-in Home workspace (not the marketing
+    // landing) — same app, same session, no re-login.
     await page.goto('/studio', { waitUntil: 'domcontentloaded' });
     await dismissWelcomeModal(page);
-    await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('rail-account-button')).toBeVisible({ timeout: 15000 });
     await page.getByRole('link', { name: /supersmartx/i }).first().click();
-    await page.waitForURL((url) => url.pathname === '/', { timeout: 15000 });
+    await page.waitForURL((url) => url.pathname === '/home', { timeout: 15000 });
 
-    // Same account, no re-login: UI still authenticated and no Log in button.
-    await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible({ timeout: 15000 });
+    // Same account, no re-login: the rail account menu (present on every
+    // workspace) is still there, and no Log in button is offered.
+    await expect(page.getByTestId('rail-account-button')).toBeVisible({ timeout: 15000 });
     await expect(page.getByRole('button', { name: 'Log In' })).toHaveCount(0);
 
     // Server-side session intact for the same identity.

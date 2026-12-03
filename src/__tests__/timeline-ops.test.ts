@@ -4,6 +4,7 @@ import {
   addTrack,
   appendClipToTrack,
   applyFramingLayout,
+  canSplitClipAtTime,
   clearClipTransform,
   commitSnapshot,
   commitTimeline,
@@ -118,6 +119,14 @@ describe('timeline-ops: clip mutations', () => {
     expect(nearStart.timeline).toBe(t);
     const nearEnd = splitClipAtTime(t, 'v1', 'c1', 3900, 'r');
     expect(nearEnd.rightClipId).toBeNull();
+  });
+
+  it('reports whether the playhead is far enough inside a clip to split', () => {
+    const clip = makeClip({ startMs: 500, durationMs: 2000 });
+    expect(canSplitClipAtTime(clip, 650)).toBe(false);
+    expect(canSplitClipAtTime(clip, 651)).toBe(true);
+    expect(canSplitClipAtTime(clip, 2349)).toBe(true);
+    expect(canSplitClipAtTime(clip, 2350)).toBe(false);
   });
 
   it('removeClip drops only the target clip', () => {

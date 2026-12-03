@@ -16,6 +16,7 @@ import { verifyExportArtifact, describeArtifactFailureForClient } from '@/lib/ex
 import { assertExportSupported } from '@/lib/export/browser-support';
 import type { PlatformId } from '@/types';
 import type { PlanType } from '@/types/db';
+import { playInteractionSound } from '@/lib/interaction-sounds';
 import {
   addTrack,
   appendClipToTrack,
@@ -42,13 +43,13 @@ import {
   upsertTextOverlay,
 } from '@/lib/editor/timeline-ops';
 import { parseSrt } from '@/lib/editor/srt';
-import { ASPECT_DIMS, COMPOSITION_ASPECTS, DEFAULT_EXPORT_FPS } from '@/config/composition-presets';
+import { ASPECT_DIMS, COMPOSITION_ASPECTS, DEFAULT_EXPORT_FPS, getPremiumVisualPreset, type PremiumVisualPresetId } from '@/config/composition-presets';
 import { useSettings } from '@/hooks/useSettings';
 import { useTimelineHistory } from '@/components/editor/useTimelineHistory';
 import { useTimedNotice } from '@/components/editor/editor-ui';
 import { PreviewCompositor } from '@/components/editor/PreviewCompositor';
 import { InspectorTabs, type InspectorFocus, type InspectorTab } from '@/components/editor/InspectorTabs';
-import { EditorHeader } from '@/components/editor/EditorHeader';
+import { EditorWorkspaceHeader } from '@/components/editor/EditorWorkspaceHeader';
 import { FramingLayoutBar } from '@/components/editor/FramingLayoutBar';
 import { TransportBar } from '@/components/editor/TransportBar';
 import { CanvasAddMenu } from '@/components/editor/CanvasAddMenu';
@@ -58,6 +59,8 @@ type CanvasSelection = { trackId: string; clipId: string | null };
 export interface EditorInitialConfig {
   creationMode?: string;
   aspectRatio?: string;
+  premiumVisualPresetId?: PremiumVisualPresetId;
+  handoff?: 'instant-review';
 }
 
 
@@ -115,11 +118,18 @@ function compositionPlatformForAspect(aspect: string): PlatformId {
 }
 
 export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode = false }: { projectId: string; projectTitle?: string; initialConfig?: EditorInitialConfig; guestMode?: boolean }) {
+  const interactionSettings = useSettings();
   const [editorTitle, setEditorTitle] = useState(projectTitle || 'Untitled Project');
   const [media, setMedia] = useState<MediaAssetWithUrl[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [isCompactViewport, setIsCompactViewport] = useState(false);
+  const editRevisionRef = useRef(0);
+  const markDirty = useCallback(() => {
+    editRevisionRef.current += 1;
+    setDirty(true);
+  }, []);
   const [conflict, setConflict] = useState(false);
   // The composition's server-side version. Sent as expectedVersion on every
   // save, so a second tab/session cannot silently overwrite newer edits.
@@ -144,6 +154,13 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     });
     ro.observe(el);
     previewObserverRef.current = ro;
+  }, []);
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(max-width: 1023px)');
+    const update = () => setIsCompactViewport(mediaQuery.matches);
+    update();
+    mediaQuery.addEventListener('change', update);
+    return () => mediaQuery.removeEventListener('change', update);
   }, []);
   // Canvas height follows the real viewport so transport + shots stay on
   // screen on short/mobile windows instead of pushing the shot strip away.
@@ -186,8 +203,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   const renameProject = useCallback((value: string) => {
     const nextTitle = value.slice(0, 120);
     setEditorTitle(nextTitle);
-    setDirty(true);
-  }, []);
+    markDirty();
+  }, [markDirty]);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playRaf = useRef<number | null>(null);
@@ -195,11 +212,25 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // Set while loading a saved timeline so history changes don't mark dirty.
   const suppressDirtyRef = useRef(false);
   const localBlobsRef = useRef(new Map<string, Blob>());
+  // Every object URL this editor created, so none outlives the media it
+  // points at. Guest media is decoded straight from IndexedDB blobs and a
+  // 1080p take leaks tens of megabytes per refresh if these are not revoked.
+  const objectUrlsRef = useRef<Set<string>>(new Set());
+  const makeObjectUrl = useCallback((blob: Blob) => {
+    const url = URL.createObjectURL(blob);
+    objectUrlsRef.current.add(url);
+    return url;
+  }, []);
+  // Creation date of the device project, preserved across saves instead of
+  // being rewritten to "now" on every autosave.
+  const localCreatedAtRef = useRef<string | null>(null);
+  // A failed persistence attempt must never render as "Saved".
+  const [saveFailed, setSaveFailed] = useState(false);
 
   const handleHistoryChange = useCallback(() => {
     if (suppressDirtyRef.current) return;
-    setDirty(true);
-  }, []);
+    markDirty();
+  }, [markDirty]);
 
   const { timeline, commit, replace, beginBatch, undo, redo, canUndo, canRedo } = useTimelineHistory(
     useMemo(() => ensureTracks(createDefaultTimeline()), []),
@@ -227,19 +258,17 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
           sizeBytes: item.sizeBytes,
           metadata: { source: 'guest' },
           createdAt: new Date().toISOString(),
-          signedUrl: URL.createObjectURL(item.blob),
+          signedUrl: makeObjectUrl(item.blob),
         } satisfies MediaAssetWithUrl;
       });
       setMedia(assets);
       return assets;
     }
-    try {
-      const mediaRes = await api<{ assets: MediaAssetWithUrl[] }>(`/api/projects/${encodeURIComponent(projectId)}/media-assets`);
-      const assets = mediaRes.assets || [];
-      setMedia(assets);
-      return assets;
-    } catch { /* keep the current list */ return []; }
-  }, [guestMode, projectId]);
+    const mediaRes = await api<{ assets: MediaAssetWithUrl[] }>(`/api/projects/${encodeURIComponent(projectId)}/media-assets`);
+    const assets = mediaRes.assets || [];
+    setMedia(assets);
+    return assets;
+  }, [guestMode, makeObjectUrl, projectId]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -248,6 +277,10 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     try {
       if (guestMode) {
         const local = await getLocalProject(projectId);
+        localCreatedAtRef.current = local?.createdAt ?? null;
+        // The device project IS the project identity: reopening it must show
+        // (and keep) its real name instead of resetting it to "Untitled".
+        if (local?.name) setEditorTitle(local.name);
         let t = ensureTracks(local?.timeline ?? createDefaultTimeline());
         // A guest import creates the device project and stores its media before
         // opening this route. If the timeline is still blank, make the first
@@ -285,7 +318,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
             sizeBytes: item.sizeBytes,
             metadata: { source: 'guest' },
             createdAt: new Date().toISOString(),
-            signedUrl: URL.createObjectURL(item.blob),
+            signedUrl: makeObjectUrl(item.blob),
           } satisfies MediaAssetWithUrl;
         });
         setMedia(assets);
@@ -335,20 +368,54 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         }
         if (assets.length > 0) setDirty(true);
       }
+      // Instant review handoff is an explicit, user-selected composition
+      // starting point. It updates the timeline only; the source recording
+      // asset remains the original media item.
+      if (initialConfig?.handoff === 'instant-review') {
+        const handoffAspect = (COMPOSITION_ASPECTS as readonly string[]).includes(String(initialConfig.aspectRatio))
+          ? initialConfig.aspectRatio as CompositionTimeline['aspectRatio']
+          : null;
+        if (handoffAspect && handoffAspect !== t.aspectRatio) t = setAspectRatioOp(t, handoffAspect);
+        const visualPreset = initialConfig.premiumVisualPresetId
+          ? getPremiumVisualPreset(initialConfig.premiumVisualPresetId)
+          : undefined;
+        if (visualPreset) t = { ...t, premiumVisual: { ...visualPreset.config } };
+      }
       // Loading a saved timeline is not a user edit: replace without history.
       suppressDirtyRef.current = true;
       replace(() => t as CompositionTimeline);
       suppressDirtyRef.current = false;
       setCompVersion(saved?.version ?? null);
-      if (saved) setDirty(false);
+      if (saved && initialConfig?.handoff !== 'instant-review') setDirty(false);
+      if (initialConfig?.handoff === 'instant-review') setDirty(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load editor');
     } finally {
       setLoading(false);
     }
-  }, [guestMode, projectId, replace, initialConfig]);
+  }, [guestMode, makeObjectUrl, projectId, replace, initialConfig]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  // Guest media is re-materialised on every refresh from IndexedDB blobs. Any
+  // object URL the current list no longer references would otherwise pin its
+  // blob for the lifetime of the tab — a multi-hundred-megabyte leak per
+  // recording reopened. In-use URLs are kept so playback never breaks.
+  useEffect(() => {
+    const urls = objectUrlsRef.current;
+    if (urls.size === 0) return;
+    const inUse = new Set(media.map((asset) => asset.signedUrl).filter((url): url is string => Boolean(url)));
+    for (const url of Array.from(urls)) {
+      if (inUse.has(url)) continue;
+      URL.revokeObjectURL(url);
+      urls.delete(url);
+    }
+  }, [media]);
+
+  useEffect(() => () => {
+    for (const url of objectUrlsRef.current) URL.revokeObjectURL(url);
+    objectUrlsRef.current.clear();
+  }, []);
 
   // -----------------------------------------------------------------------
   // Undo/redo keyboard shortcuts (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl+Y)
@@ -372,29 +439,50 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   }, [undo, redo]);
 
   const save = useCallback(async () => {
+    const revisionAtStart = editRevisionRef.current;
     setSaving(true);
     setError(null);
     setConflict(false);
+    const markSaved = (message: string) => {
+      setSaveFailed(false);
+      if (revisionAtStart === editRevisionRef.current) {
+        setDirty(false);
+        showNotice(message, 2000);
+      } else {
+        setDirty(true);
+        showNotice('Previous changes saved; newer edits are still pending.', 2500);
+      }
+    };
     try {
       if (guestMode) {
-        await saveLocalProject({
-          id: projectId,
-          name: editorTitle.trim() || 'Untitled Project',
-          timeline,
-          media: media.map((asset) => ({
+        // The stored row is read first: it holds the project's real creation
+        // date and the blobs of media this session did not import, so a save
+        // can neither reset the project's identity nor store empty blobs.
+        const existing = await getLocalProject(projectId);
+        const mediaRecords = media.map((asset) => {
+          const blob = localBlobsRef.current.get(asset.id) ?? existing?.media.find((item) => item.id === asset.id)?.blob;
+          if (!blob) throw new Error(`${asset.name} could not be read from this device. Re-import it before saving.`);
+          return {
             id: asset.id,
             name: asset.name,
             type: asset.type,
             mimeType: asset.mimeType,
             sizeBytes: asset.sizeBytes,
             durationSeconds: asset.durationSeconds,
-            blob: localBlobsRef.current.get(asset.id) ?? new Blob(),
-          })),
-          createdAt: new Date().toISOString(),
+            blob,
+          };
+        });
+        const createdAt = existing?.createdAt ?? localCreatedAtRef.current ?? new Date().toISOString();
+        await saveLocalProject({
+          id: projectId,
+          name: editorTitle.trim() || 'Untitled Project',
+          timeline,
+          media: mediaRecords,
+          createdAt,
           updatedAt: new Date().toISOString(),
         });
-        setDirty(false);
-        showNotice('Saved on this device', 2000);
+        localCreatedAtRef.current = createdAt;
+        markSaved('Saved on this device');
         return;
       }
       const res = await api<{ ok: boolean; composition: { version: number } }>(`/api/projects/${encodeURIComponent(projectId)}/compositions`, {
@@ -409,8 +497,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
           body: JSON.stringify({ name: nextName }),
         });
       }
-      setDirty(false);
-      showNotice('Saved', 2000);
+      markSaved('Saved');
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Failed to save';
       if (message.includes('version conflict')) {
@@ -419,6 +506,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         setConflict(true);
         setError('This composition was saved from another session. Reload to load the latest version — your unsaved edits are still on screen.');
       } else {
+        setSaveFailed(true);
         setError(message);
       }
     } finally {
@@ -627,12 +715,12 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         if (!response.ok) throw new Error(body.error || 'Could not remove media from this project');
         await refreshMedia();
       }
-      setDirty(true);
+      markDirty();
       showNotice('Media removed from this project.', 2500);
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Could not remove media');
     }
-  }, [guestMode, media, projectId, refreshMedia, showNotice, timeline]);
+  }, [guestMode, markDirty, media, projectId, refreshMedia, showNotice, timeline]);
 
   const duplicateClipById = useCallback((trackId: string, clipId: string) => {
     const result = duplicateClip(timeline, trackId, clipId, uid());
@@ -641,23 +729,17 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     setSelected({ trackId, clipId: result.newClipId });
   }, [commit, timeline]);
 
-  const hasAnyVisualContent = useMemo(
-    () =>
-      timeline.tracks.some((t) => t.kind !== 'audio' && t.clips.length > 0) ||
-      (timeline.captions?.length ?? 0) > 0 ||
-      (timeline.textOverlays?.length ?? 0) > 0 ||
-      Boolean(timeline.backgroundMediaAssetId),
-    [timeline],
-  );
-
   const splitClipAtPlayhead = useCallback(() => {
     if (!selectedClip) return;
     const { track, clip } = selectedClip;
     const result = splitClipAtTime(timeline, track.id, clip.id, playheadMs, uid());
-    if (!result.rightClipId) return;
+    if (!result.rightClipId) {
+      showNotice('Move the playhead at least 150 ms inside the clip to split.', 3000);
+      return;
+    }
     commit(() => result.timeline);
     setSelected({ trackId: track.id, clipId: result.rightClipId });
-  }, [commit, playheadMs, selectedClip, timeline]);
+  }, [commit, playheadMs, selectedClip, showNotice, timeline]);
 
   // Transform edits: sliders fire many changes — collapse into one undo step
   // per interaction via beginBatch on the first change.
@@ -818,20 +900,23 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // a Split applied at 16:9 would survive as columns on a 9:16 canvas. Solo
   // and Clip 16:9 are geometry-independent and keep any manual transform
   // untouched. One undo step covers the aspect change + re-layout together.
-  const changeAspectRatio = useCallback((aspect: string) => {
-    const layout = timeline.framingLayout ?? 'solo';
+  const applyAspectRatio = useCallback((prev: CompositionTimeline, aspect: string) => {
+    const layout = prev.framingLayout ?? 'solo';
     const rederive = layout === 'split' || layout === 'trio' || layout === 'pip' || layout === 'centered';
-    commit((prev) => {
-      const next = setAspectRatioOp(prev, aspect);
-      if (next === prev) return prev; // same ratio re-picked: no history entry
-      if (!rederive) return next;
-      // Ratio changes must preserve the layout contract as well as transforms.
-      // Older/partially-filled projects can have fewer tracks than Split or
-      // Trio requires; restore their empty frame regions before reflowing.
-      const prepared = ensureLayoutTracks(next, layout, () => uid());
-      return applyFramingLayout(prepared, layout, playheadMs, framingPadding);
-    });
-  }, [commit, framingPadding, playheadMs, timeline.framingLayout]);
+    const next = setAspectRatioOp(prev, aspect);
+    if (next === prev) return prev; // same ratio re-picked: no history entry
+    if (!rederive) return next;
+    // Ratio changes must preserve the layout contract as well as transforms.
+    // Older/partially-filled projects can have fewer tracks than Split or
+    // Trio requires; restore their empty frame regions before reflowing.
+    const prepared = ensureLayoutTracks(next, layout, () => uid());
+    return applyFramingLayout(prepared, layout, playheadMs, framingPadding);
+  }, [framingPadding, playheadMs]);
+
+  const changeAspectRatio = useCallback(
+    (aspect: string) => commit((prev) => applyAspectRatio(prev, aspect)),
+    [applyAspectRatio, commit],
+  );
 
   // -----------------------------------------------------------------------
   // Captions & text overlays
@@ -940,14 +1025,12 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
           sizeBytes: file.size,
           metadata: { source: 'guest' },
           createdAt: new Date().toISOString(),
-          signedUrl: URL.createObjectURL(file),
+          signedUrl: makeObjectUrl(file),
         } satisfies MediaAssetWithUrl;
         setMedia((current) => [asset, ...current]);
-        if (selectedEmptyTrackId && (type === 'video' || type === 'image')) {
-          addAssetToTrack(asset, selectedEmptyTrackId, uid());
-        }
+        if (selected || selectedEmptyTrackId || selectedOverlayId || selectedCaptionId) addMediaFromCanvas(asset);
         showNotice('Media added to this device project.', 3000);
-        setDirty(true);
+        markDirty();
         return;
       }
       // Same cloud-persistence contract as saveMasterToLinkedProject on the
@@ -986,23 +1069,31 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       });
       const completeData = await completeRes.json().catch(() => ({}));
       if (!completeRes.ok || !completeData?.asset?.id) throw new Error(completeData?.error || 'Failed to register uploaded media');
-      // Make the asset visible in the project's media list/editor (best-effort;
-      // the asset itself already exists in the library).
-      await fetch(`/api/projects/${encodeURIComponent(projectId)}/media-assets`, {
+      const attachRes = await fetch(`/api/projects/${encodeURIComponent(projectId)}/media-assets`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mediaAssetId: completeData.asset.id }),
-      }).catch(() => { /* attachment is best-effort; the asset exists */ });
+      });
+      const attachData = await attachRes.json().catch(() => ({}));
+      if (!attachRes.ok) {
+        throw new Error(
+          (attachData as { error?: string })?.error
+            || 'Upload finished, but the media could not be attached to this project. Check your media library.',
+        );
+      }
       const refreshedAssets = await refreshMedia();
       const uploadedAsset = refreshedAssets.find((asset) => asset.id === completeData.asset.id);
-      if (selectedEmptyTrackId && uploadedAsset) addAssetToTrack(uploadedAsset, selectedEmptyTrackId, uid());
+      if (!uploadedAsset) {
+        throw new Error('Upload finished, but the media is not available in this project yet. Refresh the project media and try again.');
+      }
+      if (selected || selectedEmptyTrackId || selectedOverlayId || selectedCaptionId) addMediaFromCanvas(uploadedAsset);
       showNotice('Upload complete — media added to this project.', 3000);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Upload failed');
     } finally {
       setUploading(false);
     }
-  }, [addAssetToTrack, guestMode, projectId, refreshMedia, selectedEmptyTrackId, showNotice]);
+  }, [addMediaFromCanvas, guestMode, makeObjectUrl, markDirty, projectId, refreshMedia, selected, selectedCaptionId, selectedEmptyTrackId, selectedOverlayId, showNotice]);
 
   const onUploadFile = useCallback((file: File) => { void handleUploadFile(file); }, [handleUploadFile]);
 
@@ -1020,19 +1111,16 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     if (sel) {
       if (sel.clipId === null) setInspectorFocus('media');
       setInspectorTab(sel.clipId === null ? 'media' : 'framing');
-      // Selecting a frame opens the same contextual creation menu as an
-      // empty-canvas click, so media can be assigned without hunting through
-      // separate panels. The selected frame is used as the target.
-      // Manual canvas selection and navigator selection share the same
-      // contextual inspector state on every viewport size. Creation remains
-      // explicit through the canvas +Add media action or empty-canvas click.
+      // Selecting a frame opens its inspector context; adding media remains
+      // an explicit action through the Add media control or empty-canvas click.
       setInspectorOpen(true);
     }
   }, []);
   const onCanvasBeginTransform = useCallback(() => {
+    setAddMenu(null);
     beginBatch();
-    setDirty(true);
-  }, [beginBatch]);
+    markDirty();
+  }, [beginBatch, markDirty]);
   const onCanvasTransform = useCallback((trackId: string, clipId: string, next: ClipTransform) => {
     replace((prev) => setClipTransform(prev, trackId, clipId, next));
   }, [replace]);
@@ -1113,9 +1201,10 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         // Free: local-only by contract (F-01) — save to the device library and
         // download; the server upload routes reject Free by design.
         try {
-          await saveLocalExport({ id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, blob: result.blob, platform: config.platformId, outputWidth: width, outputHeight: height, fileSize: result.blob.size });
+          await saveLocalExport({ id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, projectId, blob: result.blob, platform: config.platformId, outputWidth: width, outputHeight: height, fileSize: result.blob.size });
         } catch { /* local library save is best-effort */ }
         download();
+        playInteractionSound('export-complete', interactionSettings.soundEffectsEnabled);
         showNotice('Export downloaded (MP4, watermarked — Free plan).', 4000);
       } else {
         let serverJobId: string | undefined;
@@ -1128,6 +1217,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         setExportStage('Uploading');
         const uploaded = await uploadCreatorExportToR2(result.blob, config, durationSec, controller.signal, serverJobId, result.hasAudio);
         download();
+        playInteractionSound('export-complete', interactionSettings.soundEffectsEnabled);
         showNotice(uploaded.exportId
           ? 'Export completed — MP4 saved to your Exports and downloaded.'
           : 'Export downloaded, but saving to your Exports failed. Try exporting again.', 4000);
@@ -1140,7 +1230,18 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       exportAbortRef.current = null;
       setExporting(false);
     }
-  }, [editorTitle, timeline, mediaById, session, defaultExportQuality, projectId, showNotice]);
+  }, [editorTitle, timeline, mediaById, session, defaultExportQuality, projectId, showNotice, interactionSettings.soundEffectsEnabled]);
+
+  // Stable identities: the workspace header's toolbar is memoized on these,
+  // so a playhead tick must not rebuild — and re-broadcast — the header.
+  const startExport = useCallback(() => { void renderExport(); }, [renderExport]);
+  // Preflight the one condition the renderer hard-refuses, so the toolbar can
+  // say so before the user waits through an export attempt.
+  const canExport = useMemo(
+    () => timeline.tracks.some((track) => track.kind === 'video' && track.clips.length > 0),
+    [timeline],
+  );
+  const cancelExport = useCallback(() => { exportAbortRef.current?.abort(); }, []);
 
   const dims = aspectDims(timeline.aspectRatio);
   const heightCap = viewportH > 0 ? Math.max(240, viewportH - 380) : 420;
@@ -1151,28 +1252,54 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-background text-text-primary">
-      <EditorHeader
+      <EditorWorkspaceHeader
         projectTitle={editorTitle}
-        onProjectTitleChange={renameProject}
-        dirty={dirty}
-        saving={saving}
+        projectId={projectId}
+        isGuest={guestMode}
+        saveStatus={saveFailed ? 'error' : saving ? 'saving' : dirty ? 'unsaved' : 'saved'}
+        onTitleChange={renameProject}
         canUndo={canUndo}
         canRedo={canRedo}
         onUndo={undo}
         onRedo={redo}
+        canExport={canExport}
         exporting={exporting}
-        exportStage={exportStage}
-        exportProgress={exportProgress}
-        onExport={() => void renderExport()}
-        onCancelExport={() => exportAbortRef.current?.abort()}
+        onExport={startExport}
+        onCancelExport={cancelExport}
       />
 
-      {(error || notice) && (
-        <div className={`fixed left-1/2 top-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 items-center gap-3 rounded-xl border px-4 py-3 text-sm shadow-2xl backdrop-blur-xl ${error ? 'border-red-500/30 bg-red-950/90 text-red-200' : 'border-emerald-400/30 bg-slate-950/90 text-emerald-200'}`} role={error ? 'alert' : 'status'}>
-          <span>{error || notice}</span>
-          {conflict && (
-            <button onClick={() => void refresh()} className="shrink-0 rounded-button border border-border-default bg-elevated px-2 py-1 text-xs">Reload latest</button>
-          )}
+      {exporting && (
+        <div
+          className="flex shrink-0 items-center gap-3 border-b border-border-subtle bg-elevated px-4 py-1.5"
+          role="status"
+          aria-live="polite"
+        >
+          <span className="text-[11px] font-medium text-text-secondary">{exportStage || 'Preparing export'}…</span>
+          <div
+            className="h-1 flex-1 overflow-hidden rounded-full bg-border-default"
+            role="progressbar"
+            aria-label="Export progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(exportProgress * 100)}
+          >
+            <div
+              className="h-full rounded-full bg-accent transition-[width] duration-200"
+              style={{ width: `${Math.round(exportProgress * 100)}%` }}
+            />
+          </div>
+          <span className="text-[11px] tabular-nums text-text-muted">{Math.round(exportProgress * 100)}%</span>
+        </div>
+      )}
+      {error && (
+        <div className="fixed left-1/2 top-1/2 z-50 flex max-w-[min(440px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 items-center gap-3 rounded-xl border border-error/40 bg-surface-raised px-4 py-3 text-sm text-text-primary shadow-2xl backdrop-blur-xl" role="alert">
+          <span>{error}</span>
+          {conflict && <button onClick={() => void refresh()} className="shrink-0 rounded-button border border-border-default bg-elevated px-2 py-1 text-xs">Reload latest</button>}
+        </div>
+      )}
+      {notice && !error && (
+        <div className="pointer-events-none fixed right-4 top-20 z-50 max-w-[min(360px,calc(100vw-2rem))] rounded-xl border border-success/40 bg-surface-raised px-4 py-3 text-sm text-text-primary shadow-2xl backdrop-blur-xl sm:right-6" role="status">
+          {notice}
         </div>
       )}
 
@@ -1206,6 +1333,45 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                     </div>
                   </div>;
                 })}
+              </div>
+              <div className="mt-5">
+                <div className="flex items-center justify-between px-2 pb-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">Audio</div>
+                  <button
+                    type="button"
+                    onClick={() => { setInspectorFocus('audio'); setInspectorTab('audio'); setInspectorOpen(true); setAddMenu(null); }}
+                    className="rounded px-1.5 py-0.5 text-[10px] text-accent-text transition hover:bg-accent/10"
+                  >
+                    Browse
+                  </button>
+                </div>
+                <div className="space-y-1">
+                  {timeline.tracks.filter((track) => track.kind === 'audio').flatMap((track) =>
+                    track.clips.map((clip) => (
+                      <button
+                        key={clip.id}
+                        type="button"
+                        onClick={() => {
+                          setSelected({ trackId: track.id, clipId: clip.id });
+                          setSelectedCaptionId(null);
+                          setSelectedOverlayId(null);
+                          setInspectorFocus('audio');
+                          setInspectorTab('audio');
+                          setInspectorOpen(true);
+                          setAddMenu(null);
+                          seek(clip.startMs);
+                        }}
+                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.clipId === clip.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}
+                      >
+                        <span className="text-accent-text" aria-hidden="true">♫</span>
+                        <span className="truncate">{clip.label || mediaById.get(clip.mediaAssetId)?.name || track.label}</span>
+                      </button>
+                    )),
+                  )}
+                  {!timeline.tracks.some((track) => track.kind === 'audio' && track.clips.length > 0) && (
+                    <div className="px-2.5 py-2 text-xs text-text-muted">No audio clips yet</div>
+                  )}
+                </div>
               </div>
               <div className="mt-5 px-2 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">Layers</div>
               <div className="space-y-1">
@@ -1256,15 +1422,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                     onAddText={() => { addOverlay({ fontSize: 40, fontWeight: 'bold', y: 0.3 }); setAddMenu(null); }}
                     onAddCaption={() => { addCaption(); setAddMenu(null); }}
                     onAddSticker={(sticker) => { addEmojiOverlay(sticker); setAddMenu(null); }}
-                    onUploadFile={(file) => { onUploadFile(file); setAddMenu(null); }}
+                    onUploadFile={(file) => { void handleUploadFile(file); }}
                   />
-                )}
-                {!hasAnyVisualContent && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-6 text-center" aria-live="polite">
-                    <p className="text-sm font-medium text-text-primary">Add media to preview your composition</p>
-                    <button type="button" onClick={() => setAddMenu({ x: previewW / 2, y: previewH / 2 })} className="pointer-events-auto mt-1 text-xs font-medium text-accent-text transition hover:text-accent hover:underline">+ Add media</button>
-                    <p className="mt-1 text-xs text-text-secondary">Use the Media panel or click an empty frame on the canvas.</p>
-                  </div>
                 )}
                 <div className="absolute inset-3 border border-accent/60 pointer-events-none rounded-sm" />
                 <div className="absolute bottom-2 left-2 text-[10px] bg-black/60 px-2 py-1 rounded text-white/80">{timeline.aspectRatio} · {fmtMs(playheadMs)}</div>
@@ -1274,6 +1433,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 aspectRatio={timeline.aspectRatio}
                 onApplyLayout={applyLayout}
                 onChangeAspectRatio={changeAspectRatio}
+                onAddMedia={() => setAddMenu({ x: 0.5, y: 0.5 })}
+                onOpenInspector={() => setInspectorOpen(true)}
+                inspectorOpen={inspectorOpen}
               />
               <audio ref={audioRef} src={activeAudioAsset?.signedUrl || undefined} className="hidden" />
               <TransportBar
@@ -1290,8 +1452,10 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
               <div className="fixed inset-0 z-30 bg-canvas/40 lg:hidden" onClick={() => setInspectorOpen(false)} aria-hidden />
             )}
             <div
-              className={`${inspectorOpen ? '' : 'max-lg:translate-y-full'} max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:h-[72vh] max-lg:rounded-t-xl max-lg:shadow-2xl max-lg:transition-transform lg:relative lg:w-[min(31vw,500px)] lg:h-full lg:min-h-[560px] lg:shrink-0 border border-border-default bg-surface flex flex-col overflow-hidden rounded-2xl`}
+              className={`${inspectorOpen ? '' : 'max-lg:translate-y-full max-lg:pointer-events-none'} max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:h-[72vh] max-lg:rounded-t-xl max-lg:shadow-2xl max-lg:transition-transform lg:relative lg:w-[min(31vw,500px)] lg:h-full lg:min-h-[560px] lg:shrink-0 border border-border-default bg-surface flex flex-col overflow-hidden rounded-2xl`}
               data-testid="inspector"
+              aria-hidden={isCompactViewport && !inspectorOpen}
+              inert={isCompactViewport && !inspectorOpen}
               onPointerUp={endTransformBatch}
             >
               <div className="flex items-center justify-between px-3 py-2 border-b border-border-default lg:hidden">
@@ -1304,6 +1468,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 onTabChange={(tab) => {
                   setInspectorTab(tab);
                   if (tab === 'media') setInspectorFocus('media');
+                  if (tab === 'audio') setInspectorFocus('audio');
                   if (tab === 'text') setInspectorFocus('text');
                   if (tab === 'stickers') setInspectorFocus('stickers');
                 }}
@@ -1326,6 +1491,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 onSetBackground={(color) => commit((prev) => setTimelineBackground(prev, color))}
                 onSetBackgroundMedia={(assetId) => commit((prev) => setBackgroundMedia(prev, assetId, prev.backgroundFit))}
                 onSetBackgroundFit={(fit) => commit((prev) => setBackgroundFit(prev, fit))}
+                onSetPremiumVisual={(config) => commit((prev) => ({ ...prev, premiumVisual: config }))}
                 onSetPadding={setPadding}
                 onSetTransform={setTransform}
                 onResetTransform={resetTransform}

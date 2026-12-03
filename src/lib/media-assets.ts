@@ -229,11 +229,23 @@ export async function deleteMediaAssetForUser(
     return { deleted: false, reason: 'attached', attachments };
   }
 
-  await deleteFile(asset.r2Key);
-
+  // Order matters: the database row is what the Library shows, so it goes
+  // first. Deleting the R2 object first meant a failed transaction left the
+  // user with a listed asset whose bytes were already gone (a ghost that
+  // previews as an error forever). An orphaned object is the cheaper failure:
+  // it costs storage, but it can never make a creator think their media
+  // vanished — and a storage reconciliation sweep can reclaim it.
   await prisma.$transaction(async (tx) => {
     await tx.projectMediaAsset.deleteMany({ where: { mediaAssetId: assetId } });
     await tx.mediaAsset.delete({ where: { id: assetId } });
+  });
+
+  await deleteFile(asset.r2Key).catch((error: unknown) => {
+    console.error('Media asset removed from the library but its R2 object was not deleted', {
+      assetId,
+      r2Key: asset.r2Key,
+      error,
+    });
   });
 
   // Usage accounting: release the storage this asset held. Best-effort — a

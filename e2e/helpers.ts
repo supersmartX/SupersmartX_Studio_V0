@@ -2,6 +2,44 @@ import { test, expect, type Page, type APIRequestContext, type BrowserContext } 
 import { db } from './db';
 
 /**
+ * Simulate a visitor who already made a cookie-consent decision, so the
+ * first-visit consent banner does not cover bottom-anchored studio controls
+ * during flows that are not about consent. Mirrors the ConsentState shape in
+ * src/lib/consent.ts (version 1, optional categories off).
+ */
+/**
+ * Pins the app theme for a test. The product theme is pre-painted by a boot
+ * script from this key, so setting it before navigation is what a returning
+ * user sees — no flash, no dependence on the OS preference of the CI machine.
+ */
+export async function presetTheme(context: BrowserContext, theme: 'light' | 'dark'): Promise<void> {
+  await context.addInitScript((value) => {
+    try {
+      // Seed only, so a preference the user picks during the test survives
+      // reloads: this script runs again on every navigation.
+      if (!window.localStorage.getItem('supersmartx-theme')) {
+        window.localStorage.setItem('supersmartx-theme', value);
+      }
+    } catch { /* ignore */ }
+  }, theme);
+}
+
+export async function presetCookieConsent(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    try {
+      window.localStorage.setItem('sxs-consent-v1', JSON.stringify({
+        essential: true,
+        analytics: false,
+        personalization: false,
+        marketing: false,
+        decidedAt: new Date().toISOString(),
+        version: 1,
+      }));
+    } catch { /* ignore */ }
+  });
+}
+
+/**
  * Every endpoint that reaches R2 / the export-job server, or a signed-in-only
  * download. Tests that pass through blockCloud() with zero recorded attempts
  * have proven the local path is genuinely independent of the cloud.
@@ -462,9 +500,13 @@ export async function cleanupTestUser(email: string): Promise<void> {
 export async function dismissWelcomeModal(page: Page) {
   await page.waitForLoadState('domcontentloaded');
   const welcomeDialog = page.getByRole('dialog', { name: /welcome/i });
-  if (await welcomeDialog.isVisible({ timeout: 3000 }).catch(() => false)) {
+  // isVisible() does not wait: the onboarding modal mounts ~500ms after the
+  // page, so an immediate check races it and leaves the modal blocking the
+  // next click. Wait for it to actually appear (or time out = absent).
+  const appeared = await welcomeDialog.waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false);
+  if (appeared) {
     const dismissButton = page.getByRole('button', { name: /get started|explore|close|dismiss|skip/i }).first();
-    if (await dismissButton.isVisible({ timeout: 2000 }).catch(() => false)) {
+    if (await dismissButton.isVisible().catch(() => false)) {
       await dismissButton.click();
     } else {
       await page.keyboard.press('Escape');

@@ -2,7 +2,7 @@
  * Screen + Webcam (Loom-style) recording — items 1–10 of the feature's testing
  * contract, exercised against REAL recorded output in a real Chromium session:
  *
- *   - mode switch: Screen + Cam presents the webcam toolbar before any share;
+ *   - mode switch: Screen + Cam keeps webcam tools visible in the unified dock;
  *   - the take runs against the composition layer and produces a real blob in
  *     review whose dimensions are the COMPOSED canvas (1280x720), not the
  *     camera's 640x480 — preview composition == recorded output;
@@ -93,11 +93,12 @@ async function installFakeScreen(page: import('@playwright/test').Page) {
 }
 
 async function selectScreenCamMode(page: import('@playwright/test').Page) {
+  await transport(page).getByRole('button', { name: 'Capture mode and settings' }).click();
   await transport(page).getByRole('radio', { name: 'Screen + Cam' }).click();
 }
 
 test.describe('Screen + Webcam recording', () => {
-  test('mode switch presents the webcam toolbar before any share starts', async ({ page }) => {
+  test('mode switch keeps webcam tools visible in the unified dock', async ({ page }) => {
     await installFakeScreen(page);
     await page.goto('/studio');
     await dismissWelcomeModal(page);
@@ -105,12 +106,16 @@ test.describe('Screen + Webcam recording', () => {
 
     await selectScreenCamMode(page);
 
-    // Toolbar is live pre-configure; the draggable frame only exists over a
-    // live composition (no share yet).
+    // Contextual webcam controls remain visible in the same dock while the
+    // frame waits for a live screen share; there is no second reveal step.
+    await expect(page.getByTestId('capture-context-tools')).toBeVisible();
     await expect(page.getByTestId('webcam-toolbar')).toBeVisible();
+    await expect(transport(page).getByRole('dialog', { name: 'Capture mode and settings' })).toHaveCount(0);
     await expect(page.getByTestId('webcam-overlay-frame')).toHaveCount(0);
-    // Both device chips are visible in combined mode.
-    await expect(transport(page).getByRole('button', { name: 'Turn off camera' })).toBeVisible();
+    // Camera capture/device controls live with the webcam overlay controls;
+    // the dock row keeps the capture-source and microphone controls.
+    await expect(page.getByTestId('webcam-toolbar').getByRole('button', { name: 'Turn camera capture off' })).toBeVisible();
+    await expect(transport(page).getByRole('button', { name: 'Turn off camera' })).toHaveCount(0);
   });
 
   test('a real screen+webcam take survives drag/hide/show/resize and records composed output', async ({ page }) => {
@@ -123,7 +128,6 @@ test.describe('Screen + Webcam recording', () => {
     await transport(page).getByRole('button', { name: 'Start Recording' }).click();
     // Countdown (if enabled) then the live take.
     await transport(page).getByRole('button', { name: 'Stop Recording' }).waitFor({ state: 'visible', timeout: 30_000 });
-
     const frame = page.getByTestId('webcam-overlay-frame');
     await expect(frame).toBeVisible({ timeout: 15_000 });
 
@@ -141,6 +145,7 @@ test.describe('Screen + Webcam recording', () => {
     expect(afterDrag!.y).toBeLessThan(before!.y);
 
     // --- Hide mid-take: frame gone, take still running ------------------
+    // The tools remain visible in the dock while dragging on the canvas.
     await page.getByRole('button', { name: 'Hide webcam' }).click();
     await expect(frame).toHaveCount(0);
     await expect(transport(page).getByRole('button', { name: 'Stop Recording' })).toBeVisible();
@@ -163,6 +168,13 @@ test.describe('Screen + Webcam recording', () => {
     await page.waitForTimeout(3000);
     await stopRecording(page);
     await expectReview(page);
+    const [reviewTray, reviewDock] = await Promise.all([
+      page.locator('[data-review-tray]').boundingBox(),
+      page.getByTestId('recording-controls-dock').boundingBox(),
+    ]);
+    expect(reviewTray).not.toBeNull();
+    expect(reviewDock).not.toBeNull();
+    expect(reviewDock!.y).toBeGreaterThanOrEqual(reviewTray!.y + reviewTray!.height - 2);
 
     // The reviewed video's dimensions are the COMPOSED canvas (the fake
     // screen's 1280x720), not the fake camera's 640x480 — proof the take
@@ -184,6 +196,7 @@ test.describe('Screen + Webcam recording', () => {
     await dismissWelcomeModal(page);
     await studioReady(page);
 
+    await transport(page).getByRole('button', { name: 'Capture mode and settings' }).click();
     await transport(page).getByRole('radio', { name: 'Screen', exact: true }).click();
     await expect(page.getByTestId('webcam-toolbar')).toHaveCount(0);
 
@@ -197,5 +210,41 @@ test.describe('Screen + Webcam recording', () => {
     const masters = await readMasterRecordings(page);
     expect(masters).toHaveLength(1);
     expect(masters[0].size).toBeGreaterThan(10_000);
+  });
+
+  test('Focus View is disabled outside Camera mode', async ({ page }) => {
+    await page.goto('/studio');
+    await dismissWelcomeModal(page);
+    await studioReady(page);
+
+    const focusView = page.getByRole('button', { name: 'Focus View' });
+    await focusView.click();
+    await expect(focusView).toHaveAttribute('aria-pressed', 'true');
+
+    await selectScreenCamMode(page);
+    await expect(focusView).toBeDisabled();
+    await expect(focusView).toHaveAttribute('aria-pressed', 'false');
+
+    await transport(page).getByRole('button', { name: 'Capture mode and settings' }).click();
+    await transport(page).getByRole('radio', { name: 'Screen', exact: true }).click();
+    await expect(focusView).toBeDisabled();
+
+    await transport(page).getByRole('button', { name: 'Capture mode and settings' }).click();
+    await transport(page).getByRole('radio', { name: 'Camera', exact: true }).click();
+    await expect(focusView).toBeEnabled();
+  });
+
+  test('Record stays centered in the unified dock on mobile', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/studio');
+    await dismissWelcomeModal(page);
+    await studioReady(page);
+
+    const dock = transport(page).locator('..');
+    const record = transport(page).getByRole('button', { name: 'Start Recording' });
+    const [dockBox, recordBox] = await Promise.all([dock.boundingBox(), record.boundingBox()]);
+    expect(dockBox).not.toBeNull();
+    expect(recordBox).not.toBeNull();
+    expect(Math.abs((recordBox!.x + recordBox!.width / 2) - (dockBox!.x + dockBox!.width / 2))).toBeLessThan(1);
   });
 });

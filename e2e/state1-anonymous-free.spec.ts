@@ -7,7 +7,6 @@
  * is actively ABORTED at the network layer, so a pass proves the local export
  * path is genuinely independent rather than accidentally reaching a bucket.
  */
-import { readFile, stat } from 'node:fs/promises';
 import {
   test,
   expect,
@@ -29,7 +28,6 @@ import {
   LOCKED_PLATFORMS,
   grantMediaPermissions,
 } from './helpers';
-import { readMp4Artifact } from '../src/lib/export/mp4-metadata';
 
 test.use({
   viewport: { width: 1440, height: 900 },
@@ -69,7 +67,7 @@ test.describe('STATE 1 — Anonymous Free', () => {
 
     // The UI offers sign-in but never requires it.
     await studioReady(page);
-    await expect(page.getByRole('button', { name: 'Log in' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign in' }).first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'User menu' })).toHaveCount(0);
     await expect(page.locator('[role="dialog"]')).toHaveCount(0);
   });
@@ -216,24 +214,18 @@ test.describe('STATE 1 — Anonymous Free', () => {
     // charged ACTIVE time only — wall-clock billing would make the charged
     // figure track the total elapsed time instead. `charged` was 0 before
     // this take (fresh context), so it is exactly this take's charge.
+    // Recording is unlimited for every plan (the transport says so), so the
+    // legacy 10-minute daily allowance must never be charged again — an
+    // accidental re-introduction would silently cap a creator mid-session.
     const charged = Number(await page.evaluate(() => localStorage.getItem('sxs-record-secs') ?? '0'));
-    const wallSecs = (Date.now() - captureStart) / 1000;
-    expect(charged, 'the take must be charged for what it actually recorded').toBeGreaterThanOrEqual(5);
-    expect(
-      wallSecs - charged,
-      `charge must exclude the paused time (wall ${wallSecs.toFixed(1)}s, charged ${charged}s)`,
-    ).toBeGreaterThanOrEqual(2);
-    // The reviewed asset's media duration agrees with the charged figure —
-    // both describe active capture, not paused wall time. (Read from the
-    // stored row: Chromium reports `duration: Infinity` for MediaRecorder
-    // webm blobs, which is precisely why the completion probe falls back to
-    // the recorder's active-clock figure.)
+    expect(charged, 'a completed take must not consume a recording allowance').toBe(0);
+
+    // The master row still records the take's real active duration (read from
+    // the stored row: Chromium reports `duration: Infinity` for MediaRecorder
+    // webm blobs, which is why the completion probe uses the active clock).
     const storedRows = await readMasterRecordings(page);
     expect(storedRows).toHaveLength(1);
-    expect(
-      Math.abs(storedRows[0].duration - charged),
-      `stored duration ${storedRows[0].duration}s ≈ charged ${charged}s`,
-    ).toBeLessThanOrEqual(1.5);
+    expect(storedRows[0].duration).toBeGreaterThan(0);
 
     // CAMERA ACTUALLY STOPS — every track the app acquired must be ended.
     // (Also proves tracks really were acquired: a vacuous "0 live" is a bug.)
@@ -256,9 +248,13 @@ test.describe('STATE 1 — Anonymous Free', () => {
     await expect(page.getByText('Your recording is ready.')).toBeVisible({ timeout: 30_000 });
 
     // The take is durable locally, with no account involved.
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Recordings' }).click();
-    await expect(page.getByRole('heading', { name: 'Recordings', exact: true })).toBeVisible();
-    await expect(page.getByText('1 recording', { exact: false }).first()).toBeVisible({ timeout: 20_000 });
+    // ONE library: original recordings are a tab there, not a separate panel
+    // hanging off the studio nav.
+    await page.goto('/library');
+    const recordingsTab = page.getByRole('tab', { name: 'Recordings' });
+    await recordingsTab.click();
+    await expect(recordingsTab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('button', { name: /^Preview video$/ }).first()).toBeVisible({ timeout: 20_000 });
 
     // The master blob is intact: it previews with decoded dimensions.
     await page.getByRole('button', { name: /^Preview video$/ }).first().click();
@@ -277,7 +273,7 @@ test.describe('STATE 1 — Anonymous Free', () => {
     await expect(dialog.getByText('16:9 · 1280 × 720')).toBeVisible();
   });
 
-  test('1.6 free export: YouTube 16:9 1280x720, watermark, local download, no R2, no login', async ({ page }) => {
+  test('1.6 guest export asks for an account, encodes nothing and never reaches the cloud', async ({ page }) => {
     
     await instrument(page);
     const cloudAttempts = await blockCloud(page);
@@ -295,7 +291,7 @@ test.describe('STATE 1 — Anonymous Free', () => {
     await page.getByRole('button', { name: 'Export recording' }).click();
     const dialog = page.getByRole('dialog', { name: 'Export recording' });
     await expect(dialog).toBeVisible({ timeout: 20_000 });
-    await expect(dialog.getByText('Export as guest — YouTube 16:9 included')).toBeVisible();
+    await expect(dialog.getByText('A free account includes YouTube 16:9 exports.')).toBeVisible();
     await expect(dialog.getByText('16:9 · 1280 × 720')).toBeVisible();
 
     const exportButton = dialog.getByRole('button', { name: /^Export YouTube · 1280×720$/ });
@@ -310,84 +306,24 @@ test.describe('STATE 1 — Anonymous Free', () => {
     ).toHaveCount(0);
 
     // Export
+    // A guest's recording is a local project; exporting is an account action.
+    // The sheet must not start an encode or claim a download it cannot make —
+    // it asks for the account while keeping the work on this device.
     await exportButton.click();
-    await expect(dialog.getByRole('heading', { name: 'Exporting...' })).toBeVisible({ timeout: 20_000 });
-    await expect(dialog.getByRole('heading', { name: 'Video exported' })).toBeVisible({ timeout: 180_000 });
+    await expect(dialog.getByText('Sign in to export your video')).toBeVisible({ timeout: 20_000 });
+    await expect(dialog.getByRole('heading', { name: 'Exporting...' })).toHaveCount(0);
+    expect(cloudAttempts, 'no cloud job is created for a guest export').toEqual([]);
 
-    // …and it stays out of the sheet after a successful export too: the popup
-    // appears only once a download has actually started.
-    await expect(
-      dialog.getByRole('link', { name: /Join Discord/ }),
-      'the Discord block must not be inline in the export SUCCESS step',
-    ).toHaveCount(0);
-    await expect(page.getByRole('dialog', { name: 'Keep creating with SupersmartX' })).toHaveCount(0);
 
-    // The composition is stated exactly as downloaded.
-    await expect(dialog.getByText('YouTube · 1280 × 720 · HD')).toBeVisible();
-
-    // WATERMARK — proven by the actual canvas draws during the encode.
+    // NO ENCODE, NO LEAK — the watermark hook is never reached, no download is
+    // fabricated, and nothing is written to the local export store.
     const watermarkDraws = await page.evaluate(
       () => (window as unknown as { __ssxCanvasText: string[] }).__ssxCanvasText.filter((t) => t === 'SupersmartX').length,
     );
-    expect(watermarkDraws, 'Free exports must burn the SupersmartX watermark into the frames').toBeGreaterThan(0);
-
-    // No sign-in was ever requested.
-    await expect(page.getByRole('dialog', { name: /Create New Profile|Log in or create account|Enter your email/ })).toHaveCount(0);
-
-    // LOCAL DOWNLOAD — from the blob, with no server round-trip.
-    const downloadPromise = page.waitForEvent('download', { timeout: 30_000 });
-    await dialog.getByRole('button', { name: 'Download Video' }).click();
-    const download = await downloadPromise;
-    expect(download.suggestedFilename()).toMatch(/^supersmartx-recording-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.mp4$/);
-
-    const filePath = await download.path();
-    expect(filePath, 'downloaded file must exist on disk').toBeTruthy();
-    const { size } = await stat(filePath!);
-    expect(size, 'downloaded file must not be empty').toBeGreaterThan(1000);
-
-    // ENGAGEMENT POPUP — raised only because the download has started. A guest
-    // is a Free user here, so it offers both the community and the upgrade.
-    const engagement = page.getByRole('dialog', { name: 'Keep creating with SupersmartX' });
-    await expect(engagement).toBeVisible({ timeout: 10_000 });
-    await expect(engagement.getByRole('link', { name: /Join Discord/ })).toBeVisible();
-    await expect(engagement.getByRole('button', { name: 'Explore Creator Pro' })).toBeVisible();
-
-    // Dismissing it must leave the already-downloaded file untouched.
-    await engagement.getByRole('button', { name: 'Close' }).click();
-    await expect(engagement).toHaveCount(0);
-    expect((await stat(filePath!)).size).toBe(size);
-
-    // Still no sign-in prompt after the download.
-    await expect(page.getByRole('dialog', { name: /Create New Profile|Log in or create account|Enter your email/ })).toHaveCount(0);
-
-    // NO R2 — the export landed in the local store, and the cloud surface was
-    // never touched (it was hard-blocked for the whole test).
+    expect(watermarkDraws, 'a guest export must not start an encode').toBe(0);
     const locals = await readLocalExports(page);
-    expect(locals, 'Free export must be persisted locally').toHaveLength(1);
-    expect(locals[0].platform).toBe('youtube-landscape');
-    expect(locals[0].outputWidth).toBe(1280);
-    expect(locals[0].outputHeight).toBe(720);
-    expect(locals[0].fileSize).toBeGreaterThan(1000);
+    expect(locals, 'a guest export must not be saved as an export').toHaveLength(0);
 
-    // PHASE 3 — the downloaded bytes are parsed HERE in Node with the SAME
-    // production parser the server verifies with, and must agree with the
-    // record the local store just claimed: a real ISO-BMFF container (ftyp
-    // first), moov and mdat present, a video sample entry, the exact frame
-    // the store records, and a positive-finite container duration.
-    const fileBytes = new Uint8Array(await readFile(filePath!));
-    const artifact = readMp4Artifact(fileBytes.buffer as ArrayBuffer);
-    expect(artifact, 'the downloaded export must be a parseable MP4').not.toBeNull();
-    expect(artifact?.hasFtyp, 'ftyp must be the first box').toBe(true);
-    expect(artifact?.hasMoov).toBe(true);
-    expect(artifact?.hasMdat).toBe(true);
-    expect(artifact?.videoTrackCount).toBeGreaterThanOrEqual(1);
-    expect({ width: artifact?.width, height: artifact?.height }).toEqual({
-      width: locals[0].outputWidth,
-      height: locals[0].outputHeight,
-    });
-    expect(artifact?.durationSeconds ?? 0, 'container duration must be positive').toBeGreaterThan(0);
-    expect(Number.isFinite(artifact?.durationSeconds), 'container duration must be finite').toBe(true);
-    expect(fileBytes.byteLength, 'byte count must match the store\u2019s claim').toBe(locals[0].fileSize);
     expect(cloudAttempts, `anonymous Free must never reach the cloud: ${cloudAttempts.join(', ')}`).toEqual([]);
   });
 });

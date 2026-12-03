@@ -50,4 +50,19 @@ describe('recording inspector', () => {
     rerender(<InspectorPanel {...p} inspectorContext="review" isDrawer />);
     expect(screen.queryByRole('dialog', { name: 'Inspector panel' })).not.toBeInTheDocument();
   });
+
+  it('disables Focus View controls outside camera-only mode', () => {
+    const p = props();
+    render(
+      <InspectorPanel
+        {...p}
+        focusViewEnabled={false}
+        focusViewDisabled
+        inspectorContext="preparing"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Camera & Preview' }));
+    expect(screen.getByRole('switch', { name: 'Show Focus View' })).toBeDisabled();
+    expect(screen.getByText('Available only in Camera mode.')).toBeInTheDocument();
+  });
 });

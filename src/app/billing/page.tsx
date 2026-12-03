@@ -5,6 +5,7 @@ import { safeCallbackUrl, signInHref } from '@/lib/auth-gate';
 import { currencyFractionDigits } from '@/lib/billing/paddle';
 import { humanizeAccountStatus, humanizeTransactionStatus } from '@/lib/billing/humanize';
 import { AppShell } from '@/components/shell/AppShell';
+import { BillingWorkspaceHeader } from '@/components/billing/BillingWorkspaceHeader';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,7 +36,7 @@ export default async function BillingPage() {
   if (!session?.user?.id) {
     const callbackUrl = safeCallbackUrl('/billing');
     return (
-      <AppShell><div className="flex-1 min-h-0 overflow-y-auto px-4 py-10 text-text-primary sm:px-6">
+      <AppShell><BillingWorkspaceHeader /><div className="flex-1 min-h-0 overflow-y-auto px-4 py-10 text-text-primary sm:px-6">
         <div className="mx-auto max-w-2xl">
           <div className="rounded-2xl border border-border-subtle bg-surface-raised p-8 text-center">
             <p className="text-sm text-text-secondary">Account</p>
@@ -66,7 +67,7 @@ export default async function BillingPage() {
   ]);
 
   return (
-    <AppShell><div className="flex-1 min-h-0 overflow-y-auto px-4 py-10 text-text-primary sm:px-6">
+    <AppShell><BillingWorkspaceHeader /><div className="flex-1 min-h-0 overflow-y-auto px-4 py-10 text-text-primary sm:px-6">
       <div className="mx-auto max-w-4xl space-y-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>

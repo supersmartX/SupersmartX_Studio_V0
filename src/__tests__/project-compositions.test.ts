@@ -16,6 +16,17 @@ describe('project-compositions', () => {
     expect(t.tracks.length).toBeGreaterThan(0);
   });
 
+  it('drops retired motion and platform-template data from existing timelines', () => {
+    const t = normalizeTimeline({
+      ...createDefaultTimeline(),
+      motion: { enabled: true, zoomEvents: [{ id: 'old-zoom' }] },
+      platformTemplate: { id: 'tiktok-video', label: 'TikTok' },
+    });
+
+    expect(t).not.toHaveProperty('motion');
+    expect(t).not.toHaveProperty('platformTemplate');
+  });
+
   it('normalizes clips, clamps values, and sorts by startMs', () => {
     const t = normalizeTimeline({
       aspectRatio: '9:16',

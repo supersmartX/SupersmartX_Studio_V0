@@ -4,11 +4,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
-import { AuthModal } from '@/components/auth/AuthModal';
-import { CameraIcon, ExportsIcon } from '@/components/icons';
+import { ExportsIcon } from '@/components/icons';
 import { PLATFORM_PRESETS } from '@/constants';
 import { isActiveJobStatus, isTerminalJobStatus } from '@/lib/export/job-transitions';
 import type { ExportJobStatus } from '@/types/db';
+import { ExportsWorkspaceHeader } from '@/components/exports/ExportsWorkspaceHeader';
+
+export const dynamic = 'force-dynamic';
 
 type ExportProjectRef = {
   projectId: string;
@@ -114,7 +116,6 @@ export default function ExportsPage() {
   const [exportsList, setExportsList] = useState<ExportItem[]>([]);
   const [jobsList, setJobsList] = useState<ExportJobItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [tab, setTab] = useState<FilterTab>('all');
@@ -320,24 +321,9 @@ export default function ExportsPage() {
 
   return (
     <AppShell>
+      <ExportsWorkspaceHeader />
       <div className="h-full overflow-y-auto custom-scrollbar">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-accent/20 bg-accent/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-accent mb-3">
-                <ExportsIcon className="w-3.5 h-3.5" />
-                Exports
-              </div>
-              <h1 className="text-3xl font-bold tracking-tight text-text-primary">Exports</h1>
-              <p className="mt-2 text-sm text-text-muted max-w-2xl">Rendered output records from Studio recordings and editor exports. Download ready files or review status.</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border-default bg-elevated px-4 text-sm font-medium text-text-primary transition-all hover:border-border-strong hover:bg-overlay focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">Refresh</button>
-              <Link href="/studio" className="inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-4 text-sm font-medium text-white shadow-sm shadow-accent/20 transition-all hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">
-                <CameraIcon className="w-4 h-4" /> New Recording
-              </Link>
-            </div>
-          </div>
 
           {error && <div className="rounded-button border border-red-500/20 bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</div>}
 
@@ -370,11 +356,6 @@ export default function ExportsPage() {
                 <Link href="/studio" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-white shadow-sm shadow-accent/20 transition-all hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">Open Studio</Link>
                 <Link href="/create" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border-default bg-elevated px-4 text-sm font-medium text-text-primary transition-all hover:border-border-strong hover:bg-overlay focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">Open Create</Link>
               </div>
-              <p className="mt-5 text-sm text-text-muted">
-                <button onClick={() => setIsAuthModalOpen(true)} className="text-accent hover:underline">Sign in</button>
-                {' '}to see exports saved to your account.
-              </p>
-              <AuthModal isOpen={isAuthModalOpen} intent="login" callbackUrl="/exports" onClose={() => setIsAuthModalOpen(false)} />
             </div>
           ) : loading ? (
             <div className="rounded-card border border-border-subtle bg-surface-raised p-8 text-sm text-text-muted">Loading exports…</div>

@@ -1,11 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
-import { AuthModal } from '@/components/auth/AuthModal';
 import { LibraryIcon, PlayIcon, PlusIcon } from '@/components/icons';
 import { MediaAssetCard } from '@/components/library/MediaAssetCard';
 import { ProjectPickerModal } from '@/components/library/ProjectPickerModal';
@@ -18,6 +16,7 @@ import {
   type MediaAssetType,
 } from '@/components/library/library-filters';
 import type { PlanType } from '@/types/db';
+import { LibraryWorkspaceHeader } from '@/components/library/LibraryWorkspaceHeader';
 
 /**
  * ONE tab system for the whole Library. Original recordings and saved exports
@@ -57,8 +56,8 @@ export default function LibraryPage() {
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [pickerAsset, setPickerAsset] = useState<MediaAsset | null>(null);
+
   /** Only associations confirmed by the server during this session — the list
    * endpoint does not expose existing project links, so nothing is fabricated. */
   const [attachedProjects, setAttachedProjects] = useState<Record<string, AttachedProjectRef[]>>({});
@@ -107,7 +106,7 @@ export default function LibraryPage() {
   // they act on something that stores data (upload) or takes media out
   // (download inside the recordings panel).
   const handleUploadClick = () => {
-    if (status === 'unauthenticated') { setIsAuthModalOpen(true); return; }
+    if (status === 'unauthenticated') return;
     fileInputRef.current?.click();
   };
 
@@ -225,14 +224,11 @@ export default function LibraryPage() {
 
   return (
     <AppShell>
+      <LibraryWorkspaceHeader />
       <div className="p-4 sm:p-6 lg:p-8">
         <div className="max-w-[1600px] mx-auto space-y-5">
           {/* ONE library: original recordings, saved exports and reusable media
               assets on a single page under a single nav entry and ONE tab row. */}
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-text-primary">Library</h1>
-            <p className="text-sm text-text-muted mt-1">Recordings, exports and reusable media assets — everything under the same tabs.</p>
-          </div>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap gap-2" role="tablist" aria-label="Library content types">
               {LIBRARY_TABS.map(t => (
@@ -252,7 +248,7 @@ export default function LibraryPage() {
                 accept="video/*,image/*,audio/*,.mp4,.webm,.mov,.mkv,.jpg,.jpeg,.png,.gif,.webp,.svg,.avif,.mp3,.wav,.ogg,.m4a,.aac,.flac" />
               <button
                 onClick={handleUploadClick}
-                disabled={uploading}
+                disabled={uploading || status === 'unauthenticated'}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-white text-sm font-medium disabled:opacity-50"
               >
                 <PlayIcon className="w-4 h-4" />
@@ -272,7 +268,6 @@ export default function LibraryPage() {
               sectionOnly={tab === 'all' ? 'all' : tab === 'recordings' ? 'recordings' : 'exports'}
               isAuthenticated={status === 'authenticated'}
               userPlan={userPlan}
-              onAuthRequired={() => setIsAuthModalOpen(true)}
               // Export lives in the Studio (one canonical export flow). The
               // card/modal action hands the stored take to the Studio via a
               // recording intent; the Studio adopts it verbatim — no fork,
@@ -294,11 +289,6 @@ export default function LibraryPage() {
                   <LibraryIcon className="w-10 h-10 text-text-muted mx-auto mb-3" />
                   <div className="text-lg font-medium text-text-primary">No media assets yet</div>
                   <p className="text-sm text-text-muted mt-2 max-w-md mx-auto">Media assets are stored once in your account and reusable across projects without duplicating files. Sign in to upload — or start with device media in the editor.</p>
-                  <div className="mt-4 flex items-center justify-center gap-3">
-                    <button onClick={handleUploadClick} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-sm font-medium"><PlusIcon className="w-4 h-4" />Upload an asset</button>
-                    <Link href="/create" className="px-4 py-2 rounded-xl border border-border-subtle bg-surface text-sm text-text-secondary hover:text-text-primary">Open Create</Link>
-                  </div>
-                  <AuthModal isOpen={isAuthModalOpen} intent="login" callbackUrl="/library" onClose={() => setIsAuthModalOpen(false)} />
                 </div>
               ) : loading ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
@@ -338,13 +328,6 @@ export default function LibraryPage() {
           </div>
         </div>
       </div>
-
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        intent="login"
-        callbackUrl="/library"
-        onClose={() => setIsAuthModalOpen(false)}
-      />
 
       <ProjectPickerModal
         isOpen={pickerAsset !== null}

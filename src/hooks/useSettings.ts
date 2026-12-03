@@ -44,6 +44,22 @@ function sanitizeDeviceId(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+function restoreWebcamOverlay(value: unknown): WebcamOverlaySettings {
+  const overlay = sanitizeWebcamOverlay(value);
+  const isLegacyCenteredDefault =
+    overlay.visible === DEFAULT_WEBCAM_OVERLAY.visible &&
+    overlay.x === 0.5 &&
+    overlay.y === 0.5 &&
+    overlay.scale === DEFAULT_WEBCAM_OVERLAY.scale &&
+    overlay.shape === DEFAULT_WEBCAM_OVERLAY.shape &&
+    overlay.mirrored === DEFAULT_WEBCAM_OVERLAY.mirrored &&
+    overlay.deviceId === DEFAULT_WEBCAM_OVERLAY.deviceId;
+
+  return isLegacyCenteredDefault
+    ? { ...overlay, x: DEFAULT_WEBCAM_OVERLAY.x, y: DEFAULT_WEBCAM_OVERLAY.y }
+    : overlay;
+}
+
 interface PersistedSettings {
   teleprompter: TeleprompterSettings;
   isMirrored: boolean;
@@ -62,6 +78,7 @@ interface PersistedSettings {
   defaultExportResolution: DefaultExportResolution;
   defaultExportFormat: DefaultExportFormat;
   defaultExportQuality: DefaultExportQuality;
+  soundEffectsEnabled: boolean;
 }
 
 function loadSettings(): PersistedSettings | null {
@@ -110,6 +127,7 @@ export function useSettings() {
   const [defaultExportResolution, setDefaultExportResolution] = useState<DefaultExportResolution>('1080p');
   const [defaultExportFormat, setDefaultExportFormat] = useState<DefaultExportFormat>(DEFAULT_EXPORT_FORMAT);
   const [defaultExportQuality, setDefaultExportQuality] = useState<DefaultExportQuality>('medium');
+  const [soundEffectsEnabled, setSoundEffectsEnabled] = useState(true);
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
@@ -126,7 +144,7 @@ export function useSettings() {
       if (saved.customHeight !== undefined) setCustomHeight(saved.customHeight);
       // Screen+webcam composition layout survives reloads; sanitized because a
       // stale or hand-edited payload must never produce an off-canvas overlay.
-      if (saved.webcamOverlay) setWebcamOverlayState(sanitizeWebcamOverlay(saved.webcamOverlay));
+      if (saved.webcamOverlay) setWebcamOverlayState(restoreWebcamOverlay(saved.webcamOverlay));
       // Preference defaults added after the first release: absent keys fall
       // back to their defaults instead of wiping the stored payload.
       setDefaultCameraDeviceId(sanitizeDeviceId(saved.defaultCameraDeviceId));
@@ -135,6 +153,7 @@ export function useSettings() {
       setDefaultExportResolution(sanitizeExportResolution(saved.defaultExportResolution));
       setDefaultExportFormat(DEFAULT_EXPORT_FORMAT);
       setDefaultExportQuality(sanitizeExportQuality(saved.defaultExportQuality));
+      if (typeof saved.soundEffectsEnabled === 'boolean') setSoundEffectsEnabled(saved.soundEffectsEnabled);
     }
     setIsLoaded(true);
   }, []);
@@ -161,10 +180,11 @@ export function useSettings() {
         defaultExportResolution,
         defaultExportFormat,
         defaultExportQuality,
+        soundEffectsEnabled,
       });
     }, 500);
     return () => clearTimeout(timer);
-  }, [teleprompter, isMirrored, countdownEnabled, selectedVideoDevice, selectedAudioDevice, platformId, customAspectRatio, customWidth, customHeight, webcamOverlay, isLoaded, defaultCameraDeviceId, defaultMicrophoneDeviceId, defaultCanvasRatio, defaultExportResolution, defaultExportFormat, defaultExportQuality]);
+  }, [teleprompter, isMirrored, countdownEnabled, selectedVideoDevice, selectedAudioDevice, platformId, customAspectRatio, customWidth, customHeight, webcamOverlay, isLoaded, defaultCameraDeviceId, defaultMicrophoneDeviceId, defaultCanvasRatio, defaultExportResolution, defaultExportFormat, defaultExportQuality, soundEffectsEnabled]);
 
   const setWebcamOverlay = useCallback((patch: Partial<WebcamOverlaySettings>) => {
     setWebcamOverlayState((prev) => sanitizeWebcamOverlay({ ...prev, ...patch }));
@@ -213,6 +233,8 @@ export function useSettings() {
     defaultExportFormat,
     setDefaultExportFormat,
     defaultExportQuality,
+    soundEffectsEnabled,
+    setSoundEffectsEnabled,
     setDefaultExportQuality,
   }), [
     teleprompter, setTeleprompter, updateTeleprompter,
@@ -222,6 +244,6 @@ export function useSettings() {
     webcamOverlay, setWebcamOverlay,
     aspectRatio, isLoaded,
     defaultCameraDeviceId, defaultMicrophoneDeviceId,
-    defaultCanvasRatio, defaultExportResolution, defaultExportFormat, defaultExportQuality,
+    defaultCanvasRatio, defaultExportResolution, defaultExportFormat, defaultExportQuality, soundEffectsEnabled,
   ]);
 }

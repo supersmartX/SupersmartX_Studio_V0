@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioIcon, PauseIcon, PlayIcon, ReplayIcon, SpeakerMutedIcon } from '@/components/icons';
 import { formatTime } from '@/utils/format';
 import { Tooltip } from '@/components/ui/Tooltip';
+import type { PremiumVisualConfig } from '@/config/composition-presets';
 
 interface ReviewPlayerProps {
   videoUrl: string;
@@ -26,6 +27,7 @@ interface ReviewPlayerProps {
    * resumes only if the creator had not paused it themselves.
    */
   isActive: boolean;
+  visualPreset?: PremiumVisualConfig;
 }
 
 /** How long the transport stays up during playback after the last pointer move. */
@@ -48,7 +50,7 @@ const END_EPSILON_SECONDS = 0.05;
  * keyboard-focused, so it can never strand the creator with either a hidden
  * control or a dimmed frame they cannot clear.
  */
-export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAudio, isActive }: ReviewPlayerProps) {
+export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAudio, isActive, visualPreset }: ReviewPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const seekRef = useRef<HTMLDivElement>(null);
@@ -292,12 +294,25 @@ export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAu
   const showBar = barPinned || !isPlaying || focusWithin || (hasAudio && muted);
 
   return (
-    <div className="absolute inset-0" onPointerMove={poke} onPointerDown={poke}>
+    <div
+      className="absolute inset-0"
+      style={visualPreset ? {
+        background: visualPreset.backgroundStyle === 'solid'
+          ? visualPreset.background
+          : `linear-gradient(135deg, ${visualPreset.backgroundSecondary}, ${visualPreset.background})`,
+      } : undefined}
+      onPointerMove={poke}
+      onPointerDown={poke}
+    >
       <video
         ref={videoRef}
         src={videoUrl}
-        style={videoStyle}
         className="absolute inset-0 w-full h-full object-cover"
+        style={{
+          ...videoStyle,
+          borderRadius: visualPreset ? `${visualPreset.frameRadius}px` : undefined,
+          boxShadow: visualPreset?.frameShadow === 'deep' ? '0 20px 50px rgba(0,0,0,.38)' : visualPreset?.frameShadow === 'soft' ? '0 10px 28px rgba(0,0,0,.24)' : undefined,
+        }}
         playsInline
       />
 

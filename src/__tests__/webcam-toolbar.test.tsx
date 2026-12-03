@@ -5,7 +5,7 @@ import { DEFAULT_WEBCAM_OVERLAY } from '@/lib/recording/webcam-overlay';
 import type { WebcamOverlaySettings } from '@/types';
 
 /**
- * The webcam control tray that sits BELOW the canvas preview. Contract the
+ * The webcam controls in the recording bar's visible contextual section. Contract the
  * recording reliability rules depend on: visibility changes are UI-only and
  * must never touch the recording path, the tray is a single nowrap row (a
  * wrapped stack used to cover the recording), and it stays live mid-take.
@@ -14,11 +14,7 @@ import type { WebcamOverlaySettings } from '@/types';
 type ToolbarProps = Parameters<typeof WebcamToolbar>[0];
 type MockFn = ReturnType<typeof vi.fn>;
 
-function props(overrides: Partial<ToolbarProps> = {}): ToolbarProps & {
-  onOverlayChange: MockFn;
-  onCameraToggle: MockFn;
-  onVideoDeviceChange: MockFn;
-} {
+function props(overrides: Partial<ToolbarProps> = {}): ToolbarProps & { onOverlayChange: MockFn } {
   const base = {
     overlay: { ...DEFAULT_WEBCAM_OVERLAY } as WebcamOverlaySettings,
     onOverlayChange: vi.fn(),
@@ -35,7 +31,7 @@ function props(overrides: Partial<ToolbarProps> = {}): ToolbarProps & {
     deviceChangeLocked: false,
     ...overrides,
   };
-  return base as ToolbarProps & { onOverlayChange: MockFn; onCameraToggle: MockFn; onVideoDeviceChange: MockFn };
+  return base as ToolbarProps & { onOverlayChange: MockFn };
 }
 
 function lastChange(mock: { mock: { calls: unknown[][] } }): Partial<WebcamOverlaySettings> {
@@ -102,25 +98,20 @@ describe('WebcamToolbar controls', () => {
     expect(patch.y).toBeGreaterThan(0.75);
   });
 
-  it('selects a camera device', () => {
+  it('keeps camera capture and device selection with the Screen + Webcam controls', () => {
     const p = renderToolbar();
     fireEvent.change(screen.getByRole('combobox', { name: 'Webcam camera device' }), {
       target: { value: 'cam-b' },
     });
     expect(p.onVideoDeviceChange).toHaveBeenCalledWith('cam-b');
+    fireEvent.click(screen.getByRole('button', { name: 'Turn camera capture off' }));
+    expect(p.onCameraToggle).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Hide webcam' })).toBeInTheDocument();
   });
 
   it('locks camera device switching while a take is live', () => {
     renderToolbar({ deviceChangeLocked: true });
     expect(screen.getByRole('combobox', { name: 'Webcam camera device' })).toBeDisabled();
-  });
-
-  it('offers an explicit camera capture off switch (distinct from Hide)', () => {
-    const p = renderToolbar();
-    fireEvent.click(screen.getByRole('button', { name: 'Turn camera capture off' }));
-    expect(p.onCameraToggle).toHaveBeenCalledTimes(1);
-    // Hide and camera-off are separate controls.
-    expect(screen.getByRole('button', { name: 'Hide webcam' })).toBeInTheDocument();
   });
 });
 
@@ -197,12 +188,12 @@ describe('WebcamToolbar layout', () => {
     return p;
   }
 
-  it('is a single nowrap row that never stacks over the recording', () => {
+  it('wraps within the capture-options panel instead of overflowing on narrow screens', () => {
     const { unmount } = render(<WebcamToolbar {...props()} />);
-    expect(screen.getByTestId('webcam-toolbar').className).toContain('flex-nowrap');
+    expect(screen.getByTestId('webcam-toolbar').className).toContain('flex-wrap');
     unmount();
     renderMeasured(360);
-    expect(screen.getByTestId('webcam-toolbar').className).toContain('flex-nowrap');
+    expect(screen.getByTestId('webcam-toolbar').className).toContain('flex-wrap');
   });
 
   it('drops text labels in the compact (narrow tray) layout but keeps every control', () => {

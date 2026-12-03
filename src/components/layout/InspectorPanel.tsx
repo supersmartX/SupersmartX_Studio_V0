@@ -33,6 +33,7 @@ interface InspectorPanelProps {
   onSettingsChange: (settings: TeleprompterSettings) => void;
   focusViewEnabled: boolean;
   onFocusViewToggle: () => void;
+  focusViewDisabled?: boolean;
   mirrorCamera: boolean;
   onMirrorCameraToggle: () => void;
   countdownEnabled: boolean;
@@ -62,6 +63,7 @@ export function InspectorPanel({
   onSettingsChange,
   focusViewEnabled,
   onFocusViewToggle,
+  focusViewDisabled = false,
   mirrorCamera,
   onMirrorCameraToggle,
   countdownEnabled,
@@ -177,6 +179,7 @@ export function InspectorPanel({
       updateSettings={updateSettings}
       focusViewEnabled={focusViewEnabled}
       onFocusViewToggle={onFocusViewToggle}
+      focusViewDisabled={focusViewDisabled}
       mirrorCamera={mirrorCamera}
       onMirrorCameraToggle={onMirrorCameraToggle}
       countdownEnabled={countdownEnabled}
@@ -363,6 +366,7 @@ function InspectorContent({
   updateSettings,
   focusViewEnabled,
   onFocusViewToggle,
+  focusViewDisabled,
   mirrorCamera,
   onMirrorCameraToggle,
   countdownEnabled,
@@ -383,6 +387,7 @@ function InspectorContent({
   updateSettings: (partial: Partial<TeleprompterSettings>) => void;
   focusViewEnabled: boolean;
   onFocusViewToggle: () => void;
+  focusViewDisabled: boolean;
   mirrorCamera: boolean;
   onMirrorCameraToggle: () => void;
   countdownEnabled: boolean;
@@ -732,7 +737,10 @@ function InspectorContent({
             checked={focusViewEnabled}
             onChange={onFocusViewToggle}
             label="Show Focus View"
-            description="Soften preview while keeping recording clear."
+            description={focusViewDisabled
+              ? 'Available only in Camera mode.'
+              : 'Soften preview while keeping recording clear.'}
+            disabled={focusViewDisabled}
           />
 
           <Toggle

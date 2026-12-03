@@ -179,10 +179,9 @@ describe('useScreenCameraComposition', () => {
     expect(result.current.canvasEl).not.toBeNull();
   });
 
-  it('crops the composed canvas to the recording format aspect (no letterbox preview)', async () => {
-    // A 1280x720 screen shared into a 9:16 format: the canvas must become
-    // 406x720 (center crop), so the preview fills the platform frame and the
-    // recording already carries the export's shape.
+  it('sizes the composed canvas to the recording format while preserving the shared screen', async () => {
+    // A 1280x720 screen shared into a 9:16 format produces a 406x720 canvas.
+    // The full source is fitted inside that frame rather than center-cropped.
     const { result } = await act(async () => setup({ canvasAspect: 9 / 16 }));
     await act(async () => {
       await result.current.ensureReady();

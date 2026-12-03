@@ -14,7 +14,24 @@ describe('useSettings webcam overlay persistence', () => {
     vi.restoreAllMocks();
   });
 
-  it('defaults to a centered, visible, mirrored rounded overlay', () => {
+  it('defaults to a visible, mirrored rounded overlay away from the screen center', () => {
+    const { result } = renderHook(() => useSettings());
+    expect(result.current.webcamOverlay).toEqual(DEFAULT_WEBCAM_OVERLAY);
+    expect(result.current.webcamOverlay.x).toBeGreaterThan(0.5);
+    expect(result.current.webcamOverlay.y).toBeGreaterThan(0.5);
+  });
+
+  it('moves an untouched legacy centered default to the new corner position', () => {
+    localStorage.setItem(
+      'sxs-studio-settings',
+      JSON.stringify({
+        webcamOverlay: {
+          ...DEFAULT_WEBCAM_OVERLAY,
+          x: 0.5,
+          y: 0.5,
+        },
+      }),
+    );
     const { result } = renderHook(() => useSettings());
     expect(result.current.webcamOverlay).toEqual(DEFAULT_WEBCAM_OVERLAY);
   });

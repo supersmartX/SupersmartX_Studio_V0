@@ -185,6 +185,37 @@ export default function PrivacyPage() {
 
           <section className="space-y-3">
             <h2 className="text-text-primary text-lg font-semibold">
+              Cookies and Local Storage
+            </h2>
+            <p>
+              We keep cookies and device storage minimal and honest:
+            </p>
+            <ul className="ml-4 list-inside list-disc space-y-1">
+              <li>
+                <strong>Essential cookies (always active):</strong> the session
+                cookie that keeps you signed in. The service cannot function
+                without it, so it is not optional.
+              </li>
+              <li>
+                <strong>Local preferences (your device):</strong> your theme
+                (light/dark/system), editor and recording preferences, guest
+                projects and recordings, and your cookie-consent decision are
+                stored in your browser (localStorage/IndexedDB) and are not
+                transmitted to us as tracking data.
+              </li>
+              <li>
+                <strong>Optional categories:</strong> Analytics, Personalization
+                and Marketing are available as consent categories but are off by
+                default and no third-party analytics, advertising or marketing
+                scripts are currently loaded. If that ever changes, those
+                scripts will only load after you opt in, and you can change or
+                withdraw your choice at any time from Settings &rarr; Privacy.
+              </li>
+            </ul>
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="text-text-primary text-lg font-semibold">
               6. Data Security
             </h2>
             <p>

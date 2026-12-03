@@ -28,9 +28,9 @@ interface UseScreenCameraCompositionOptions {
   cameraAspect: number;
   /**
    * The RECORDING FORMAT's aspect (width/height). The composed canvas adopts
-   * this shape — the screen capture is center-cropped to fill it — so the
-   * live preview fills the platform frame edge to edge and the webcam
-   * overlay is positioned in the same coordinates the export will keep.
+   * this shape. The complete screen is fitted inside the frame so shared
+   * content stays visible even when the capture and output aspects differ.
+   * The webcam overlay is positioned in the same coordinates the export keeps.
    * Changing it rebuilds the composed stream (idle only; the format picker
    * is closed during a take). Defaults to 16/9.
    */
@@ -360,10 +360,10 @@ export function useScreenCameraComposition({
     return composed;
   }, [startDrawLoop]);
 
-  // Crop the screen source's real geometry to the recording format's aspect
-  // (center crop, same math the export applies). Track settings are preferred,
-  // decoded video metadata is the fallback. Returns false when nothing is
-  // known yet — the canvas keeps its fallback dims until geometry arrives.
+  // Size the output canvas from the recording format and screen geometry.
+  // Track settings are preferred, decoded video metadata is the fallback.
+  // Returns false when nothing is known yet — the canvas keeps its fallback
+  // dimensions until geometry arrives.
   const applySourceGeometry = useCallback((screen: MediaStream): boolean => {
     const canvas = canvasRef.current;
     if (!canvas) return false;
@@ -502,7 +502,7 @@ export function useScreenCameraComposition({
     if (!composed) return syncScreen();
     if (!canvasSizedFromSourceRef.current && screenVideo.videoWidth > 0) {
       // Track settings were unavailable at build time — adopt the decoded
-      // frame size (cropped to the recording format's aspect) now, while the
+      // frame size (matched to the recording format's aspect) now, while the
       // take has not started.
       applySourceGeometry(screen);
     }

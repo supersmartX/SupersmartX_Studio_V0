@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useCallback, useState, useEffect } from 'react';
-import type { ReactNode } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import type { RecordingState, CaptureSource } from '@/types';
 import { formatTime } from '@/utils/format';
 import {
@@ -68,13 +68,9 @@ interface TransportBarProps {
    */
   onCancelCountdown?: () => void;
   /**
-   * Device PICKING moved here (clean-canvas redesign). The bar above the
-   * canvas used to carry two permanent <select> rows — technical chrome the
-   * creator reads on every load. Device choice is a tertiary decision, so it
-   * now lives behind the chevron of the mic / camera chip: one tap to open,
-   * real device lists, real selection, no duplication with the inspector.
-   * The lists come straight from the camera hook (enumerateDevices) — never
-   * invented.
+   * Device lists come straight from the camera hook (enumerateDevices). Camera
+   * selection lives behind the camera chip in Camera mode; Screen + Webcam
+   * renders its camera controls in WebcamToolbar to avoid a duplicate.
    */
   videoDevices: MediaDeviceInfo[];
   audioDevices: MediaDeviceInfo[];
@@ -83,6 +79,8 @@ interface TransportBarProps {
   onVideoDeviceChange: (deviceId: string) => void;
   onAudioDeviceChange: (deviceId: string) => void;
   onRefreshDevices: () => void;
+  /** Contextual controls kept visible in the dock for the selected capture mode. */
+  captureControls?: ReactNode;
   /**
    * Compatibility input for older hosts. Recording duration is now unlimited,
    * so the indicator no longer renders a countdown or enforces a quota.
@@ -151,7 +149,7 @@ function RecordingAnnouncer({ recordingState, elapsedSeconds }: { recordingState
 }
 
 /** Which (if any) device popover is open. Exclusive — one list at a time. */
-type DeviceMenu = 'mic' | 'camera' | null;
+type DeviceMenu = 'mic' | 'camera' | 'capture' | null;
 
 /** Behavior of one device picker entry. `null` id text = browser default. */
 function deviceLabel(device: MediaDeviceInfo, fallbackPrefix: string): string {
@@ -180,6 +178,7 @@ function DeviceChip({
   inactive = false,
   title,
   menu,
+  menuBottom,
 }: {
   /** Stable name for the chevron's accessible label ("Microphone device options"). */
   deviceName: string;
@@ -199,6 +198,7 @@ function DeviceChip({
   title?: string;
   /** The device list, positioned relative to THIS chip (not the bar). */
   menu?: ReactNode;
+  menuBottom: number | null;
 }) {
   const isOpen = openMenu === menuKind;
   return (
@@ -242,13 +242,13 @@ function DeviceChip({
         <ChevronDownIcon className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
-      {/* The popover is a fixed sheet centred just above the transport at every
-          viewport width. It must not be absolutely positioned inside the chips
-          row: that row is a horizontal scroll container, and a scroll container
-          clips (or scrolls) anything positioned inside it — the menu would be
-          cut off to the bar's 44px height exactly when the row overflows. */}
+      {/* Keep the sheet fixed to the dock's top edge: the chips row scrolls
+          horizontally and clips absolutely positioned children. */}
       {isOpen && menu && (
-        <div className="device-popover fixed bottom-20 left-1/2 z-30 w-[260px] max-w-[calc(100vw-1.5rem)] -translate-x-1/2 animate-popover-in">
+        <div
+          className="device-popover fixed left-1/2 z-30 w-[260px] max-w-[calc(100vw-1.5rem)] -translate-x-1/2 animate-popover-in"
+          style={{ bottom: menuBottom === null ? undefined : `${menuBottom}px` }}
+        >
           {menu}
         </div>
       )}
@@ -340,6 +340,7 @@ export function TransportBar({
   onVideoDeviceChange,
   onAudioDeviceChange,
   onRefreshDevices,
+  captureControls,
   dailyBudget = null,
 }: TransportBarProps) {
   const isIdle = recordingState === 'idle' || recordingState === 'completed';
@@ -348,8 +349,20 @@ export function TransportBar({
   const isCountdown = recordingState === 'countdown';
   const [confirmStop, setConfirmStop] = useState(false);
   const [openMenu, setOpenMenu] = useState<DeviceMenu>(null);
+  const [deviceMenuBottom, setDeviceMenuBottom] = useState<number | null>(null);
   const transportRef = useRef<HTMLElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const updateDeviceMenuPosition = useCallback(() => {
+    const top = dockRef.current?.getBoundingClientRect().top;
+    if (top !== undefined) {
+      setDeviceMenuBottom(Math.max(8, window.innerHeight - top + 8));
+    }
+  }, []);
+  const setDeviceMenu = useCallback((menu: DeviceMenu) => {
+    if (menu) updateDeviceMenuPosition();
+    setOpenMenu(menu);
+  }, [updateDeviceMenuPosition]);
 
   // The armed "OK?" state belongs to ONE take. Without this reset, a take
   // that ended some other way (auto-stop at the daily/script limit, a
@@ -403,6 +416,13 @@ export function TransportBar({
   }, [openMenu]);
 
   useEffect(() => {
+    if (!openMenu || openMenu === 'capture') return;
+    updateDeviceMenuPosition();
+    window.addEventListener('resize', updateDeviceMenuPosition);
+    return () => window.removeEventListener('resize', updateDeviceMenuPosition);
+  }, [openMenu, updateDeviceMenuPosition]);
+
+  useEffect(() => {
     return () => {
       if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
     };
@@ -423,6 +443,59 @@ export function TransportBar({
   // never happen while (or just before) a capture is in flight. The chevron
   // only reopens in an idle state.
   const devicePickUnavailable = !isIdle;
+  const captureModeLabel =
+    captureSource === 'camera' ? 'Camera' : captureSource === 'screen' ? 'Screen' : 'Screen + Cam';
+  const captureModes = [
+    {
+      source: 'camera',
+      label: 'Camera',
+      description: 'Record from your camera.',
+      icon: <CameraIcon className="h-4 w-4" />,
+      disabled: false,
+    },
+    {
+      source: 'screen',
+      label: 'Screen',
+      description: 'Capture a screen, window, or tab.',
+      icon: <ScreenShareIcon className="h-4 w-4" />,
+      disabled: !screenShareSupported,
+    },
+  ] as const;
+  const handleCaptureModeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const options = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'),
+    );
+    if (options.length === 0) return;
+
+    const currentIndex = options.findIndex((option) => option === event.currentTarget.ownerDocument.activeElement);
+    let nextIndex: number;
+    switch (event.key) {
+      case 'ArrowDown':
+      case 'ArrowRight':
+        nextIndex = (currentIndex + 1 + options.length) % options.length;
+        break;
+      case 'ArrowUp':
+      case 'ArrowLeft':
+        nextIndex = (currentIndex <= 0 ? options.length : currentIndex) - 1;
+        break;
+      case 'Home':
+        nextIndex = 0;
+        break;
+      case 'End':
+        nextIndex = options.length - 1;
+        break;
+      default:
+        return;
+    }
+
+    event.preventDefault();
+    const nextOption = options[nextIndex];
+    nextOption.focus();
+    const source = nextOption.dataset.captureSource;
+    if (source === 'camera' || source === 'screen') {
+      onCaptureSourceChange(source);
+    }
+  };
 
   const micMenu = (
     <div className="w-[260px] max-w-full max-sm:w-full overflow-hidden rounded-xl border border-border-default bg-elevated shadow-2xl">
@@ -475,37 +548,14 @@ export function TransportBar({
   );
 
   return (
-    <footer
-      ref={transportRef}
-      // Three grid columns at EVERY width (not only below lg): the 1fr side
-      // cells keep the primary action exactly centred whether or not the
-      // right cell has content. A flex mirror (`flex-1` on both zones) was
-      // the previous desktop layout and is what pushed the device chips under
-      // the Record button — flex shares are fixed at 50/50, so any extra left
-      // content (inspector open at 1280–1439, mode labels at 2xl, the daily
-      // budget indicator) overflowed into the centre column instead of
-      // competing for space.
-      className="relative h-16 lg:h-14 border-t border-border-subtle bg-surface/95 backdrop-blur-sm grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] max-sm:grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 lg:gap-3 max-sm:gap-1.5 px-3 sm:px-6 shrink-0 z-20"
-      aria-label="Recording controls"
+    <div
+      ref={dockRef}
+      data-testid="recording-controls-dock"
+      className="relative mx-auto flex min-h-16 w-full max-w-[500px] flex-col items-stretch gap-1 rounded-2xl border border-border-default bg-surface/95 p-1.5 shadow-xl shrink-0 z-20 lg:min-h-14"
     >
-      {/* UX-002: a disabled Start used to be a dimmed circle whose only
-          explanation lived inside the canvas. This line is anchored to the
-          transport itself (centred on the BAR, not the action cluster, so it
-          can never run off a phone screen), so the reason for the disabled
-          state is readable here without hunting for it. Absolutely positioned
-          above the bar so the fixed-height footer — and therefore the canvas —
-          never reflows. */}
       {recordBlockerHint && (
         <p
           id={RECORD_BLOCKER_HINT_ID}
-          // `aria-describedby` alone is not enough here: a DISABLED button
-          // cannot take keyboard focus, so its description is only ever read
-          // in browse mode — never announced when the user is on the control.
-          // This line does change under the user (permission asked → granted
-          // or refused), so it announces that transition politely, matching
-          // the repo's transient-state pattern (Toast, RecordingBadge).
-          // Polite, not assertive: it explains, it does not interrupt, and
-          // the hint unmounting when Start enables produces no announcement.
           role="status"
           aria-live="polite"
           className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2 max-w-[min(24rem,calc(100vw-2rem))] rounded-md border border-border-subtle bg-surface/95 px-2.5 py-1 text-center text-[11px] leading-snug font-medium text-text-secondary shadow-lg backdrop-blur-sm"
@@ -513,21 +563,33 @@ export function TransportBar({
           {recordBlockerHint}
         </p>
       )}
-
-      {/* Left: the device chips. The cell is `minmax(0,1fr)`, so the chips row
-          shrinks and scrolls instead of ever running under the centred
-          primary action; the row rarely needs it (labels yield below 3xl). */}
-      <div className="min-w-0 flex items-center gap-2 lg:gap-3 col-start-1 row-start-1">
+      {!hasRecording && captureControls && (
+        <section
+          data-testid="capture-context-tools"
+          aria-label="Capture-specific controls"
+          className="w-full rounded-xl border border-border-subtle bg-surface/50 px-1.5 py-1"
+        >
+          <p className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-text-muted">
+            {captureSource === 'screen-camera' ? 'Webcam controls' : 'Screen sharing controls'}
+          </p>
+          {captureControls}
+        </section>
+      )}
+      <footer
+        ref={transportRef}
+        // Three grid columns at EVERY width keep the primary action exactly
+        // centred inside the unified recording-control dock.
+        className="relative h-11 w-full shrink-0 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 max-sm:gap-1.5 px-1.5 sm:px-3"
+        aria-label="Recording controls"
+      >
+      {/* Left: live devices. The mode/settings button sits opposite the Record
+          action, keeping the capture controls evenly balanced around it. */}
+      <div className="min-w-0 flex items-center gap-1 col-start-1 row-start-1">
         <RecordingAnnouncer recordingState={recordingState} elapsedSeconds={elapsedSeconds} />
 
-        {/* Idle clock: the quiet 00:00 only where the bar has room to spare
-            (2xl+). Below that it was decorative dead weight that squeezed the
-            device chips toward the centred Record button — and on phones it
-            previously rendered UNDER the chips (both were placed in the same
-            grid cell). Elapsed time is carried by the canvas Timer, and the
-            state by the primary control, so no information is lost. */}
+        {/* The compact dock leaves the idle clock on the canvas Timer. */}
         {isIdle && !hasRecording && (
-          <div className="hidden 2xl:flex flex-col min-w-0 shrink-0">
+          <div className="hidden">
             <span className="text-[15px] font-mono font-semibold text-text-secondary tabular-nums">00:00</span>
             <span className="sr-only">Recording time</span>
           </div>
@@ -539,7 +601,7 @@ export function TransportBar({
             carried by the canvas badge + the primary control, so no extra
             "Recording"/"Paused" label is repeated here. */}
         {(isRecording || isPaused || elapsedSeconds > 0) && (
-          <div className="hidden lg:flex flex-col min-w-0 shrink-0">
+          <div className="hidden">
             {/* UX-016: this value changes every 1000ms. It is pinned OUT of any
                 live region on purpose — see RecordingAnnouncer above. */}
             <span
@@ -558,71 +620,7 @@ export function TransportBar({
             live controls for the finished one. The review surface owns the
             re-acquire/start-fresh path instead. */}
         {!hasRecording && (
-          <div className="flex flex-1 items-center gap-1 sm:gap-1.5 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {/* Capture source — Camera, Screen, or Screen + Webcam. Switching
-                is only allowed while idle so a live take is never disrupted:
-                the group itself unmounts during a take. The mode labels yield
-                to icons below 3xl — the three radios must clear the centred
-                primary action at common desktop widths (at 1440px the labelled
-                row ran underneath the Record button, which then swallowed
-                every click meant for the camera chip). Accessible names are
-                pinned by aria-label, so the icon-only form keeps its contract. */}
-            {isIdle && (
-            <div className="inline-flex items-center rounded-lg border border-border-default bg-surface/60 p-0.5 shrink-0" role="radiogroup" aria-label="Capture source">
-              <button
-                type="button"
-                role="radio"
-                aria-label="Camera"
-                aria-checked={captureSource === 'camera'}
-                onClick={() => onCaptureSourceChange('camera')}
-                disabled={devicePickUnavailable}
-                className={`flex items-center gap-1 px-2 max-sm:px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors min-h-[36px] ${
-                  captureSource === 'camera'
-                    ? 'bg-elevated text-text-primary shadow-sm'
-                    : 'text-text-muted hover:text-text-secondary'
-                } disabled:opacity-40 disabled:cursor-not-allowed`}
-                title="Record camera"
-              >
-                <CameraIcon className="w-3.5 h-3.5" />
-                <span className="hidden 3xl:inline">Camera</span>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-label="Screen"
-                aria-checked={captureSource === 'screen'}
-                onClick={() => onCaptureSourceChange('screen')}
-                disabled={devicePickUnavailable || !screenShareSupported}
-                className={`flex items-center gap-1 px-2 max-sm:px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors min-h-[36px] ${
-                  captureSource === 'screen'
-                    ? 'bg-elevated text-text-primary shadow-sm'
-                    : 'text-text-muted hover:text-text-secondary'
-                } disabled:opacity-40 disabled:cursor-not-allowed`}
-                title={screenShareSupported ? 'Share screen' : 'Screen sharing is not supported in this browser'}
-              >
-                <ScreenShareIcon className="w-3.5 h-3.5" />
-                <span className="hidden 3xl:inline">Screen</span>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-label="Screen + Cam"
-                aria-checked={captureSource === 'screen-camera'}
-                onClick={() => onCaptureSourceChange('screen-camera')}
-                disabled={devicePickUnavailable || !screenShareSupported}
-                className={`flex items-center gap-1 px-2 max-sm:px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-colors min-h-[36px] ${
-                  captureSource === 'screen-camera'
-                    ? 'bg-elevated text-text-primary shadow-sm'
-                    : 'text-text-muted hover:text-text-secondary'
-                } disabled:opacity-40 disabled:cursor-not-allowed`}
-                title={screenShareSupported ? 'Record your screen with a floating webcam' : 'Screen sharing is not supported in this browser'}
-              >
-                <ScreenShareIcon className="w-3.5 h-3.5" />
-                <CameraIcon className="-ml-2 w-3 h-3" />
-                <span className="hidden 3xl:inline">Screen + Cam</span>
-              </button>
-            </div>
-            )}
+          <div className="flex flex-1 items-center gap-1 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
 
             <DeviceChip
               deviceName="Microphone"
@@ -646,11 +644,12 @@ export function TransportBar({
               }
               menuKind="mic"
               openMenu={openMenu}
-              setOpenMenu={setOpenMenu}
+              setOpenMenu={setDeviceMenu}
               onToggle={onMicToggle}
               disabled={devicePickUnavailable || !captureActive}
               inactive={!captureActive}
               menu={micMenu}
+              menuBottom={deviceMenuBottom}
             />
 
             {captureSource !== 'camera' && (
@@ -682,7 +681,7 @@ export function TransportBar({
                 </span>
               </div>
             )}
-            {captureSource !== 'screen' && (
+            {captureSource === 'camera' && (
               <DeviceChip
                 deviceName="Camera"
                 ariaLabel={
@@ -705,11 +704,12 @@ export function TransportBar({
                 }
                 menuKind="camera"
                 openMenu={openMenu}
-                setOpenMenu={setOpenMenu}
+                setOpenMenu={setDeviceMenu}
                 onToggle={onCameraToggle}
                 disabled={devicePickUnavailable || !captureActive}
                 inactive={!captureActive}
                 menu={cameraMenu}
+                menuBottom={deviceMenuBottom}
               />
             )}
           </div>
@@ -725,7 +725,7 @@ export function TransportBar({
           budget pill). The desktop's centred mirror layout was the thing that
           squeezed the device chips into ~120px on a 375px screen, clipping
           half the mic chip behind the Record button. */}
-      <div className="relative flex items-center justify-center gap-2 sm:gap-3 shrink-0 col-start-2 row-start-1 max-sm:justify-self-end max-sm:pr-0">
+      <div className="relative flex items-center justify-center gap-2 sm:gap-3 shrink-0 col-start-2 row-start-1">
         {/* In review, Export is the primary action and Retake lives on the
             review surface. Leaving a second Record here duplicated the action
             and implied the finished take could be overwritten in place. */}
@@ -844,13 +844,129 @@ export function TransportBar({
         )}
       </div>
 
-      {/* Right zone: the mirror 1fr cell that keeps the primary action
-          centred; it hosts the Free daily budget indicator when there is one
-          — always visible, not a toast the user has to catch. */}
-      <div
-        className="shrink-0 min-w-0 flex justify-end justify-self-end col-start-3 row-start-1"
-        aria-hidden={!dailyBudget}
-      >
+      {/* Right: capture mode/settings balance the device controls around the
+          fixed-centre Record button. */}
+      <div className="min-w-0 flex items-center justify-end gap-1 col-start-3 row-start-1">
+        {!hasRecording && (
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setOpenMenu(openMenu === 'capture' ? null : 'capture')}
+              aria-haspopup="dialog"
+              aria-expanded={openMenu === 'capture'}
+              aria-label="Capture mode and settings"
+              title={`Capture mode: ${captureModeLabel}`}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-border-default bg-elevated px-2.5 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary"
+            >
+              {captureSource === 'camera' ? (
+                <CameraIcon className="h-4 w-4" />
+              ) : (
+                <ScreenShareIcon className="h-4 w-4" />
+              )}
+              <span className="max-w-[4.5rem] truncate text-[11px] sm:max-w-[6rem]">{captureModeLabel}</span>
+              <ChevronDownIcon className={`h-3 w-3 transition-transform ${openMenu === 'capture' ? 'rotate-180' : ''}`} />
+            </button>
+
+            {openMenu === 'capture' && (
+              <div
+                role="dialog"
+                aria-label="Capture mode and settings"
+                className="absolute bottom-full right-0 z-30 mb-2 max-h-[min(70vh,32rem)] w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl border border-border-default bg-elevated p-3 shadow-2xl animate-popover-in"
+              >
+                {isIdle ? (
+                  <>
+                    <div
+                      className="flex w-full flex-col gap-1"
+                      role="radiogroup"
+                      aria-label="Capture source"
+                      onKeyDown={handleCaptureModeKeyDown}
+                    >
+                      {captureModes.map(({ source, label, description, icon, disabled }) => {
+                        const selected = source === 'camera' ? captureSource === 'camera' : captureSource !== 'camera';
+                        return (
+                          <button
+                            key={source}
+                            type="button"
+                            role="radio"
+                            aria-label={label}
+                            aria-checked={selected}
+                            aria-describedby={`capture-mode-${source}-description`}
+                            data-capture-source={source}
+                            tabIndex={selected || (!screenShareSupported && source === 'camera') ? 0 : -1}
+                            onClick={() => {
+                              if (source === 'screen' && captureSource !== 'camera') {
+                                setOpenMenu('capture');
+                                return;
+                              }
+                              onCaptureSourceChange(source);
+                              setOpenMenu(source === 'screen' ? 'capture' : null);
+                            }}
+                            disabled={disabled}
+                            className={`flex min-h-[56px] w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors ${
+                              selected
+                                ? 'border-accent/40 bg-accent/10 text-text-primary'
+                                : 'border-transparent text-text-secondary hover:border-border-default hover:bg-hover'
+                            } disabled:cursor-not-allowed disabled:opacity-40`}
+                            title={
+                              disabled
+                                ? 'Screen sharing is not supported in this browser'
+                                : description
+                            }
+                          >
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-elevated text-accent">
+                              {icon}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[13px] font-medium">{label}</span>
+                              <span
+                                id={`capture-mode-${source}-description`}
+                                className="mt-0.5 block text-[11px] leading-snug text-text-muted"
+                              >
+                                {description}
+                              </span>
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                                selected ? 'border-accent' : 'border-border-strong'
+                              }`}
+                            >
+                              {selected && <span className="h-2 w-2 rounded-full bg-accent" />}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {captureSource !== 'camera' && (
+                      <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-border-default px-3 py-2 text-text-secondary transition-colors hover:bg-hover has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-40">
+                        <input
+                          type="checkbox"
+                          aria-label="Include webcam"
+                          checked={captureSource === 'screen-camera'}
+                          disabled={!screenShareSupported}
+                          onChange={(event) =>
+                            onCaptureSourceChange(event.target.checked ? 'screen-camera' : 'screen')
+                          }
+                          className="h-4 w-4 shrink-0 accent-accent"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[12px] font-medium text-text-primary">Include webcam</span>
+                          <span className="block text-[11px] leading-snug text-text-muted">
+                            Show a movable camera overlay while sharing.
+                          </span>
+                        </span>
+                      </label>
+                    )}
+                  </>
+                ) : (
+                  <p className="px-1 py-2 text-[12px] text-text-muted">
+                    Capture mode cannot be changed during a recording.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         {dailyBudget && (
           <DailyRecordingIndicator
             remainingSeconds={dailyBudget.remainingSeconds}
@@ -859,6 +975,7 @@ export function TransportBar({
           />
         )}
       </div>
-    </footer>
+      </footer>
+    </div>
   );
 }

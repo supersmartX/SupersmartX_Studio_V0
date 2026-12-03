@@ -21,6 +21,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 import { SettingsClient } from '@/components/settings/SettingsClient';
+import { ShellProvider } from '@/components/shell/ShellContext';
 
 function stubFetch(routes: Record<string, unknown>) {
   vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => {
@@ -32,6 +33,18 @@ function stubFetch(routes: Record<string, unknown>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // jsdom has no matchMedia; InteractionPreferencesCard only reads the
+  // reduced-motion query, so a never-matching stub is faithful.
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
 });
 
 afterEach(() => {
@@ -46,7 +59,7 @@ it('shows the plan with humanized status and access dates', async () => {
       transactions: [],
     },
   });
-  render(<SettingsClient />);
+  render(<ShellProvider><SettingsClient /></ShellProvider>);
 
   expect(await screen.findByText('Access until')).toBeInTheDocument();
   // Both the access expiry and the next charge fall on the same date here.
@@ -63,7 +76,7 @@ it('translates a failed payment into human wording with a recovery action', asyn
       transactions: [],
     },
   });
-  render(<SettingsClient />);
+  render(<ShellProvider><SettingsClient /></ShellProvider>);
 
   expect(await screen.findByText('Your latest payment needs attention.')).toBeInTheDocument();
   expect(screen.getByText('Payment needs attention')).toBeInTheDocument();
@@ -90,7 +103,7 @@ it('does not show cancellation as scheduled while provider confirmation is pendi
       json: async () => ({ status: 'cancellation_pending_reconciliation' }),
     });
   }));
-  render(<SettingsClient />);
+  render(<ShellProvider><SettingsClient /></ShellProvider>);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel at period end' }));
 
@@ -116,7 +129,7 @@ it('shows cancellation as scheduled only after the API returns confirmed status'
       json: async () => ({ status: 'cancellation_requested' }),
     });
   }));
-  render(<SettingsClient />);
+  render(<ShellProvider><SettingsClient /></ShellProvider>);
 
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel at period end' }));
 
@@ -127,7 +140,7 @@ it('shows cancellation as scheduled only after the API returns confirmed status'
 
 it('renders sign out for an authenticated user', async () => {
   stubFetch({});
-  render(<SettingsClient />);
+  render(<ShellProvider><SettingsClient /></ShellProvider>);
   expect(await screen.findByRole('button', { name: 'Sign out' })).toBeInTheDocument();
 });
 

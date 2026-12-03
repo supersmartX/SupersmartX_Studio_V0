@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { signIn, useSession } from 'next-auth/react';
 import { validatePassword } from '@/lib/validation';
 import { CloseIcon } from '@/components/icons';
@@ -214,7 +215,10 @@ export function AuthModal({
 
 if (!shouldRender) return null;
 
-  return (
+  // Portal to <body>: ancestors with `backdrop-filter` (e.g. the shell top
+  // bar) become the containing block for `position: fixed`, which would trap
+  // the overlay inside the header box instead of covering the viewport.
+  return createPortal(
     <div className={`fixed inset-0 z-modal isolate flex items-center justify-center p-4 ${isClosing ? 'pointer-events-none' : ''}`} role="dialog" aria-modal="true" aria-label={step === 'chooser' ? 'Create New Profile' : step === 'forgot' ? 'Reset your password' : 'Enter your email'} {...swipeHandlers}>
       <div
         className={`absolute inset-0 bg-black/95 backdrop-blur-xl ${isClosing ? 'animate-fade-out' : 'animate-fade-in'}`}
@@ -559,6 +563,7 @@ if (!shouldRender) return null;
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

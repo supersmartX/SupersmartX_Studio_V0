@@ -3,6 +3,27 @@
 import type { AspectRatio, CropConfig } from '@/types';
 import { ASPECT_RATIO_PRESETS } from '@/constants';
 import { getDefaultCrop } from './export/export-config';
+import type { PremiumVisualConfig } from '@/config/composition-presets';
+
+/** Draws the shared premium canvas treatment used by live preview and export. */
+export function drawPremiumBackground(ctx: CanvasRenderingContext2D, width: number, height: number, config?: PremiumVisualConfig) {
+  if (!config) return false;
+  const gradient = config.backgroundStyle === 'solid'
+    ? null
+    : config.backgroundStyle === 'mesh'
+      ? (() => { const g = ctx.createRadialGradient(width * 0.2, height * 0.15, 0, width * 0.72, height * 0.55, Math.max(width, height)); g.addColorStop(0, config.backgroundSecondary); g.addColorStop(0.48, config.background); g.addColorStop(1, config.background); return g; })()
+      : (() => { const g = ctx.createLinearGradient(0, 0, width, height); g.addColorStop(0, config.backgroundSecondary); g.addColorStop(1, config.background); return g; })();
+  ctx.save();
+  ctx.fillStyle = gradient ?? config.background;
+  ctx.fillRect(0, 0, width, height);
+  if (config.backgroundStyle === 'mesh') {
+    ctx.globalAlpha = 0.08;
+    ctx.fillStyle = '#FFFFFF';
+    for (let x = 0; x < width; x += Math.max(18, width / 32)) for (let y = 0; y < height; y += Math.max(18, height / 32)) ctx.fillRect(x, y, 1, 1);
+  }
+  ctx.restore();
+  return true;
+}
 
 // Authoritative composition model — single source for preview + export
 // source → target canvas → scale (cover) → crop → focal → zoom → output

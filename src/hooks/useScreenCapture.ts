@@ -26,6 +26,8 @@ function describeScreenError(err: unknown): string {
         return 'Screen sharing was cancelled before it started.';
       case 'SecurityError':
         return 'Screen sharing is blocked in this browser context.';
+      case 'NotSupportedError':
+        return 'This browser environment cannot start screen capture. Open Studio in a supported desktop browser, such as Chrome or Edge.';
       default:
         return `Screen sharing failed (${err.name}). Try again.`;
     }
@@ -177,7 +179,7 @@ export function useScreenCapture({ onStreamEnded }: UseScreenCaptureOptions = {}
             const retryName = retryErr instanceof DOMException ? retryErr.name : '';
             if (retryName === 'NotAllowedError' || retryName === 'AbortError' || retryName === 'SecurityError') throw retryErr;
             return await navigator.mediaDevices.getDisplayMedia({
-              video: { frameRate: { ideal: 30, max: 60 } },
+              video: true,
               audio: false,
             });
           }

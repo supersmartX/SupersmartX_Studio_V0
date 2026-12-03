@@ -1,0 +1,99 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { createDefaultTimeline } from '@/lib/project-compositions';
+import { VideoEditor } from '@/components/editor/VideoEditor';
+import type { LocalProject } from '@/lib/local-projects-store';
+
+const storage = vi.hoisted(() => ({
+  getLocalProject: vi.fn(),
+  saveLocalProject: vi.fn(),
+}));
+
+vi.mock('@/lib/local-projects-store', () => storage);
+vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null }) }));
+vi.mock('@/hooks/useSettings', () => ({
+  useSettings: () => ({ defaultExportQuality: 'medium', soundEffectsEnabled: false }),
+}));
+vi.mock('@/components/editor/EditorWorkspaceHeader', () => ({
+  EditorWorkspaceHeader: ({
+    projectTitle,
+    onTitleChange,
+    saveStatus,
+  }: {
+    projectTitle: string;
+    onTitleChange?: (title: string) => void;
+    saveStatus: string;
+  }) => (
+    <div>
+      <input aria-label="Project name" value={projectTitle} onChange={(event) => onTitleChange?.(event.target.value)} />
+      <output data-testid="save-status">{saveStatus}</output>
+    </div>
+  ),
+}));
+vi.mock('@/components/editor/PreviewCompositor', () => ({ PreviewCompositor: () => null }));
+vi.mock('@/components/editor/InspectorTabs', () => ({ InspectorTabs: () => null }));
+vi.mock('@/components/editor/FramingLayoutBar', () => ({ FramingLayoutBar: () => null }));
+vi.mock('@/components/editor/TransportBar', () => ({ TransportBar: () => null }));
+vi.mock('@/components/editor/CanvasAddMenu', () => ({ CanvasAddMenu: () => null }));
+
+describe('VideoEditor autosave', () => {
+  let resolveFirstSave: (() => void) | undefined;
+  let snapshots: LocalProject[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    snapshots = [];
+    resolveFirstSave = undefined;
+    const project: LocalProject = {
+      id: 'local-save-race',
+      name: 'Initial title',
+      timeline: createDefaultTimeline(),
+      media: [],
+      createdAt: '2025-01-01T00:00:00.000Z',
+      updatedAt: '2025-01-01T00:00:00.000Z',
+    };
+    storage.getLocalProject.mockResolvedValue(project);
+    storage.saveLocalProject.mockImplementation((snapshot: LocalProject) => {
+      snapshots.push(snapshot);
+      if (snapshots.length === 1) {
+        return new Promise<void>((resolve) => { resolveFirstSave = resolve; });
+      }
+      return Promise.resolve();
+    });
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+  });
+
+  it('keeps edits made during an in-flight save dirty and saves the latest revision', async () => {
+    render(<VideoEditor projectId="local-save-race" projectTitle="Initial title" guestMode />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    const title = screen.getByRole('textbox', { name: 'Project name' });
+    fireEvent.change(title, { target: { value: 'First edit' } });
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    expect(storage.saveLocalProject).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('save-status')).toHaveTextContent('saving');
+
+    fireEvent.change(title, { target: { value: 'Latest edit' } });
+    await act(async () => {
+      resolveFirstSave?.();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('save-status')).toHaveTextContent('unsaved');
+
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(storage.saveLocalProject).toHaveBeenCalledTimes(2);
+    expect(snapshots.map((snapshot) => snapshot.name)).toEqual(['First edit', 'Latest edit']);
+    expect(screen.getByTestId('save-status')).toHaveTextContent('saved');
+  });
+});

@@ -202,6 +202,34 @@ describe('webcam overlay geometry', () => {
   });
 
   describe('drawComposedFrame', () => {
+    it('fits the entire shared screen inside a mismatched output aspect', () => {
+      const screen = { videoWidth: 1920, videoHeight: 1080, readyState: 2 } as HTMLVideoElement;
+      const drawArgs: unknown[][] = [];
+      const ctx = {
+        fillStyle: '',
+        fillRect: () => {},
+        drawImage: (...args: unknown[]) => drawArgs.push(args),
+      } as unknown as CanvasRenderingContext2D;
+
+      drawComposedFrame(
+        ctx,
+        406,
+        720,
+        screen,
+        null,
+        { ...DEFAULT_WEBCAM_OVERLAY, visible: false },
+        CAMERA_ASPECT,
+      );
+
+      expect(drawArgs).toHaveLength(1);
+      expect(drawArgs[0][0]).toBe(screen);
+      // The 5-argument draw form uses the entire source, not a cropped source rect.
+      expect(drawArgs[0]).toHaveLength(5);
+      expect(drawArgs[0].slice(1)).toEqual([0, expect.any(Number), 406, expect.any(Number)]);
+      expect(drawArgs[0][2]).toBeGreaterThan(0);
+      expect(drawArgs[0][4]).toBeLessThan(720);
+    });
+
     it('paints the camera layer only when visible and both videos ready', () => {
       const calls: string[] = [];
       const ctx = {
@@ -245,12 +273,12 @@ describe('sizeCanvasForAspect', () => {
     expect(sizeCanvasForAspect(1280, 720, 16 / 9)).toEqual({ width: 1280, height: 720 });
   });
 
-  it('crops the sides of a landscape screen into a portrait format', () => {
-    // 9:16 from a 1280x720 capture: height wins, width is cropped to 405.
+  it('sizes a portrait output frame for a landscape source', () => {
+    // The full screen is later fitted inside this 9:16 frame without cropping.
     expect(sizeCanvasForAspect(1280, 720, 9 / 16)).toEqual({ width: 406, height: 720 });
   });
 
-  it('crops top/bottom of a tall screen into a landscape format', () => {
+  it('sizes a landscape output frame for a tall source', () => {
     expect(sizeCanvasForAspect(720, 1280, 16 / 9)).toEqual({ width: 720, height: 406 });
   });
 

@@ -1,5 +1,6 @@
 import { SettingsClient } from '@/components/settings/SettingsClient';
 import { AppShell } from '@/components/shell/AppShell';
+import { SettingsWorkspaceHeader } from '@/components/settings/SettingsWorkspaceHeader';
 
 export const metadata = {
   title: 'Account settings — SupersmartX Studio',
@@ -15,5 +16,10 @@ export const dynamic = 'force-dynamic';
 // redirect — nothing here mutates account data without an authenticated
 // server action behind it.
 export default function SettingsPage() {
-  return <AppShell><SettingsClient /></AppShell>;
+  return (
+    <AppShell>
+      <SettingsWorkspaceHeader />
+      <SettingsClient />
+    </AppShell>
+  );
 }

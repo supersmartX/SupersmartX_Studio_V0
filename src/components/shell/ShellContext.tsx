@@ -21,6 +21,31 @@ export type ShellTopBarAction = {
   'data-testid'?: string;
 };
 
+export type WorkspaceHeaderConfig = {
+  /** Title shown in the workspace header */
+  title: string;
+  /** Optional subtitle/context line */
+  subtitle?: string;
+  /** Optional breadcrumb items for navigation */
+  breadcrumbs?: Array<{ label: string; href?: string }>;
+  /** Optional save status indicator */
+  saveStatus?: 'saved' | 'saving' | 'unsaved' | 'error' | null;
+  /** Optional contextual actions for the workspace header */
+  actions?: ReactNode;
+  /** Whether to show the back button */
+  showBackButton?: boolean;
+  /** Custom back navigation handler */
+  onBack?: () => void;
+  /**
+   * Makes the workspace title inline-editable. The editor uses this so the
+   * project name is edited where it is already displayed, instead of adding a
+   * second duplicated title inside the workspace.
+   */
+  onTitleChange?: (title: string) => void;
+  /** Accessible label for the editable title input. */
+  titleEditLabel?: string;
+};
+
 type ShellContextValue = {
   commandBarOpen: boolean;
   openCommandBar: () => void;
@@ -41,6 +66,12 @@ type ShellContextValue = {
   /** Mobile nav drawer. */
   mobileNavOpen: boolean;
   setMobileNavOpen: (open: boolean) => void;
+  /** Workspace header configuration for the current workspace */
+  workspaceHeader: WorkspaceHeaderConfig | null;
+  setWorkspaceHeader: (config: WorkspaceHeaderConfig | null) => void;
+  /** Global sign-in callback URL for the auth CTA */
+  authCallbackUrl: string;
+  setAuthCallbackUrl: (url: string) => void;
 };
 
 const ShellContext = createContext<ShellContextValue | null>(null);
@@ -52,6 +83,8 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [workspaceTitle, setWorkspaceTitle] = useState<string | null>(null);
   const [workspaceSubtitle, setWorkspaceSubtitle] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [workspaceHeader, setWorkspaceHeader] = useState<WorkspaceHeaderConfig | null>(null);
+  const [authCallbackUrl, setAuthCallbackUrl] = useState<string>('/studio');
 
   const openCommandBar = useCallback(() => setCommandBarOpen(true), []);
   const closeCommandBar = useCallback(() => setCommandBarOpen(false), []);
@@ -73,8 +106,24 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       setWorkspaceSubtitle,
       mobileNavOpen,
       setMobileNavOpen,
+      workspaceHeader,
+      setWorkspaceHeader,
+      authCallbackUrl,
+      setAuthCallbackUrl,
     }),
-    [commandBarOpen, openCommandBar, closeCommandBar, toggleCommandBar, topBarActions, topBarRight, workspaceTitle, workspaceSubtitle, mobileNavOpen],
+    [
+      commandBarOpen,
+      openCommandBar,
+      closeCommandBar,
+      toggleCommandBar,
+      topBarActions,
+      topBarRight,
+      workspaceTitle,
+      workspaceSubtitle,
+      mobileNavOpen,
+      workspaceHeader,
+      authCallbackUrl,
+    ],
   );
 
   return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;

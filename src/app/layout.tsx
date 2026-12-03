@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter, Instrument_Serif } from 'next/font/google';
 import { AuthProvider } from '@/components/auth/AuthProvider';
+import { ShellProvider } from '@/components/shell/ShellContext';
+import { CookieConsent } from '@/components/consent/CookieConsent';
 import { ThemeProvider } from '@/components/theme/ThemeProvider';
 import { THEME_BOOT_SCRIPT } from '@/components/theme/theme';
 import { SEO_CONFIG } from '@/lib/seo/config';
@@ -109,7 +111,10 @@ export default function RootLayout({
         suppressHydrationWarning
       >
         <AuthProvider>
-          <ThemeProvider>{children}</ThemeProvider>
+          <ShellProvider>
+            <ThemeProvider>{children}</ThemeProvider>
+            <CookieConsent />
+          </ShellProvider>
         </AuthProvider>
       </body>
     </html>

@@ -12,7 +12,6 @@ import {
   getDailyRecordingAllowanceSeconds,
   computeRecordingChargeSeconds,
   sanitizeClaimedDuration,
-  FREE_DAILY_RECORDING_SECONDS,
 } from '@/lib/entitlements';
 
 // Database-backed suite: runs only when DATABASE_URL points at a throwaway

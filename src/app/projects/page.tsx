@@ -5,8 +5,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
-import { AuthModal } from '@/components/auth/AuthModal';
-import { ArrowRightIcon, CameraIcon, PlusIcon, ProjectsIcon } from '@/components/icons';
+import { ArrowRightIcon, PlusIcon, ProjectsIcon } from '@/components/icons';
+import { ProjectsWorkspaceHeader } from '@/components/projects/ProjectsWorkspaceHeader';
+import { deleteLocalProject, listLocalProjects } from '@/lib/local-projects-store';
 
 type ProjectStatus = 'draft' | 'active' | 'archived';
 type ProjectRecord = {
@@ -21,6 +22,8 @@ type ProjectRecord = {
   recordingCount?: number;
   exportCount?: number;
 };
+
+type DeviceProjectRecord = { id: string; name: string; createdAt: string; updatedAt: string; mediaCount: number };
 
 const STATUS_LABELS: Record<ProjectStatus, string> = { draft: 'Draft', active: 'Active', archived: 'Archived' };
 const STATUS_CLASS: Record<ProjectStatus, string> = {
@@ -53,7 +56,7 @@ export default function ProjectsPage() {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [deviceProjects, setDeviceProjects] = useState<DeviceProjectRecord[]>([]);
 
   const load = useCallback(async () => {
     if (sessionStatus !== 'authenticated') { setLoading(false); setProjects([]); return; }
@@ -70,7 +73,44 @@ export default function ProjectsPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  // Device projects belong in the same list as cloud projects: a guest capture
+  // and a signed-in draft are the same object with different storage. They are
+  // read without media blobs, so listing them costs no decoding.
+  const loadDeviceProjects = useCallback(async () => {
+    const rows = await listLocalProjects();
+    setDeviceProjects(rows.map(({ id, name, createdAt, updatedAt, mediaCount }) => ({ id, name, createdAt, updatedAt, mediaCount })));
+  }, []);
+
+  useEffect(() => { void loadDeviceProjects(); }, [loadDeviceProjects]);
+
+  const deleteDeviceProject = async (project: DeviceProjectRecord) => {
+    if (!window.confirm(`Delete "${project.name}" from this device? Recordings stored with it are removed too.`)) return;
+    setBusyId(project.id);
+    try {
+      await deleteLocalProject(project.id);
+      setDeviceProjects((prev) => prev.filter((p) => p.id !== project.id));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // Device projects are the same project in the same list (guest captures, or
+  // work started before signing in). They are read from IndexedDB without
+  // their media blobs, so listing them is cheap.
+  useEffect(() => {
+    let cancelled = false;
+    void listLocalProjects().then((rows) => {
+      if (cancelled) return;
+      setDeviceProjects(rows.map(({ id, name, createdAt, updatedAt, mediaCount }) => ({ id, name, createdAt, updatedAt, mediaCount })));
+    });
+    return () => { cancelled = true; };
+  }, []);
+
   const visible = useMemo(() => projects, [projects]);
+  const visibleDeviceProjects = useMemo(
+    () => (filter === 'all' || filter === 'active' ? deviceProjects : []),
+    [deviceProjects, filter],
+  );
 
   const createProject = async () => {
     const trimmed = name.trim();
@@ -122,25 +162,9 @@ export default function ProjectsPage() {
 
   return (
     <AppShell>
+      <ProjectsWorkspaceHeader />
       <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
         <div className="max-w-[1320px] mx-auto space-y-6 pb-10">
-          <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-2 rounded-full border border-border-subtle bg-elevated px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted mb-4">
-                <ProjectsIcon className="w-3.5 h-3.5 text-accent" />
-                Projects
-              </div>
-              <h1 className="text-3xl font-bold tracking-tight text-text-primary sm:text-4xl">Projects</h1>
-              <p className="mt-3 text-sm sm:text-base text-text-secondary leading-relaxed">
-                Real project workspaces for recordings, edits, captions, templates, and exports. Create a project, reopen it later, and keep work attached to the right account.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Link href="/studio" className="inline-flex items-center gap-2 rounded-lg border border-border-default bg-elevated px-4 py-2.5 text-sm font-medium text-text-secondary hover:text-text-primary hover:border-border-strong transition-colors">
-                <CameraIcon className="w-4 h-4" /> Open Studio
-              </Link>
-            </div>
-          </header>
 
           <section className="rounded-2xl border border-border-subtle bg-surface p-4 sm:p-5">
             <div className="flex flex-col gap-3 md:flex-row md:items-center">
@@ -182,25 +206,72 @@ export default function ProjectsPage() {
                 </select>
               </div>
             </div>
-            {sessionStatus === 'unauthenticated' && (
-              <div className="mt-3">
-                <p className="text-sm text-text-muted">Sign in to create and open online projects.</p>
-                <button onClick={() => setIsAuthModalOpen(true)} className="mt-2 inline-flex px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-sm font-medium">Sign in</button>
-                <AuthModal isOpen={isAuthModalOpen} intent="login" callbackUrl="/projects" onClose={() => setIsAuthModalOpen(false)} />
-              </div>
-            )}
-            {error && <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300" role="alert">{error}</div>}
+            {error && <div className="mt-3 rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error" role="alert">{error}</div>}
           </section>
 
+          {visibleDeviceProjects.length > 0 && (
+            <section
+              className="rounded-2xl border border-border-subtle bg-surface overflow-hidden"
+              data-testid="device-projects"
+            >
+              <div className="px-4 sm:px-5 py-4 border-b border-border-subtle">
+                <h2 className="text-sm font-semibold text-text-primary">On this device</h2>
+                <p className="text-xs text-text-muted mt-0.5">
+                  Stored in this browser only. Export anything you want to keep before clearing site data.
+                </p>
+              </div>
+              <div className="divide-y divide-border-subtle">
+                {visibleDeviceProjects.map((project) => {
+                  const busy = busyId === project.id;
+                  return (
+                    <article key={project.id} className="p-4 sm:p-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link href={`/studio/editor/${project.id}`} className="text-base font-semibold text-text-primary hover:text-accent transition-colors truncate">
+                            {project.name}
+                          </Link>
+                          <span className="inline-flex items-center rounded-full bg-overlay px-2 py-0.5 text-[11px] font-medium text-text-muted uppercase tracking-wide">This device</span>
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
+                          <span>Updated {formatDate(project.updatedAt)}</span>
+                          <span>{project.mediaCount} media item{project.mediaCount === 1 ? '' : 's'}</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <Link href={`/studio/editor/${project.id}`} className="inline-flex items-center gap-1.5 rounded-md border border-border-default bg-elevated px-3 py-2 text-xs font-medium text-text-primary hover:border-border-strong transition-colors">
+                          Open editor <ArrowRightIcon className="w-3.5 h-3.5" />
+                        </Link>
+                        <button type="button" disabled={busy} onClick={() => void deleteDeviceProject(project)} className="rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs font-medium text-error hover:bg-error/20 disabled:opacity-50 transition-colors">
+                          Delete
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           <section className="rounded-2xl border border-border-subtle bg-surface overflow-hidden">
             <div className="px-4 sm:px-5 py-4 border-b border-border-subtle flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-semibold text-text-primary">Your projects</h2>
-                <p className="text-xs text-text-muted mt-0.5">{loading ? 'Loading…' : sessionStatus === 'unauthenticated' ? 'Sign in to view your projects' : `${visible.length} project${visible.length === 1 ? '' : 's'}`}</p>
+                <p className="text-xs text-text-muted mt-0.5">
+                {loading ? 'Loading…' : (
+                  <>
+                    {visibleDeviceProjects.length > 0 && `${visibleDeviceProjects.length} on this device`}
+                    {visibleDeviceProjects.length > 0 && visible.length > 0 && ' · '}
+                    {sessionStatus === 'authenticated' ? `${visible.length} in your account` : visibleDeviceProjects.length === 0 ? 'Nothing here yet' : ''}
+                  </>
+                )}
+              </p>
               </div>
-              {sessionStatus !== 'unauthenticated' && (
-                <button type="button" onClick={() => void load()} className="text-xs text-text-secondary hover:text-text-primary transition-colors">Refresh</button>
-              )}
+              <button
+                type="button"
+                onClick={() => { void load(); void loadDeviceProjects(); }}
+                className="text-xs text-text-secondary hover:text-text-primary transition-colors"
+              >
+                Refresh
+              </button>
             </div>
             {loading ? (
               <div className="p-4 sm:p-5 space-y-2" aria-hidden="true">
@@ -208,7 +279,23 @@ export default function ProjectsPage() {
                   <div key={i} className="h-12 rounded-lg bg-hover animate-pulse" />
                 ))}
               </div>
-            ) : sessionStatus === 'unauthenticated' ? null : visible.length === 0 ? (
+            ) : sessionStatus === 'unauthenticated' ? (
+              <div className="p-8 sm:p-10 text-center">
+                <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-overlay text-text-muted mb-3">
+                  <ProjectsIcon className="w-6 h-6" />
+                </div>
+                <h3 className="text-base font-semibold text-text-primary">Your account projects live behind sign-in</h3>
+                <p className="mt-2 text-sm text-text-muted max-w-md mx-auto">
+                  Everything above is on this device. Sign in to see the projects saved to your account — device projects stay here and keep working.
+                </p>
+                <Link
+                  href="/auth/signin?callbackUrl=%2Fprojects"
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover transition-colors"
+                >
+                  Sign in
+                </Link>
+              </div>
+            ) : visible.length === 0 ? (
               <div className="p-8 sm:p-10 text-center">
                 <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-overlay text-text-muted mb-3">
                   <ProjectsIcon className="w-6 h-6" />
@@ -226,7 +313,7 @@ export default function ProjectsPage() {
                     <article key={project.id} className="p-4 sm:p-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <Link href={`/projects/${project.id}`} className="text-base font-semibold text-text-primary hover:text-accent transition-colors truncate">
+                          <Link href={`/studio/editor/${project.id}`} className="text-base font-semibold text-text-primary hover:text-accent transition-colors truncate">
                             {project.name}
                           </Link>
                           <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_CLASS[project.status]}`}>
@@ -243,15 +330,18 @@ export default function ProjectsPage() {
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <Link href={`/projects/${project.id}`} className="inline-flex items-center gap-1.5 rounded-md border border-border-default bg-elevated px-3 py-2 text-xs font-medium text-text-primary hover:border-border-strong transition-colors">
-                          Open <ArrowRightIcon className="w-3.5 h-3.5" />
+                        <Link href={`/studio/editor/${project.id}`} className="inline-flex items-center gap-1.5 rounded-md border border-border-default bg-elevated px-3 py-2 text-xs font-medium text-text-primary hover:border-border-strong transition-colors">
+                          Open editor <ArrowRightIcon className="w-3.5 h-3.5" />
+                        </Link>
+                        <Link href={`/projects/${project.id}`} className="inline-flex items-center rounded-md border border-transparent px-3 py-2 text-xs font-medium text-text-secondary hover:text-text-primary hover:border-border-default transition-colors">
+                          Details
                         </Link>
                         <button type="button" disabled={busy} onClick={() => void renameProject(project)} className="rounded-md border border-border-default bg-elevated px-3 py-2 text-xs font-medium text-text-secondary hover:text-text-primary hover:border-border-strong disabled:opacity-50 transition-colors">Rename</button>
                         <button type="button" disabled={busy} onClick={() => void duplicateProject(project)} className="rounded-md border border-border-default bg-elevated px-3 py-2 text-xs font-medium text-text-secondary hover:text-text-primary hover:border-border-strong disabled:opacity-50 transition-colors">Duplicate</button>
                         <button type="button" disabled={busy} onClick={() => void archiveProject(project)} className="rounded-md border border-border-default bg-elevated px-3 py-2 text-xs font-medium text-text-secondary hover:text-text-primary hover:border-border-strong disabled:opacity-50 transition-colors">
                           {project.status === 'archived' ? 'Restore' : 'Archive'}
                         </button>
-                        <button type="button" disabled={busy} onClick={() => void deleteProject(project)} className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-50 transition-colors">Delete</button>
+                        <button type="button" disabled={busy} onClick={() => void deleteProject(project)} className="rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs font-medium text-error hover:bg-error/20 disabled:opacity-50 transition-colors">Delete</button>
                       </div>
                     </article>
                   );

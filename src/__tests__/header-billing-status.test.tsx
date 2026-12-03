@@ -108,7 +108,9 @@ describe('Header — billing status', () => {
     render(<Header hasRecording={false} onExport={noop} onShare={noop} userPlan="creator_monthly" />);
 
     await openMenu();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Cancel at period end' }));
+    // The cancellation control only exists once the Paddle summary has loaded,
+    // so this must wait rather than assume the first paint already has it.
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Cancel at period end' }));
 
     expect(await screen.findByText(/Paddle has not confirmed cancellation yet/)).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Check cancellation status' })).toBeInTheDocument();
@@ -135,7 +137,9 @@ describe('Header — billing status', () => {
     render(<Header hasRecording={false} onExport={noop} onShare={noop} userPlan="creator_monthly" />);
 
     await openMenu();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Cancel at period end' }));
+    // The cancellation control only exists once the Paddle summary has loaded,
+    // so this must wait rather than assume the first paint already has it.
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Cancel at period end' }));
 
     expect(await screen.findByText('Cancellation is confirmed for the end of your paid period.')).toBeInTheDocument();
     expect(screen.getByText('Cancellation scheduled')).toBeInTheDocument();

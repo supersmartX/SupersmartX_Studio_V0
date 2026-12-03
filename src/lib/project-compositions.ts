@@ -1,6 +1,6 @@
 import { getPrisma } from '@/lib/db/prisma';
 import { ensureMigrated } from '@/lib/db/index';
-import { COMPOSITION_ASPECTS } from '@/config/composition-presets';
+import { COMPOSITION_ASPECTS, type PremiumVisualConfig, type PremiumVisualPresetId } from '@/config/composition-presets';
 import { normalizeShotPath, normalizeSourceCrop } from '@/lib/editor/framing';
 
 /**
@@ -145,6 +145,8 @@ export interface CompositionTimeline {
   tracks: CompositionTrack[];
   captions?: CompositionCaption[];
   textOverlays?: TextOverlay[];
+  /** Optional premium styling; omitted on legacy timelines for compatibility. */
+  premiumVisual?: PremiumVisualConfig;
 }
 
 export interface ProjectCompositionRecord {
@@ -310,6 +312,29 @@ function normalizeTextOverlay(raw: unknown): TextOverlay | null {
   };
 }
 
+function normalizePremiumVisual(raw: unknown): PremiumVisualConfig | undefined {
+  if (!isObj(raw)) return undefined;
+  const presetId = ['clean-studio', 'midnight-glow', 'podcast-split', 'minimal-saas', 'creator-focus'].includes(String(raw.presetId))
+    ? String(raw.presetId) as PremiumVisualPresetId : undefined;
+  const backgroundStyle = raw.backgroundStyle === 'gradient' || raw.backgroundStyle === 'mesh' ? raw.backgroundStyle : 'solid';
+  const frameShadow = raw.frameShadow === 'soft' || raw.frameShadow === 'deep' ? raw.frameShadow : 'none';
+  const webcamLayout = ['circle', 'squircle', 'floating', 'split', 'vignette'].includes(String(raw.webcamLayout)) ? String(raw.webcamLayout) as PremiumVisualConfig['webcamLayout'] : 'squircle';
+  const captionTreatment = ['clean', 'pill', 'boxed', 'editorial'].includes(String(raw.captionTreatment)) ? String(raw.captionTreatment) as PremiumVisualConfig['captionTreatment'] : 'clean';
+  const clamp01 = (value: unknown, fallback: number) => Math.min(1, Math.max(0, Number.isFinite(Number(value)) ? Number(value) : fallback));
+  return {
+    ...(presetId ? { presetId } : {}),
+    background: typeof raw.background === 'string' && raw.background.trim() ? raw.background.trim().slice(0, 32) : '#080A12',
+    backgroundSecondary: typeof raw.backgroundSecondary === 'string' && raw.backgroundSecondary.trim() ? raw.backgroundSecondary.trim().slice(0, 32) : '#24104A',
+    backgroundStyle,
+    frameRadius: Math.min(96, Math.max(0, Number(raw.frameRadius) || 0)),
+    framePadding: clamp01(raw.framePadding, 0.06),
+    frameShadow,
+    innerHighlight: raw.innerHighlight !== false,
+    webcamLayout,
+    captionTreatment,
+  };
+}
+
 export function normalizeTimeline(input: unknown): CompositionTimeline {
   if (!isObj(input)) return createDefaultTimeline();
   const aspectRatio = VALID_ASPECTS.has(String(input.aspectRatio)) ? (input.aspectRatio as CompositionTimeline['aspectRatio']) : '16:9';
@@ -334,7 +359,8 @@ export function normalizeTimeline(input: unknown): CompositionTimeline {
   const captions = captionsRaw.map(normalizeCaption).filter((c): c is CompositionCaption => !!c).slice(0, 500).sort((a, b) => a.startMs - b.startMs);
   const overlaysRaw = Array.isArray(input.textOverlays) ? input.textOverlays : [];
   const textOverlays = overlaysRaw.map(normalizeTextOverlay).filter((o): o is TextOverlay => !!o).slice(0, 100).sort((a, b) => a.startMs - b.startMs);
-  return { version: 1, aspectRatio, background, backgroundMediaAssetId, backgroundFit, framingLayout, masterVolume, tracks, captions, textOverlays };
+  const premiumVisual = normalizePremiumVisual(input.premiumVisual);
+  return { version: 1, aspectRatio, background, backgroundMediaAssetId, backgroundFit, framingLayout, masterVolume, tracks, captions, textOverlays, ...(premiumVisual ? { premiumVisual } : {}) };
 }
 
 function mapRow(row: any): ProjectCompositionRecord {

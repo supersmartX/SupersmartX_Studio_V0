@@ -7,8 +7,8 @@ import type { FramingLayout } from '@/lib/project-compositions';
 const LAYOUT_BUTTONS: Array<{ id: FramingLayout; label: string; slots: number }> = [
   { id: 'solo', label: 'Solo', slots: 1 },
   { id: 'split', label: 'Split', slots: 2 },
-  { id: 'trio', label: 'Trio', slots: 3 },
   { id: 'pip', label: 'PiP', slots: 2 },
+  { id: 'trio', label: 'Trio', slots: 3 },
   { id: 'centered', label: 'Centered', slots: 1 },
   { id: 'clip16x9', label: '16:9 Clip', slots: 1 },
 ];
@@ -27,12 +27,15 @@ export interface FramingLayoutBarProps {
   aspectRatio: string;
   onApplyLayout: (layout: FramingLayout) => void;
   onChangeAspectRatio: (aspect: string) => void;
+  onAddMedia: () => void;
+  onOpenInspector: () => void;
+  inspectorOpen: boolean;
 }
 
 /**
  * Frames + canvas ratio selector shown directly beneath the preview.
  */
-export function FramingLayoutBar({ layout, aspectRatio, onApplyLayout, onChangeAspectRatio }: FramingLayoutBarProps) {
+export function FramingLayoutBar({ layout, aspectRatio, onApplyLayout, onChangeAspectRatio, onAddMedia, onOpenInspector, inspectorOpen }: FramingLayoutBarProps) {
   return (
     <div className="mt-4 w-full max-w-[720px] rounded-2xl border border-border-subtle bg-elevated/90 p-2.5 shadow-xl shadow-black/20">
       <div className="flex flex-wrap items-center justify-center gap-1">
@@ -68,6 +71,23 @@ export function FramingLayoutBar({ layout, aspectRatio, onApplyLayout, onChangeA
             </button>
           );
         })}
+        <span className="mx-1 h-4 w-px bg-border-default" aria-hidden />
+        <button
+          type="button"
+          onClick={onAddMedia}
+          className="rounded-lg border border-accent/40 bg-accent/10 px-2 py-1 text-[11px] font-medium text-accent-text transition-colors hover:bg-accent/20"
+        >
+          + Add media
+        </button>
+        <button
+          type="button"
+          onClick={onOpenInspector}
+          aria-label="Open editor inspector"
+          aria-expanded={inspectorOpen}
+          className="rounded-lg border border-border-subtle bg-surface px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary lg:hidden"
+        >
+          Tools
+        </button>
       </div>
       <p className="mt-1 text-center text-[10px] text-text-muted">{LAYOUT_HINTS[layout]}</p>
     </div>

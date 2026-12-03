@@ -74,6 +74,34 @@ export const DEFAULT_SOURCE_DIMENSIONS = { width: 1920, height: 1080 } as const;
 /** Default composition export frame rate (fps), renderer default and call sites. */
 export const DEFAULT_EXPORT_FPS = 30;
 
+/** Shared, editable visual starting points for recording and composition review. */
+export type PremiumVisualPresetId = 'clean-studio' | 'midnight-glow' | 'podcast-split' | 'minimal-saas' | 'creator-focus';
+
+export interface PremiumVisualConfig {
+  presetId?: PremiumVisualPresetId;
+  background: string;
+  backgroundSecondary: string;
+  backgroundStyle: 'solid' | 'gradient' | 'mesh';
+  frameRadius: number;
+  framePadding: number;
+  frameShadow: 'none' | 'soft' | 'deep';
+  innerHighlight: boolean;
+  webcamLayout: 'circle' | 'squircle' | 'floating' | 'split' | 'vignette';
+  captionTreatment: 'clean' | 'pill' | 'boxed' | 'editorial';
+}
+
+export const PREMIUM_VISUAL_PRESETS: ReadonlyArray<{ id: PremiumVisualPresetId; label: string; description: string; config: PremiumVisualConfig }> = [
+  { id: 'clean-studio', label: 'Clean Studio', description: 'Bright, focused framing with soft separation.', config: { presetId: 'clean-studio', background: '#F4F1FF', backgroundSecondary: '#FFFFFF', backgroundStyle: 'gradient', frameRadius: 24, framePadding: 0.06, frameShadow: 'soft', innerHighlight: true, webcamLayout: 'squircle', captionTreatment: 'clean' } },
+  { id: 'midnight-glow', label: 'Midnight Glow', description: 'Obsidian canvas with a violet ambient glow.', config: { presetId: 'midnight-glow', background: '#080A12', backgroundSecondary: '#24104A', backgroundStyle: 'mesh', frameRadius: 28, framePadding: 0.07, frameShadow: 'deep', innerHighlight: true, webcamLayout: 'floating', captionTreatment: 'pill' } },
+  { id: 'podcast-split', label: 'Podcast Split', description: 'Balanced two-person composition with crisp captions.', config: { presetId: 'podcast-split', background: '#17181D', backgroundSecondary: '#343842', backgroundStyle: 'gradient', frameRadius: 18, framePadding: 0.04, frameShadow: 'soft', innerHighlight: false, webcamLayout: 'split', captionTreatment: 'boxed' } },
+  { id: 'minimal-saas', label: 'Minimal SaaS', description: 'Neutral product-demo styling with low visual noise.', config: { presetId: 'minimal-saas', background: '#EEF2F7', backgroundSecondary: '#FFFFFF', backgroundStyle: 'solid', frameRadius: 16, framePadding: 0.05, frameShadow: 'soft', innerHighlight: true, webcamLayout: 'squircle', captionTreatment: 'editorial' } },
+  { id: 'creator-focus', label: 'Creator Focus', description: 'Warm contrast that keeps the speaker dominant.', config: { presetId: 'creator-focus', background: '#21151A', backgroundSecondary: '#743B43', backgroundStyle: 'mesh', frameRadius: 30, framePadding: 0.08, frameShadow: 'deep', innerHighlight: true, webcamLayout: 'circle', captionTreatment: 'pill' } },
+];
+
+export function getPremiumVisualPreset(id: PremiumVisualPresetId) {
+  return PREMIUM_VISUAL_PRESETS.find((preset) => preset.id === id);
+}
+
 /**
  * AAC encode bitrate shared by the recording pipeline and the composition
  * renderer's audio track (keep in sync until the recording hooks import it).

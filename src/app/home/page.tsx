@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
-import { AuthModal } from '@/components/auth/AuthModal';
+import { listLocalProjects } from '@/lib/local-projects-store';
+import { HomeWorkspaceHeader } from '@/components/home/HomeWorkspaceHeader';
 import {
   ArrowRightIcon,
   CameraIcon,
@@ -47,6 +48,28 @@ interface UserStats {
   storage: { usedBytes: number; limitMB: number | null };
 }
 
+interface DeviceProjectSummary {
+  id: string;
+  name: string;
+  updatedAt: string;
+  createdAt: string;
+  mediaCount: number;
+}
+
+/** One row shape for both storages, so Home has a single ordered project list. */
+interface ProjectEntry {
+  id: string;
+  name: string;
+  source: 'cloud' | 'device';
+  status: string | null;
+  sortKey: string;
+}
+
+/** A cloud project opens in the editor; a device project only exists locally. */
+function projectHref(project: { id: string; source: 'cloud' | 'device' }) {
+  return `/studio/editor/${encodeURIComponent(project.id)}`;
+}
+
 function projectSortKey(project: ProjectSummary): string {
   return project.lastOpenedAt ?? project.updatedAt;
 }
@@ -64,7 +87,10 @@ export default function HomePage() {
   const [exports, setExports] = useState<RecentExport[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  // Device projects live in IndexedDB, not on the server, but they are the same
+  // project in the same list: Home must be able to resume work a guest or a
+  // signed-in creator started before signing in.
+  const [deviceProjects, setDeviceProjects] = useState<DeviceProjectSummary[]>([]);
   const isGuest = status === 'unauthenticated';
 
   const loadHome = useCallback(async () => {
@@ -103,13 +129,25 @@ export default function HomePage() {
     }
   }, []);
 
+  const loadDeviceProjects = useCallback(async () => {
+    const rows = await listLocalProjects();
+    setDeviceProjects(rows.map(({ id, name, updatedAt, createdAt, mediaCount }) => ({ id, name, updatedAt, createdAt, mediaCount })));
+  }, []);
+
   useEffect(() => {
     if (status === 'authenticated') void loadHome();
     if (status === 'unauthenticated') setLoading(false);
   }, [status, loadHome]);
 
-  const recentProjects = sortRecentProjects(projects).slice(0, 6);
-  const continueTarget = sortRecentProjects(projects)[0] ?? null;
+  useEffect(() => { void loadDeviceProjects(); }, [loadDeviceProjects]);
+
+  // One list, newest first, cloud and device projects together.
+  const allProjectEntries = useMemo<ProjectEntry[]>(() => [
+    ...sortRecentProjects(projects).map((project) => ({ id: project.id, name: project.name, source: 'cloud' as const, status: project.status ?? null, sortKey: projectSortKey(project) })),
+    ...deviceProjects.map((project) => ({ id: project.id, name: project.name, source: 'device' as const, status: null, sortKey: project.updatedAt || project.createdAt })),
+  ].sort((a, b) => new Date(b.sortKey).getTime() - new Date(a.sortKey).getTime()), [projects, deviceProjects]);
+  const recentProjects = allProjectEntries.slice(0, 6);
+  const continueTarget = allProjectEntries[0] ?? null;
   const recentExports = [...exports]
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     .slice(0, 3);
@@ -125,6 +163,7 @@ export default function HomePage() {
 
   return (
     <AppShell>
+      <HomeWorkspaceHeader />
       <div className="h-full overflow-y-auto custom-scrollbar">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
           <section className="relative overflow-hidden rounded-[28px] border border-border-subtle bg-[linear-gradient(135deg,rgba(124,58,237,0.16),rgba(255,255,255,0.02)_45%,rgba(0,0,0,0)_100%)] p-6 sm:p-8">
@@ -141,23 +180,9 @@ export default function HomePage() {
                 Jump back into a project or start something new.
               </p>
             </div>
-          </section>
+</section>
 
-          {isGuest && (
-            <section className="rounded-2xl border border-accent/20 bg-accent/[0.05] px-5 py-3 text-sm flex flex-wrap items-center gap-x-3 gap-y-2">
-              <span className="font-medium text-text-primary">Guest mode</span>
-              <span className="text-text-secondary">Projects you create are saved on this device. Sign in to sync them to your account.</span>
-              <button
-                onClick={() => setIsAuthModalOpen(true)}
-                className="ml-auto inline-flex px-3 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-medium"
-              >
-                Sign in
-              </button>
-            </section>
-          )}
-          {(
-            <>
-              <section>
+            <section>
                 <h2 className="text-lg font-semibold text-text-primary mb-4">Quick actions</h2>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   {quickActions.map((action) => {
@@ -206,17 +231,11 @@ export default function HomePage() {
               </section>
 
               {error && (
-                <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300 flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error">
                   <span>{error}</span>
                   <button
-                    onClick={() => setIsAuthModalOpen(true)}
-                    className="rounded-lg bg-red-500/20 px-3 py-1 text-xs font-medium text-red-200 hover:bg-red-500/30"
-                  >
-                    Sign in
-                  </button>
-                  <button
                     onClick={() => void loadHome()}
-                    className="rounded-lg border border-red-500/30 px-3 py-1 text-xs font-medium text-red-200 hover:bg-red-500/20"
+                    className="rounded-lg border border-error/30 px-3 py-1 text-xs font-medium text-error hover:bg-error/10"
                   >
                     Retry
                   </button>
@@ -237,11 +256,11 @@ export default function HomePage() {
                         <div key={i} className="h-12 rounded-lg bg-hover animate-pulse" />
                       ))}
                     </div>
-                  ) : isGuest ? (
-                    <p className="text-sm text-text-muted py-4">Sign in to create and open online projects.</p>
                   ) : recentProjects.length === 0 ? (
                     <p className="text-sm text-text-muted py-4">
-                      No projects yet. Start with{' '}
+                      {isGuest
+                        ? 'Nothing on this device yet. Start with '
+                        : 'No projects yet. Start with '}
                       <Link href="/create" className="text-accent hover:underline">
                         New Project
                       </Link>{' '}
@@ -256,12 +275,17 @@ export default function HomePage() {
                       {recentProjects.map((project) => (
                         <li key={project.id}>
                           <Link
-                            href={`/projects/${project.id}`}
+                            href={projectHref(project)}
                             className="flex items-center justify-between gap-3 py-2.5 px-2 -mx-2 rounded-lg hover:bg-surface-overlay transition-colors"
                           >
                             <span className="flex items-center gap-3 min-w-0">
                               <ProjectsIcon className="w-4 h-4 text-text-muted shrink-0" />
                               <span className="text-sm font-medium text-text-primary truncate">{project.name}</span>
+                              {project.source === 'device' && (
+                                <span className="shrink-0 rounded-full border border-border-subtle px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-text-muted">
+                                  Device
+                                </span>
+                              )}
                               {project.status && project.status !== 'active' && (
                                 <span className="shrink-0 rounded-full border border-border-subtle px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-text-muted">
                                   {project.status}
@@ -269,7 +293,7 @@ export default function HomePage() {
                               )}
                             </span>
                             <span className="text-xs text-text-muted shrink-0">
-                              {formatRelativeDate(projectSortKey(project))}
+                              {formatRelativeDate(project.sortKey)}
                             </span>
                           </Link>
                         </li>
@@ -299,7 +323,7 @@ export default function HomePage() {
                     </div>
                   ) : isGuest ? (
                     <p className="mt-4 text-sm text-text-muted">
-                      Guest workspace — device storage, no account limits to track. Sign in to see account storage, plan and usage.
+                      Guest workspace — projects are stored on this device. Sign in to keep them in your account, and to see plan and usage.
                     </p>
                   ) : stats ? (
                     <dl className="mt-4 space-y-3 text-sm">
@@ -397,12 +421,12 @@ export default function HomePage() {
                         {recentProjects.slice(0, 3).map((project) => (
                           <li key={project.id}>
                             <Link
-                              href={`/projects/${project.id}`}
+                              href={projectHref(project)}
                               className="flex items-center justify-between gap-3 py-2.5 hover:text-accent transition-colors"
                             >
                               <span className="text-sm text-text-primary truncate">{project.name}</span>
                               <span className="text-xs text-text-muted shrink-0">
-                                {formatRelativeDate(projectSortKey(project))}
+                                {formatRelativeDate(project.sortKey)}
                               </span>
                             </Link>
                           </li>
@@ -434,18 +458,9 @@ export default function HomePage() {
                     </Link>
                   );
                 })}
-              </section>
-            </>
-          )}
+</section>
         </div>
       </div>
-
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        intent="login"
-        callbackUrl="/home"
-        onClose={() => setIsAuthModalOpen(false)}
-      />
     </AppShell>
   );
 }

@@ -4,6 +4,8 @@ import { computeCodedSourceRect } from '@/lib/composition';
 import { drawWatermark } from './export-watermark';
 import { EXPORT_AUDIO_BITRATE, EXPORT_VIDEO_BITRATE } from './export-limits';
 import type { EncodeResult, ExportEngineOptions } from './export-types';
+import { recordExportTelemetry } from './export-telemetry';
+import { getExportHardwareAcceleration } from './browser-support';
 import type { Conversion as ConversionInstance } from 'mediabunny';
 
 // Maps a source-space crop rect to Mediabunny's CropRectangle. Values are
@@ -30,8 +32,11 @@ function mapExportError(error: unknown): Error {
 // for Phase 3 verification). Composition (computeCanvasSourceRect) and
 // watermark (drawWatermark) behavior are reused unchanged.
 export async function encodeExportMediabunny({ master, config, signal, onProgress, watermarkRequired = false }: ExportEngineOptions): Promise<EncodeResult> {
+  const startedAt = performance.now();
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const { crop, outputWidth, outputHeight } = config;
+  const hardwareAcceleration = await getExportHardwareAcceleration(outputWidth, outputHeight, 30);
+  if (!hardwareAcceleration) throw new Error('This browser cannot encode AVC at the requested export size.');
 
   // Dynamic import: mediabunny is browser-only. This keeps it out of the main
   // bundle (code-split chunk) and out of the unit-test module graph. The
@@ -91,6 +96,7 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
         fit: 'cover',
         bitrate: EXPORT_VIDEO_BITRATE,
         forceTranscode: true,
+        hardwareAcceleration,
         // Source-space crop rectangle derived from the real coded dimensions
         // (not the assumed master size), and already at the output aspect.
         // `fit: cover` then has nothing left to crop, so the frame is always
@@ -163,5 +169,18 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
 
   const buffer = output.target.buffer;
   if (!buffer || buffer.byteLength < 100) throw new Error('Export produced an empty file.');
-  return { blob: new Blob([buffer], { type: 'video/mp4' }), hasAudio };
+  const blob = new Blob([buffer], { type: 'video/mp4' });
+  recordExportTelemetry({
+    path: 'recording-studio',
+    stages: { total: performance.now() - startedAt },
+    width: outputWidth,
+    height: outputHeight,
+    fps: 30,
+    durationSeconds: master.duration,
+    realTimeFactor: (performance.now() - startedAt) / Math.max(1, master.duration * 1000),
+    fileSizeBytes: blob.size,
+    hardwareAcceleration,
+    success: true,
+  });
+  return { blob, hasAudio };
 }

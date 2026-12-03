@@ -17,6 +17,8 @@ function notifyLocalExportsChanged(): void {
 
 export interface LocalExport {
   id: string;
+  /** The project this artifact came from, so Exports can link back to it. */
+  projectId?: string | null;
   blob: Blob;
   platform: string;
   outputWidth: number;
@@ -30,7 +32,7 @@ function openDB(): Promise<IDBDatabase> {
   return openStudioDatabase();
 }
 
-export async function saveLocalExport(exp: Omit<LocalExport, 'expiresAt' | 'createdAt'> & { createdAt?: string }): Promise<void> {
+export async function saveLocalExport(exp: Omit<LocalExport, 'expiresAt' | 'createdAt' | 'projectId'> & { createdAt?: string; projectId?: string | null }): Promise<void> {
   try {
     const db = await openDB();
     const tx = db.transaction(STORE_NAME, 'readwrite');

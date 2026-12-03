@@ -26,8 +26,8 @@ export const FALLBACK_CANVAS_HEIGHT = 720;
 
 export const DEFAULT_WEBCAM_OVERLAY: WebcamOverlaySettings = {
   visible: true,
-  x: 0.5,
-  y: 0.5,
+  x: 0.86,
+  y: 0.85,
   scale: 0.22,
   shape: 'rounded',
   mirrored: true,
@@ -58,11 +58,9 @@ export function clampScale(scale: number): number {
 }
 
 /**
- * Crop a source capture (width/height) to `targetAspect` the way
- * drawVideoCover paints it: the SMALLER dimension wins, the other is cropped
- * around the center. The composed canvas gets these dims, so the recording —
- * and therefore the live preview — already carries the recording format's
- * shape and the screen fills the platform frame with no letterbox bars.
+ * Size the output canvas to `targetAspect` using the source's available
+ * dimensions. The screen is fitted inside this frame separately, preserving
+ * the whole shared surface when source and output aspects differ.
  * Dimensions are rounded to even numbers (encoder-friendly). Returns null
  * when the source geometry is not known yet.
  */
@@ -263,6 +261,27 @@ export function drawVideoCover(
   ctx.drawImage(video, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
+/** Draw the whole source into the target rect without cropping or distortion. */
+export function drawVideoContain(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+): void {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) {
+    ctx.drawImage(video, dx, dy, dw, dh);
+    return;
+  }
+  const scale = Math.min(dw / vw, dh / vh);
+  const width = vw * scale;
+  const height = vh * scale;
+  ctx.drawImage(video, dx + (dw - width) / 2, dy + (dh - height) / 2, width, height);
+}
+
 export interface WebcamLayerOptions {
   shape: WebcamShape;
   mirrored: boolean;
@@ -312,7 +331,7 @@ export function drawComposedFrame(
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, canvasWidth, canvasHeight);
   if (screenVideo && screenVideo.readyState >= 2) {
-    drawVideoCover(ctx, screenVideo, 0, 0, canvasWidth, canvasHeight);
+    drawVideoContain(ctx, screenVideo, 0, 0, canvasWidth, canvasHeight);
   }
   if (!settings.visible || !cameraVideo || cameraVideo.readyState < 2) return;
   const rect = computeWebcamRect(canvasWidth, canvasHeight, settings, cameraAspect);

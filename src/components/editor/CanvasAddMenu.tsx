@@ -19,35 +19,35 @@ export interface CanvasAddMenuProps {
 }
 
 /**
- * Context menu opened by clicking empty canvas: real element creation —
- * assign media to a frame, add a floating layer, text, caption or upload.
+ * Creation dialog opened from an empty frame or Add media: assign media,
+ * add a floating layer, text, caption or upload.
  * Closes on any action, outside click or Escape.
  */
 export function CanvasAddMenu({ point, width, height, media, uploading, onClose, onAssign, onAddLayer, onAddText, onAddCaption, onAddSticker, onUploadFile }: CanvasAddMenuProps) {
   const visual = media.filter((m) => m.type === 'video' || m.type === 'image');
   const audio = media.filter((m) => m.type === 'audio');
   const left = Math.max(8, Math.min(width - 270, point.x * width));
-  const top = Math.max(8, Math.min(height - 60, point.y * height));
+  const top = Math.max(8, Math.min(Math.max(8, height - 285), point.y * height));
   const ref = useDismiss<HTMLDivElement>(true, onClose);
   return (
     <div
       ref={ref}
       className="absolute z-30 w-[260px] rounded-lg border border-border-default bg-surface shadow-2xl text-xs"
       style={{ left, top }}
-      role="menu"
-      aria-label="Add media"
+      role="dialog"
+      aria-label="Add to canvas"
     >
       <div className="flex items-center justify-between px-3 py-2 border-b border-border-default">
         <span className="font-medium">Add to canvas</span>
-        <button onClick={onClose} className="text-text-muted hover:text-text-primary" aria-label="Close add menu">✕</button>
+        <button type="button" onClick={onClose} className="text-text-muted hover:text-text-primary" aria-label="Close add menu">✕</button>
       </div>
       <div className="p-2 space-y-2 max-h-[260px] overflow-auto">
         <div className="flex flex-wrap gap-1">
-          <button onClick={onAddText} className="px-2 py-1 rounded border border-border-default bg-elevated text-[11px]">Text</button>
-          <button onClick={onAddCaption} className="px-2 py-1 rounded border border-border-default bg-elevated text-[11px]">Caption</button>
-          <label className={`px-2 py-1 rounded border border-border-default bg-elevated text-[11px] cursor-pointer ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
+          <button type="button" onClick={onAddText} className="px-2 py-1 rounded border border-border-default bg-elevated text-[11px]">Text</button>
+          <button type="button" onClick={onAddCaption} className="px-2 py-1 rounded border border-border-default bg-elevated text-[11px]">Caption</button>
+          <label className={`rounded border border-border-default bg-elevated px-2 py-1 text-[11px] cursor-pointer focus-within:outline-none focus-within:ring-2 focus-within:ring-accent/50 ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
             {uploading ? 'Uploading…' : 'Upload media'}
-            <input type="file" accept="video/*,image/*,audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
+            <input type="file" accept="video/*,image/*,audio/*" aria-label="Upload media files" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
           </label>
         </div>
         <div>
@@ -76,7 +76,7 @@ export function CanvasAddMenu({ point, width, height, media, uploading, onClose,
                     {asset.name}
                   </button>
                   <button onClick={() => onAddLayer(asset)} className="px-1.5 py-1 rounded border border-border-default bg-elevated text-[11px] text-text-muted hover:text-text-primary" title={`Add ${asset.name} as a floating layer`}>
-                    Layer
+                    Floating layer
                   </button>
                 </div>
               ))}

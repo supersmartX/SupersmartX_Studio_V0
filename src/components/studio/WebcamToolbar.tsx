@@ -95,11 +95,8 @@ export function ScreenShareActions({
 }
 
 /**
- * The Screen + Webcam control strip. It lives BELOW the canvas preview —
- * in its own tray outside the platform frame — so no control ever covers
- * the recorded pixels, on any platform format or viewport. DOM-only chrome:
- * it is never part of the recorded composition, so it stays live (and
- * usable) while a take is running.
+ * The Screen + Webcam controls live in the recording bar's capture-options
+ * drop-up, alongside camera capture/device and screen-share actions.
  */
 export function WebcamToolbar({
   overlay,
@@ -154,7 +151,7 @@ export function WebcamToolbar({
         role="toolbar"
         aria-label="Webcam controls"
         data-testid="webcam-toolbar"
-        className="flex flex-nowrap items-center justify-center gap-0.5 rounded-2xl border border-border-default bg-surface/95 p-1 shadow-2xl max-w-full"
+        className="flex w-full max-w-full flex-wrap items-center justify-center gap-0.5"
       >
         <button
           type="button"
@@ -263,8 +260,6 @@ export function WebcamToolbar({
           ))}
         </select>
 
-        {/* Explicit camera-off: unlike Hide (which only stops drawing), this
-            actually stops camera capture — mic audio stays alive. */}
         <button
           type="button"
           onClick={onCameraToggle}

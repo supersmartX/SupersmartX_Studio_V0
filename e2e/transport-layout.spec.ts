@@ -46,6 +46,24 @@ async function transportRects(page: import('@playwright/test').Page) {
 }
 
 test.describe('Transport bar layout', () => {
+  test('the unified dock sits directly below the canvas preview', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/studio');
+    await page.waitForLoadState('networkidle');
+    await dismissWelcomeModal(page);
+    await expect(page.getByTestId('recording-controls-dock')).toBeVisible();
+
+    const [canvas, dock] = await Promise.all([
+      page.getByTestId('studio-canvas').boundingBox(),
+      page.getByTestId('recording-controls-dock').boundingBox(),
+    ]);
+    expect(canvas).not.toBeNull();
+    expect(dock).not.toBeNull();
+    expect(Math.abs(dock!.y - (canvas!.y + canvas!.height))).toBeLessThanOrEqual(2);
+    expect(dock!.width).toBeLessThan(canvas!.width);
+    expect(Math.abs((dock!.x + dock!.width / 2) - (canvas!.x + canvas!.width / 2))).toBeLessThanOrEqual(2);
+  });
+
   for (const width of [1280, 1600]) {
     test(`controls do not overlap the Record button at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });

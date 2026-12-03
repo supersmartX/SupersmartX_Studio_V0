@@ -6,9 +6,9 @@ import type { WebcamOverlaySettings } from '@/types';
 
 /**
  * The Screen + Webcam composition surface: the draggable/resizable webcam
- * frame aligned over the canvas. Its controls live in the WebcamToolbar tray
- * BELOW the preview (see webcam-toolbar.test.tsx) — this surface must render
- * no chrome over the recorded pixels at all.
+ * frame aligned over the canvas. Its controls live in the recording dock's
+ * visible contextual section (see webcam-toolbar.test.tsx) — this surface must
+ * render no chrome over the recorded pixels at all.
  */
 
 type PreviewProps = Parameters<typeof ScreenWebcamPreview>[0];
@@ -34,7 +34,7 @@ function lastChange(mock: { mock: { calls: unknown[][] } }): Partial<WebcamOverl
 }
 
 describe('ScreenWebcamPreview surface', () => {
-  it('renders no toolbar over the recording — controls live in the tray below', () => {
+  it('renders no toolbar over the recording — controls live in the dock', () => {
     render(<ScreenWebcamPreview {...props()} />);
     expect(screen.queryByTestId('webcam-toolbar')).not.toBeInTheDocument();
     expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();

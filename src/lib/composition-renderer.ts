@@ -5,6 +5,10 @@ import type { CompositionTimeline, CompositionClip, CompositionCaption, TextOver
 import { getCompositionDurationMs } from './project-compositions';
 import { DEFAULT_EXPORT_FPS, AAC_AUDIO_BITRATE } from '@/config/composition-presets';
 import { resolveClipCrop, FULL_SOURCE_CROP, type SourceCrop } from '@/lib/editor/framing';
+import { recordExportTelemetry } from '@/lib/export/export-telemetry';
+import { getExportHardwareAcceleration } from '@/lib/export/browser-support';
+import { drawPremiumBackground } from '@/lib/composition';
+import type { PremiumVisualConfig } from '@/config/composition-presets';
 
 export interface RenderCompositionOptions {
   timeline: CompositionTimeline;
@@ -260,6 +264,7 @@ export function drawClipSource(
   crop: SourceCrop | undefined,
   alpha = 1,
   webcam?: CompositionClip['webcam'],
+  premiumVisual?: PremiumVisualConfig,
 ) {
   const r = computeSourceDrawRect(srcW, srcH, dstW, dstH, transform, crop);
   const centerX = r.boxX + r.boxW / 2;
@@ -282,7 +287,8 @@ export function drawClipSource(
       : Math.min(r.boxW, r.boxH) * 0.16;
     roundRect(ctx, r.boxX, r.boxY, r.boxW, r.boxH, radius);
   } else {
-    ctx.rect(r.boxX, r.boxY, r.boxW, r.boxH);
+    const radius = premiumVisual ? Math.min(r.boxW, r.boxH) * Math.min(0.2, Math.max(0, premiumVisual.frameRadius / 1000)) : 0;
+    roundRect(ctx, r.boxX, r.boxY, r.boxW, r.boxH, radius);
   }
   ctx.clip();
   if (webcam?.mirrored) {
@@ -304,7 +310,20 @@ export function drawClipSource(
       ctx.filter = 'none';
     } catch { /* filter unsupported: fall through to plain fit */ }
   }
+  if (premiumVisual?.frameShadow === 'soft' || premiumVisual?.frameShadow === 'deep') {
+    ctx.shadowColor = 'rgba(0,0,0,0.32)';
+    ctx.shadowBlur = premiumVisual.frameShadow === 'deep' ? Math.max(12, dstH * 0.035) : Math.max(6, dstH * 0.018);
+    ctx.shadowOffsetY = premiumVisual.frameShadow === 'deep' ? dstH * 0.012 : dstH * 0.006;
+  }
   ctx.drawImage(el, r.srcX, r.srcY, r.srcW, r.srcH, r.drawX, r.drawY, r.drawW, r.drawH);
+  ctx.shadowColor = 'transparent';
+  if (premiumVisual?.innerHighlight) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = Math.max(1, Math.min(dstW, dstH) * 0.002);
+    const radius = webcam?.shape === 'circle' ? Math.min(r.boxW, r.boxH) / 2 : Math.min(r.boxW, r.boxH) * Math.min(0.2, Math.max(0, (premiumVisual?.frameRadius ?? 0) / 1000));
+    roundRect(ctx, r.boxX, r.boxY, r.boxW, r.boxH, radius);
+    ctx.stroke();
+  }
   ctx.restore();
   return r;
 }
@@ -450,8 +469,11 @@ async function decodeAudioFromUrl(url: string, audioCtx: AudioContext, signal?: 
 }
 
 export async function renderCompositionToMp4(opts: RenderCompositionOptions): Promise<RenderCompositionResult> {
+  const startedAt = performance.now();
   const { timeline, getAssetUrl, width, height, signal } = opts;
   const fps = opts.fps ?? DEFAULT_EXPORT_FPS;
+  const hardwareAcceleration = await getExportHardwareAcceleration(width, height, fps);
+  if (!hardwareAcceleration) throw new Error('This browser cannot encode AVC at the requested export size.');
   const quality = opts.quality ?? 'medium';
   const durationMs = Math.max(1000, getCompositionDurationMs(timeline));
   const totalFrames = Math.max(1, Math.ceil((durationMs / 1000) * fps));
@@ -524,6 +546,7 @@ export async function renderCompositionToMp4(opts: RenderCompositionOptions): Pr
   const videoSource = new CanvasSource(canvas, {
     codec: 'avc',
     bitrate,
+    hardwareAcceleration,
   });
   output.addVideoTrack(videoSource, { frameRate: fps });
 
@@ -574,8 +597,21 @@ export async function renderCompositionToMp4(opts: RenderCompositionOptions): Pr
   }
   if (audioCtx) { try { await audioCtx.close(); } catch { /* ignore */ } }
 
+  const blob = new Blob([buffer], { type: 'video/mp4' });
+  recordExportTelemetry({
+    path: 'composition-editor',
+    stages: { total: performance.now() - startedAt },
+    width,
+    height,
+    fps,
+    durationSeconds: durationMs / 1000,
+    realTimeFactor: (performance.now() - startedAt) / Math.max(1, durationMs),
+    fileSizeBytes: blob.size,
+    hardwareAcceleration,
+    success: true,
+  });
   return {
-    blob: new Blob([buffer], { type: 'video/mp4' }),
+    blob,
     hasAudio,
     durationMs,
     width,
@@ -642,8 +678,11 @@ async function renderFrame(
   // Background
   ctx.save();
   ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = timeline.background || '#000000';
-  ctx.fillRect(0, 0, w, h);
+  const drewPremiumBackground = drawPremiumBackground(ctx, w, h, timeline.premiumVisual);
+  if (!drewPremiumBackground) {
+    ctx.fillStyle = timeline.background || '#000000';
+    ctx.fillRect(0, 0, w, h);
+  }
 
   // Background media
   if (timeline.backgroundMediaAssetId) {
@@ -692,12 +731,12 @@ async function renderFrame(
       // Shared framing path: the same drawClipSource the live preview uses —
       // source selection (crop/pan/zoom + fit) combined with the frame's
       // output box, and directed shot paths resolved identically.
-      drawClipSource(ctx, asset.el, asset.width, asset.height, w, h, clip.transform, resolveClipCrop(clip, clipLocalMs), transitionAlpha, clip.webcam);
+      drawClipSource(ctx, asset.el, asset.width, asset.height, w, h, clip.transform, resolveClipCrop(clip, clipLocalMs), transitionAlpha, clip.webcam, timeline.premiumVisual);
     } else if (asset.kind === 'video') {
       await seekVideo(asset.el, sourceSec, signal);
       const vw = asset.el.videoWidth || w;
       const vh = asset.el.videoHeight || h;
-      drawClipSource(ctx, asset.el, vw, vh, w, h, clip.transform, resolveClipCrop(clip, clipLocalMs), transitionAlpha, clip.webcam);
+      drawClipSource(ctx, asset.el, vw, vh, w, h, clip.transform, resolveClipCrop(clip, clipLocalMs), transitionAlpha, clip.webcam, timeline.premiumVisual);
     }
   }
 

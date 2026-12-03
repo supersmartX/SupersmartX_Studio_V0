@@ -11,6 +11,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { ShellProvider } from '@/components/shell/ShellContext';
 import type { MediaAsset } from '@/components/library/library-filters';
 import type { StoredRecording } from '@/lib/recording-store';
 
@@ -64,7 +65,11 @@ vi.mock('next-auth/react', () => ({
 }));
 
 vi.mock('@/components/shell/AppShell', () => ({
-  AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  AppShell: ({ children }: { children: React.ReactNode }) => (
+    <ShellProvider>
+      <div>{children}</div>
+    </ShellProvider>
+  ),
 }));
 
 // The page routes recording exports to the Studio with a ?recording=<id>

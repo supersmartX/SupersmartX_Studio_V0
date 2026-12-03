@@ -20,6 +20,7 @@ export interface ExportSupport {
   supported: boolean;
   /** Present only when unsupported, for logging. Never shown raw to the user. */
   reason?: 'no-webcodecs' | 'no-avc-encoder' | 'no-canvas';
+  hardwareAcceleration: 'prefer-hardware' | 'no-preference';
 }
 
 export class UnsupportedBrowserError extends Error {
@@ -29,25 +30,27 @@ export class UnsupportedBrowserError extends Error {
   }
 }
 
+const hardwareProbeCache = new Map<string, Promise<'prefer-hardware' | 'no-preference' | null>>();
+
 /**
  * Whether this browser can actually run the export, checked before any work
  * begins. Synchronous and cheap on purpose: it is called on the click.
  */
 export function getExportSupport(): ExportSupport {
   if (typeof globalThis.VideoEncoder === 'undefined') {
-    return { supported: false, reason: 'no-webcodecs' };
+    return { supported: false, reason: 'no-webcodecs', hardwareAcceleration: 'no-preference' };
   }
   if (typeof document === 'undefined') {
-    return { supported: false, reason: 'no-canvas' };
+    return { supported: false, reason: 'no-canvas', hardwareAcceleration: 'no-preference' };
   }
   try {
     if (!document.createElement('canvas').getContext('2d')) {
-      return { supported: false, reason: 'no-canvas' };
+      return { supported: false, reason: 'no-canvas', hardwareAcceleration: 'no-preference' };
     }
   } catch {
-    return { supported: false, reason: 'no-canvas' };
+    return { supported: false, reason: 'no-canvas', hardwareAcceleration: 'no-preference' };
   }
-  return { supported: true };
+  return { supported: true, hardwareAcceleration: 'prefer-hardware' };
 }
 
 /**
@@ -64,18 +67,45 @@ export function getExportSupport(): ExportSupport {
  */
 export async function assertExportSupported(
   width: number,
-  height: number
+  height: number,
+  frameRate = 30
 ): Promise<void> {
   const support = getExportSupport();
   if (!support.supported) throw new UnsupportedBrowserError();
 
   try {
-    const { canEncodeVideo } = await import('mediabunny');
-    const ok = await canEncodeVideo('avc', { width, height });
-    if (!ok) throw new UnsupportedBrowserError();
+    if (await getExportHardwareAcceleration(width, height, frameRate) === null) throw new UnsupportedBrowserError();
+    return;
   } catch (error) {
     if (error instanceof UnsupportedBrowserError) throw error;
     // A probe that cannot run is not a licence to start an export that may hang.
     throw new UnsupportedBrowserError();
   }
+}
+
+/** Returns a WebCodecs hint only after probing the exact requested AVC config. */
+export async function getExportHardwareAcceleration(
+  width: number,
+  height: number,
+  frameRate = 30,
+): Promise<'prefer-hardware' | 'no-preference' | null> {
+  const key = `${width}x${height}@${frameRate}`;
+  const existing = hardwareProbeCache.get(key);
+  if (existing) return existing;
+  const probe = (async () => {
+    const { canEncodeVideo } = await import('mediabunny');
+    if (await canEncodeVideo('avc', { width, height, frameRate, hardwareAcceleration: 'prefer-hardware' })) return 'prefer-hardware';
+    if (await canEncodeVideo('avc', { width, height, frameRate, hardwareAcceleration: 'no-preference' })) return 'no-preference';
+    return null;
+  })();
+  hardwareProbeCache.set(key, probe);
+  // Remember only a definitive answer. A probe that fails (encoder busy,
+  // transient rejection, a mocked environment) must not disable export for
+  // the rest of the session: that turned a one-off hiccup into "your browser
+  // can't export" until a reload.
+  void probe.then(
+    (result) => { if (result === null) hardwareProbeCache.delete(key); },
+    () => { hardwareProbeCache.delete(key); },
+  );
+  return probe;
 }

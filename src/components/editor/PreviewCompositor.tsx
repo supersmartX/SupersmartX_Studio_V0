@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { ClipTransform, CompositionClip, CompositionTimeline } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 import {
@@ -15,6 +15,7 @@ import {
 } from '@/lib/composition-renderer';
 import { DEFAULT_CLIP_TRANSFORM, deriveLayoutTransform, getLayoutSlotCount, getFramingSlots } from '@/lib/editor/timeline-ops';
 import { resolveClipCrop } from '@/lib/editor/framing';
+import { drawPremiumBackground } from '@/lib/composition';
 
 /**
  * Live preview compositor (IA §3.3 item 2): preview = export.
@@ -183,6 +184,8 @@ export function PreviewCompositor({
   const captionBoxesRef = useRef<ElementBoundsEntry[]>([]);
   const dragRef = useRef<CanvasDragState | null>(null);
   const elementDragRef = useRef<ElementDragState | null>(null);
+  const [mediaRevision, setMediaRevision] = useState(0);
+  const invalidateMedia = useCallback(() => setMediaRevision((revision) => revision + 1), []);
 
   const dims = useMemo(() => {
     const parts = timeline.aspectRatio.split(':');
@@ -190,7 +193,7 @@ export function PreviewCompositor({
   }, [timeline.aspectRatio]);
   const internal = useMemo(() => internalDims(dims.w, dims.h), [dims]);
 
-  // Latest props for the always-on rAF draw loop.
+  // Latest props for the playback draw loop.
   const latest = useRef({ timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingPadding });
   latest.current = { timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingPadding };
 
@@ -233,8 +236,8 @@ export function PreviewCompositor({
         const img = new Image();
         img.crossOrigin = 'anonymous';
         const entry: PoolEntry = { kind: 'image', el: img, failed: false, ready: false };
-        img.onload = () => { entry.ready = true; };
-        img.onerror = () => { entry.failed = true; };
+        img.onload = () => { entry.ready = true; invalidateMedia(); };
+        img.onerror = () => { entry.failed = true; invalidateMedia(); };
         img.src = asset.signedUrl;
         pool.set(id, entry);
       } else {
@@ -245,14 +248,14 @@ export function PreviewCompositor({
         v.playsInline = true;
         v.setAttribute('data-preview-pool', id);
         const entry: PoolEntry = { kind: 'video', el: v, failed: false, ready: false };
-        v.addEventListener('loadeddata', () => { entry.ready = true; }, { once: true });
-        v.addEventListener('error', () => { entry.failed = true; });
+        v.addEventListener('loadeddata', () => { entry.ready = true; invalidateMedia(); }, { once: true });
+        v.addEventListener('error', () => { entry.failed = true; invalidateMedia(); });
         v.src = asset.signedUrl;
         if (host) host.appendChild(v);
         pool.set(id, entry);
       }
     }
-  }, [neededSignature, mediaById]);
+  }, [invalidateMedia, neededSignature, mediaById]);
 
   // Release everything on unmount.
   useEffect(() => {
@@ -272,11 +275,11 @@ export function PreviewCompositor({
     };
   }, []);
 
-  // Always-on rAF draw loop: mirrors renderFrame() from composition-renderer.
+  // Paint on state changes, and keep drawing only while playback advances.
   useEffect(() => {
     let raf = 0;
     const draw = () => {
-      raf = requestAnimationFrame(draw);
+      if (latest.current.playing) raf = requestAnimationFrame(draw);
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
@@ -289,8 +292,11 @@ export function PreviewCompositor({
 
       ctx.save();
       ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = tl.background || '#000000';
-      ctx.fillRect(0, 0, w, h);
+      const drewPremiumBackground = drawPremiumBackground(ctx, w, h, tl.premiumVisual);
+      if (!drewPremiumBackground) {
+        ctx.fillStyle = tl.background || '#000000';
+        ctx.fillRect(0, 0, w, h);
+      }
 
       // Background media
       if (tl.backgroundMediaAssetId) {
@@ -408,6 +414,7 @@ export function PreviewCompositor({
           resolveClipCrop(clip, clipLocalMs),
           transitionAlpha,
           clip.webcam,
+          tl.premiumVisual,
         );
 
         const isOverlay = track.kind === 'overlay';
@@ -513,7 +520,19 @@ export function PreviewCompositor({
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [framingEnabled]);
+  }, [
+    framingEnabled,
+    timeline,
+    mediaById,
+    playheadMs,
+    playing,
+    selectedClipId,
+    selectedOverlayId,
+    selectedCaptionId,
+    selectedEmptyTrackId,
+    framingPadding,
+    mediaRevision,
+  ]);
 
   const toCanvasPx = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -630,6 +649,17 @@ export function PreviewCompositor({
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
   };
 
+  const onCanvasKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    const target = boxesRef.current.find((box) => box.empty) ?? boxesRef.current[0];
+    if (target) {
+      onSelect({ trackId: target.trackId, clipId: target.empty ? null : target.clipId });
+      return;
+    }
+    onEmptyCanvas?.({ x: 0.5, y: 0.5 });
+  };
+
   const onCanvasPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const elementDrag = elementDragRef.current;
     if (elementDrag) {
@@ -729,11 +759,16 @@ export function PreviewCompositor({
         width={internal.w}
         height={internal.h}
         style={{ width: cssWidth, height: cssHeight, touchAction: 'none' }}
-        className={`block bg-black ${framingEnabled ? 'cursor-default' : ''}`}
+        className={`block bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70 ${framingEnabled ? 'cursor-default' : ''}`}
+        role="img"
+        aria-label="Composition preview. Press Enter to select the first frame; use Add media to add assets."
+        aria-keyshortcuts="Enter Space"
+        tabIndex={0}
         data-testid="preview-compositor"
         onPointerDown={onCanvasPointerDown}
         onPointerMove={onCanvasPointerMove}
         onPointerUp={onCanvasPointerUp}
+        onKeyDown={onCanvasKeyDown}
         onDragOver={onCanvasDragOver}
         onDrop={onCanvasDrop}
       />

@@ -14,6 +14,7 @@ vi.mock('@/lib/r2', () => ({
 
 import { createUser, ensureUserStatsRow, atomicIncrementUploadCount, getUserStats } from '@/lib/db';
 import { getPrisma } from '@/lib/db/prisma';
+import { deleteFile } from '@/lib/r2';
 import { createMediaAsset, deleteMediaAssetForUser, getMediaAssetIdByR2Key } from '@/lib/media-assets';
 
 // Database-backed suite: runs only when DATABASE_URL points at a throwaway
@@ -104,6 +105,31 @@ describeDb('media asset storage accounting', () => {
 
     // The storage the asset holds is still accounted for.
     expect((await getUserStats(user.id)).storageBytes).toBe(300);
+  });
+
+  it('keeps the library honest when the object store fails mid-delete', async () => {
+    // Deleting the row is the promise the user sees; deleting the bytes is
+    // cleanup. If R2 is unavailable the asset must still disappear, and the
+    // accounting must be released exactly once — never a listed asset whose
+    // bytes are already gone.
+    const user = await createUser(`ma-${Date.now()}@example.test`, 'MA Test', 'x');
+    await ensureUserStatsRow(user.id);
+    const r2Key = `media/${user.id}/r2-down.mp4`;
+    const asset = await createMediaAsset(user.id, {
+      r2Key,
+      type: 'video',
+      name: 'r2-down.mp4',
+      mimeType: 'video/mp4',
+      sizeBytes: 420,
+    });
+    await atomicIncrementUploadCount(user.id, 420, null, null);
+
+    vi.mocked(deleteFile).mockRejectedValueOnce(new Error('R2 unavailable'));
+
+    const result = await deleteMediaAssetForUser(user.id, asset.id);
+    expect(result.deleted).toBe(true);
+    expect(await getMediaAssetIdByR2Key(user.id, r2Key)).toBeNull();
+    expect((await getUserStats(user.id)).storageBytes).toBe(0);
   });
 
   it('enforces uniqueness of (userId, r2Key) and createMediaAsset resolves the race to the existing asset', async () => {

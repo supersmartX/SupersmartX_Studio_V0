@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { apiRegister, db, dismissWelcomeModal, grantMediaPermissions, openAuthFromLanding } from './helpers';
+import { apiRegister, db, dismissWelcomeModal, grantMediaPermissions, openAuthFromLanding, presetCookieConsent } from './helpers';
 import { readMp4Artifact } from '../src/lib/export/mp4-metadata';
 import type { Page } from '@playwright/test';
 
@@ -62,6 +62,7 @@ test.use({
 
 test.beforeEach(async ({ context, browserName }) => {
   await grantMediaPermissions(context, browserName);
+  await presetCookieConsent(context);
 });
 
 test.describe('Smoke Test - Landing Page', () => {

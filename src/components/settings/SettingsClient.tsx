@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSession, signOut } from 'next-auth/react';
 import { Button } from '@/components/ui/Button';
@@ -15,8 +15,11 @@ import { EditorPreferencesCard } from '@/components/settings/EditorPreferencesCa
 import { ExportPreferencesCard } from '@/components/settings/ExportPreferencesCard';
 import { UsageCard } from '@/components/settings/UsageCard';
 import { SecuritySection } from '@/components/settings/SecuritySection';
+import { InteractionPreferencesCard } from '@/components/settings/InteractionPreferencesCard';
+import { PrivacyCard } from '@/components/settings/PrivacyCard';
 import { formatBillingDate, humanizeAccountStatus } from '@/lib/billing/humanize';
 import { isCreatorPlan } from '@/lib/entitlements';
+import { useShell } from '@/components/shell/ShellContext';
 
 /**
  * The account surface: profile, plan state, and the billing actions.
@@ -33,10 +36,15 @@ export function SettingsClient() {
   const { showToast, toast, queueLength } = useToast();
   const { stats, paddle, cancelRequested, cancelNotice, cancelAtPeriodEnd } = useAccountBilling({ enabled: true });
   const settings = useSettings();
+  const { setAuthCallbackUrl } = useShell();
   const [isPricingOpen, setIsPricingOpen] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAuthCallbackUrl('/settings');
+  }, [setAuthCallbackUrl]);
 
   const handleDeleteAccount = async () => {
     setDeleting(true);
@@ -112,6 +120,8 @@ export function SettingsClient() {
 
         {/* Preferences */}
         <AppearanceCard />
+        <PrivacyCard />
+        <InteractionPreferencesCard enabled={settings.soundEffectsEnabled} onChange={settings.setSoundEffectsEnabled} />
         <RecordingPreferencesCard
           settings={{
             defaultCameraDeviceId: settings.defaultCameraDeviceId,

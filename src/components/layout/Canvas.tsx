@@ -5,11 +5,13 @@ import { EyeIcon } from '@/components/icons';
 import { ReviewPlayer } from '@/components/studio/ReviewPlayer';
 import type { AspectRatio } from '@/types';
 import { getPreviewBoxContainerStyle, getPreviewBoxStyle } from '@/lib/composition';
+import type { PremiumVisualConfig } from '@/config/composition-presets';
 
 interface CanvasProps {
   children: ReactNode;
   focusViewEnabled: boolean;
   onFocusViewToggle: () => void;
+  focusViewDisabled?: boolean;
   aspectRatio: AspectRatio;
   /** When provided, Canvas shows this recorded video instead of children (review mode) */
   reviewVideoUrl?: string;
@@ -35,6 +37,7 @@ interface CanvasProps {
    * silent take must not advertise one.
    */
   reviewHasAudio?: boolean;
+  reviewVisualPreset?: PremiumVisualConfig;
   /**
    * Live-state pill (recording / paused) rendered in the same top rail as the
    * Focus View control. One rail instead of two stacked rows keeps the
@@ -48,6 +51,7 @@ export function Canvas({
   children,
   focusViewEnabled,
   onFocusViewToggle,
+  focusViewDisabled = false,
   aspectRatio,
   reviewVideoUrl,
   reviewAspectRatio,
@@ -55,6 +59,7 @@ export function Canvas({
   reviewDuration,
   reviewActive = true,
   reviewHasAudio,
+  reviewVisualPreset,
   statusBadge,
 }: CanvasProps) {
   const activeRatio = reviewAspectRatio || aspectRatio;
@@ -62,6 +67,7 @@ export function Canvas({
 
   return (
     <div
+      data-testid="studio-canvas"
       className="flex-1 min-h-0 min-w-0 flex items-center justify-center p-4 sm:p-6 lg:p-8 bg-canvas overflow-hidden"
       style={getPreviewBoxContainerStyle()}
     >
@@ -82,7 +88,7 @@ export function Canvas({
         className="relative isolate bg-canvas rounded-xl overflow-hidden ring-1 ring-ring-faint"
         style={{
           ...getPreviewBoxStyle(activeRatio),
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.04)',
+          boxShadow: 'var(--shadow-canvas)',
         }}
       >
         {isReview ? (
@@ -95,6 +101,7 @@ export function Canvas({
             recordedDuration={reviewDuration}
             hasAudio={!!reviewHasAudio}
             isActive={reviewActive}
+            visualPreset={reviewVisualPreset}
           />
         ) : (
           children
@@ -109,8 +116,9 @@ export function Canvas({
               onClick={onFocusViewToggle}
               aria-label="Focus View"
               aria-pressed={focusViewEnabled}
-              title="Focus View"
-              className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-full text-[11px] font-medium backdrop-blur-md transition-colors min-w-[44px] min-h-[44px] justify-center ${
+              title={focusViewDisabled ? 'Focus View is available in Camera mode only' : 'Focus View'}
+              disabled={focusViewDisabled}
+              className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-full text-[11px] font-medium backdrop-blur-md transition-colors min-w-[44px] min-h-[44px] justify-center disabled:cursor-not-allowed disabled:opacity-40 ${
                 focusViewEnabled
                   ? 'bg-accent/25 text-white ring-1 ring-accent/40'
                   : 'bg-black/25 text-white/70 hover:bg-black/40 hover:text-white ring-1 ring-ring-faint'
