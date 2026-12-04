@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { PLATFORM_PRESETS } from '@/constants';
-import { createDefaultTimeline, getCompositionDurationMs, type CaptionStyle, type ClipTransform, type CompositionCaption, type CompositionClip, type CompositionTimeline, type FramingLayout, type TextOverlay } from '@/lib/project-compositions';
+import { createDefaultTimeline, findMirroredVideoClip, getCompositionDurationMs, type CaptionStyle, type ClipTransform, type CompositionCaption, type CompositionClip, type CompositionTimeline, type FramingLayout, type TextOverlay } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 import { mediaTypeOfFile, probeMediaDuration } from '@/lib/media-import';
 import { renderCompositionToMp4 } from '@/lib/composition-renderer';
@@ -49,10 +49,12 @@ import { useTimelineHistory } from '@/components/editor/useTimelineHistory';
 import { useTimedNotice } from '@/components/editor/editor-ui';
 import { PreviewCompositor } from '@/components/editor/PreviewCompositor';
 import { InspectorTabs, type InspectorFocus, type InspectorTab } from '@/components/editor/InspectorTabs';
+import { ContextualToolRail, type EditorTool } from '@/components/editor/ContextualToolRail';
 import { EditorWorkspaceHeader } from '@/components/editor/EditorWorkspaceHeader';
 import { FramingLayoutBar } from '@/components/editor/FramingLayoutBar';
 import { TransportBar } from '@/components/editor/TransportBar';
 import { CanvasAddMenu } from '@/components/editor/CanvasAddMenu';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 /** Canvas selection: a clip (clipId) or an EMPTY frame (clipId null → trackId). */
 type CanvasSelection = { trackId: string; clipId: string | null };
 /** Starting configuration derived from the project's creation mode. */
@@ -135,6 +137,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // save, so a second tab/session cannot silently overwrite newer edits.
   const [compVersion, setCompVersion] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingMediaRemoval, setPendingMediaRemoval] = useState<{ assetId: string; name: string } | null>(null);
   // The canvas is sized from the real column width (never a fixed 720px that
   // overflows into the inspector on laptop screens).
   const previewObserverRef = useRef<ResizeObserver | null>(null);
@@ -178,11 +181,39 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStage, setExportStage] = useState<string>('');
   const [uploading, setUploading] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('framing');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('media');
   const [inspectorFocus, setInspectorFocus] = useState<InspectorFocus>('media');
   const [framingPadding, setFramingPadding] = useState(0.08);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  // Navigator sections: frames (composition frames) and layers (project
+  // elements: audio, media, text, captions). Audio lives in Layers — the old
+  // dedicated Audio section duplicated the Audio tool panel.
+  const [navTab, setNavTab] = useState<'frames' | 'layers'>('frames');
   // Below xl the media rail becomes a drawer so the canvas keeps the width.
+  // Tool selection → inspector panel mapping. The rail owns tool choice at
+  // every width; the inspector's built-in tab strip only appears below lg.
+  // Each tool owns exactly one panel; `clip` is canvas-selection context.
+  const openTool = useCallback((tool: EditorTool) => {
+    setInspectorOpen(true);
+    if (tool === 'media') { setInspectorTab('media'); setInspectorFocus('media'); return; }
+    if (tool === 'audio') { setInspectorTab('audio'); setInspectorFocus('audio'); return; }
+    if (tool === 'captions') { setInspectorTab('captions'); setInspectorFocus('captions'); return; }
+    if (tool === 'text') { setInspectorTab('text'); setInspectorFocus('text'); return; }
+    if (tool === 'stickers') { setInspectorTab('stickers'); setInspectorFocus('stickers'); return; }
+    if (tool === 'templates') { setInspectorTab('templates'); setInspectorFocus('text'); return; }
+    setInspectorTab('background');
+  }, []);
+  const activeTool: EditorTool | null = useMemo(() => {
+    if (inspectorTab === 'media') return 'media';
+    if (inspectorTab === 'audio') return 'audio';
+    if (inspectorTab === 'stickers') return 'stickers';
+    if (inspectorTab === 'captions') return 'captions';
+    if (inspectorTab === 'text') return 'text';
+    if (inspectorTab === 'templates') return 'templates';
+    if (inspectorTab === 'background') return 'background';
+    // `clip` is a canvas-selection context — no rail tool owns it.
+    return null;
+  }, [inspectorTab]);
   const [selectedCaptionId, setSelectedCaptionId] = useState<string | null>(null);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
   const [defaultCaptionStyle, setDefaultCaptionStyle] = useState<Partial<CaptionStyle>>({});
@@ -239,6 +270,13 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
 
   const mediaById = useMemo(() => new Map(media.map((m) => [m.id, m])), [media]);
   const durationMs = Math.max(1000, getCompositionDurationMs(timeline));
+  // Navigator lists: composition frames are the video tracks; layers are the
+  // project's audio clips (text, captions, and overlay media render inline).
+  const videoFrameTracks = useMemo(() => timeline.tracks.filter((track) => track.kind === 'video'), [timeline]);
+  const audioLayerItems = useMemo(
+    () => timeline.tracks.filter((track) => track.kind === 'audio').flatMap((track) => track.clips.map((clip) => ({ track, clip }))),
+    [timeline],
+  );
 
   const refreshMedia = useCallback(async () => {
     if (guestMode) {
@@ -536,7 +574,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         (t, cue) => upsertCaption(t, { id: uid(), startMs: cue.startMs, endMs: cue.endMs, text: cue.text, style: {} }),
         prev,
       ));
-      setInspectorTab('text');
+      setInspectorTab('captions');
       showNotice(`Imported ${cues.length} caption${cues.length === 1 ? '' : 's'} from SRT`, 3000);
     } catch {
       setError('Could not read this SRT file.');
@@ -566,9 +604,10 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     const local = (clip.trimInMs + Math.max(0, playheadMs - clip.startMs) * (clip.speed || 1)) / 1000;
     if (Math.abs(a.currentTime - local) > 0.35) { try { a.currentTime = local; } catch {} }
     a.playbackRate = clip.speed || 1;
-    a.volume = clamp(clip.volume ?? 1, 0, 1);
+    const mirroredVideoClip = findMirroredVideoClip(timeline, clip);
+    a.volume = clamp((clip.volume ?? 1) * (mirroredVideoClip?.volume ?? 1), 0, 1);
     a.muted = !!activeAudio?.track.muted;
-  }, [activeAudio?.clip?.id, activeAudio?.clip?.trimInMs, activeAudio?.clip?.speed, activeAudio?.clip?.volume, activeAudio?.track.muted, activeAudioAsset?.signedUrl, playheadMs]);
+  }, [activeAudio?.clip?.id, activeAudio?.clip?.trimInMs, activeAudio?.clip?.speed, activeAudio?.clip?.volume, activeAudio?.track.muted, activeAudioAsset?.signedUrl, playheadMs, timeline]);
 
   useEffect(() => {
     const a = audioRef.current;
@@ -703,7 +742,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     }
     const asset = media.find((item) => item.id === assetId);
     if (!asset) return;
-    if (typeof window !== 'undefined' && !window.confirm(`Remove "${asset.name}" from this project?`)) return;
     try {
       if (guestMode) {
         if (asset.signedUrl?.startsWith('blob:')) URL.revokeObjectURL(asset.signedUrl);
@@ -721,6 +759,17 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       setError(error instanceof Error ? error.message : 'Could not remove media');
     }
   }, [guestMode, markDirty, media, projectId, refreshMedia, showNotice, timeline]);
+
+  const requestRemoveMediaAsset = useCallback((assetId: string) => {
+    const isReferenced = timeline.tracks.some((track) => track.clips.some((clip) => clip.mediaAssetId === assetId))
+      || timeline.backgroundMediaAssetId === assetId;
+    if (isReferenced) {
+      showNotice('Remove this media from its frame or background before deleting the uploaded asset.', 3500);
+      return;
+    }
+    const asset = media.find((item) => item.id === assetId);
+    if (asset) setPendingMediaRemoval({ assetId, name: asset.name });
+  }, [media, showNotice, timeline]);
 
   const duplicateClipById = useCallback((trackId: string, clipId: string) => {
     const result = duplicateClip(timeline, trackId, clipId, uid());
@@ -813,7 +862,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       if (selectedTrack?.kind === 'video') {
         if (selected.clipId) {
           commit((prev) => setClipMedia(prev, selected.trackId, selected.clipId!, asset.id));
-          setInspectorTab('framing');
+          setInspectorTab('clip');
           setAddMenu(null);
           return;
         }
@@ -841,7 +890,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         : applyFramingLayout(appended, prev.framingLayout ?? 'solo', playheadMs, framingPadding);
     });
     setSelected({ trackId: targetTrackId, clipId: newClipId });
-    setInspectorTab('framing');
+    setInspectorTab('clip');
     setAddMenu(null);
   }, [addAssetToTrack, addMediaToTrack, addOverlayLayer, commit, framingPadding, playheadMs, selected, selectedCaptionId, selectedOverlayId, timeline]);
 
@@ -926,11 +975,23 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     const id = uid();
     commit((prev) => upsertCaption(prev, { id, startMs: playheadMs, endMs: playheadMs + 2000, text: 'Caption', ...(Object.keys(defaultCaptionStyle).length > 0 ? { style: { ...defaultCaptionStyle } } : {}) }));
     setSelectedCaptionId(id);
-    setInspectorTab('text');
+    setInspectorTab('captions');
   }, [commit, defaultCaptionStyle, playheadMs]);
 
+  // Caption/overlay text edits fire once per keystroke. Coalesce bursts on
+  // the same element into ONE undo step: the first change after a quiet gap
+  // (or on a different element) opens a batch; the rest are silent replaces.
+  const textBatchRef = useRef<{ key: string; at: number } | null>(null);
+  const beginTextBatch = useCallback((key: string) => {
+    const now = Date.now();
+    const active = textBatchRef.current;
+    if (!active || active.key !== key || now - active.at > 700) beginBatch();
+    textBatchRef.current = { key, at: now };
+  }, [beginBatch]);
+
   const updateCaption = useCallback((id: string, patch: Partial<{ text: string; startMs: number; endMs: number; style: Partial<CaptionStyle> }>) => {
-    commit((prev) => {
+    beginTextBatch(`caption:${id}`);
+    replace((prev) => {
       const current = (prev.captions ?? []).find((c) => c.id === id);
       if (!current) return prev;
       const next: CompositionCaption = {
@@ -942,7 +1003,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       };
       return upsertCaption(prev, next);
     });
-  }, [commit]);
+  }, [beginTextBatch, replace]);
 
   const removeCaption = useCallback((id: string) => {
     commit((prev) => deleteCaption(prev, id));
@@ -958,7 +1019,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     }
   }, [selectedCaptionId, updateCaption, showNotice]);
 
-  const addOverlay = useCallback((preset?: { fontSize: number; fontWeight: 'normal' | 'bold'; y: number; text?: string }) => {
+  const addOverlay = useCallback((preset?: { fontSize: number; fontWeight: 'normal' | 'bold'; y: number; text?: string; backgroundColor?: string }) => {
     const id = uid();
     commit((prev) => upsertTextOverlay(prev, {
       id,
@@ -970,7 +1031,12 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       fontSize: preset?.fontSize ?? 36,
       fontFamily: 'Inter, system-ui, sans-serif',
       color: '#ffffff',
-      backgroundColor: 'transparent',
+      // Default presets lean light (clean-studio background); white text with
+      // a transparent pill is invisible on them. A dark scrim keeps the text
+      // readable in preview and export while remaining easy to restyle.
+      // Emoji stickers pass 'transparent' — a pill behind an emoji reads as
+      // a rendering bug.
+      backgroundColor: preset?.backgroundColor ?? 'rgba(0,0,0,0.45)',
       fontWeight: preset?.fontWeight ?? 'bold',
       align: 'center',
       opacity: 1,
@@ -979,17 +1045,19 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     setInspectorTab('text');
   }, [commit, playheadMs]);
 
+
   const addEmojiOverlay = useCallback((emoji: string) => {
-    addOverlay({ fontSize: 72, fontWeight: 'normal', y: 0.35, text: emoji });
+    addOverlay({ fontSize: 72, fontWeight: 'normal', y: 0.35, text: emoji, backgroundColor: 'transparent' });
   }, [addOverlay]);
 
   const updateOverlay = useCallback((id: string, patch: Partial<TextOverlay>) => {
-    commit((prev) => {
+    beginTextBatch(`overlay:${id}`);
+    replace((prev) => {
       const current = (prev.textOverlays ?? []).find((o) => o.id === id);
       if (!current) return prev;
       return upsertTextOverlay(prev, { ...current, ...patch });
     });
-  }, [commit]);
+  }, [beginTextBatch, replace]);
 
   const removeOverlay = useCallback((id: string) => {
     commit((prev) => deleteTextOverlay(prev, id));
@@ -1110,7 +1178,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     setAddMenu(null);
     if (sel) {
       if (sel.clipId === null) setInspectorFocus('media');
-      setInspectorTab(sel.clipId === null ? 'media' : 'framing');
+      setInspectorTab(sel.clipId === null ? 'media' : 'clip');
       // Selecting a frame opens its inspector context; adding media remains
       // an explicit action through the Add media control or empty-canvas click.
       setInspectorOpen(true);
@@ -1304,82 +1372,91 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       )}
 
       {loading ? (
-        <div className="flex-1 flex items-center justify-center text-text-muted">Loading editor…</div>
+        <div className="flex-1 flex items-center justify-center text-text-muted" role="status" aria-live="polite">Loading editor…</div>
       ) : (
       <div className="flex-1 min-h-0 flex flex-col">
         <div className="flex-1 min-h-0 flex">
+          {/* Contextual tool navigation (desktop) — opens panels in the right
+              inspector; the canvas stays the visual centre of gravity. */}
+          <ContextualToolRail
+            orientation="vertical"
+            active={activeTool}
+            onSelect={openTool}
+            className="hidden lg:flex"
+          />
           <aside aria-label="Composition navigator" className="hidden w-[220px] shrink-0 flex-col border-r border-border-subtle bg-surface lg:flex">
             <div className="border-b border-border-subtle px-4 py-4">
               <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-text-muted">Navigator</div>
-              <button type="button" onClick={() => { setSelected(null); setSelectedCaptionId(null); setSelectedOverlayId(null); setInspectorTab('framing'); setInspectorOpen(true); setAddMenu(null); }} className="mt-3 flex w-full items-center gap-2 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-left text-sm font-medium text-text-primary">
+              <div className="mt-3 flex rounded-lg border border-border-subtle bg-elevated p-0.5" role="tablist" aria-label="Navigator sections">
+                {(['frames', 'layers'] as const).map((navTabOption) => (
+                  <button
+                    key={navTabOption}
+                    type="button"
+                    role="tab"
+                    aria-selected={navTab === navTabOption}
+                    onClick={() => setNavTab(navTabOption)}
+                    className={`flex-1 rounded-md px-2 py-1.5 text-xs font-medium capitalize transition-colors ${navTab === navTabOption ? 'bg-ivory text-ink shadow-sm' : 'text-text-secondary hover:text-text-primary'}`}
+                  >
+                    {navTabOption}
+                  </button>
+                ))}
+              </div>
+              <button type="button" onClick={() => { setSelected(null); setSelectedCaptionId(null); setSelectedOverlayId(null); setInspectorTab('media'); setInspectorOpen(true); setAddMenu(null); }} className="mt-3 flex w-full items-center gap-2 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-left text-sm font-medium text-text-primary">
                 <span className="text-accent-text">▦</span><span>Canvas</span>
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3 custom-scrollbar">
-              <div className="px-2 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">Frames</div>
-              <div className="space-y-1">
-                {timeline.tracks.filter((track) => track.kind === 'video').map((track, index) => {
-                  const frameClip = track.clips.find((clip) => playheadMs >= clip.startMs && playheadMs < clip.startMs + clip.durationMs) ?? track.clips[0];
-                  const asset = frameClip ? mediaById.get(frameClip.mediaAssetId) : null;
-                  return <div key={track.id} className="space-y-0.5">
-                    <button type="button" onClick={() => { setSelected({ trackId: track.id, clipId: frameClip?.id ?? null }); setSelectedCaptionId(null); setSelectedOverlayId(null); setInspectorFocus('media'); setInspectorTab(frameClip ? 'framing' : 'media'); setInspectorOpen(true); setAddMenu(null); }} className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.trackId === track.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}>
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border-subtle bg-hover text-[10px] text-accent-text">{index + 1}</span>
-                      <span className="font-medium">Frame {index + 1}</span>
-                    </button>
-                    <div className="ml-9 flex items-center gap-2 truncate px-2.5 py-1 text-[11px] text-text-muted">
-                      <span className="text-accent-text">{asset ? '▸' : '·'}</span>
-                      <span className="truncate">{asset?.name || 'Empty frame'}</span>
-                      {frameClip && <button type="button" onClick={() => deleteClip(track.id, frameClip.id)} className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-text-muted transition hover:bg-red-500/10 hover:text-red-300" aria-label={`Remove media from Frame ${index + 1}`} title="Remove media from frame">×</button>}
-                    </div>
-                  </div>;
-                })}
-              </div>
-              <div className="mt-5">
-                <div className="flex items-center justify-between px-2 pb-2">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">Audio</div>
-                  <button
-                    type="button"
-                    onClick={() => { setInspectorFocus('audio'); setInspectorTab('audio'); setInspectorOpen(true); setAddMenu(null); }}
-                    className="rounded px-1.5 py-0.5 text-[10px] text-accent-text transition hover:bg-accent/10"
-                  >
-                    Browse
-                  </button>
-                </div>
-                <div className="space-y-1">
-                  {timeline.tracks.filter((track) => track.kind === 'audio').flatMap((track) =>
-                    track.clips.map((clip) => (
-                      <button
-                        key={clip.id}
-                        type="button"
-                        onClick={() => {
-                          setSelected({ trackId: track.id, clipId: clip.id });
-                          setSelectedCaptionId(null);
-                          setSelectedOverlayId(null);
-                          setInspectorFocus('audio');
-                          setInspectorTab('audio');
-                          setInspectorOpen(true);
-                          setAddMenu(null);
-                          seek(clip.startMs);
-                        }}
-                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.clipId === clip.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}
-                      >
-                        <span className="text-accent-text" aria-hidden="true">♫</span>
-                        <span className="truncate">{clip.label || mediaById.get(clip.mediaAssetId)?.name || track.label}</span>
+              {navTab === 'frames' && (
+                <div className="space-y-1" role="tabpanel" aria-label="Frames">
+                  {videoFrameTracks.map((track, index) => {
+                    const frameClip = track.clips.find((clip) => playheadMs >= clip.startMs && playheadMs < clip.startMs + clip.durationMs) ?? track.clips[0];
+                    const asset = frameClip ? mediaById.get(frameClip.mediaAssetId) : null;
+                    return <div key={track.id} className="space-y-0.5">
+                      <button type="button" onClick={() => { setSelected({ trackId: track.id, clipId: frameClip?.id ?? null }); setSelectedCaptionId(null); setSelectedOverlayId(null); setInspectorFocus('media'); setInspectorTab(frameClip ? 'clip' : 'media'); setInspectorOpen(true); setAddMenu(null); }} className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.trackId === track.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}>
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border-subtle bg-hover text-[10px] text-accent-text">{index + 1}</span>
+                        <span className="font-medium">Frame {index + 1}</span>
+                        {!frameClip && <span className="ml-auto rounded bg-elevated px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-text-muted">Empty</span>}
                       </button>
-                    )),
-                  )}
-                  {!timeline.tracks.some((track) => track.kind === 'audio' && track.clips.length > 0) && (
-                    <div className="px-2.5 py-2 text-xs text-text-muted">No audio clips yet</div>
+                      <div className="ml-9 flex items-center gap-2 truncate px-2.5 py-1 text-[11px] text-text-muted">
+                        <span className="text-accent-text">{asset ? '▸' : '·'}</span>
+                        <span className="truncate">{asset?.name || 'No media assigned'}</span>
+                        {frameClip && <button type="button" onClick={() => deleteClip(track.id, frameClip.id)} className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-text-muted transition hover:bg-red-500/10 hover:text-red-300" aria-label={`Remove media from Frame ${index + 1}`} title="Remove media from frame">×</button>}
+                      </div>
+                    </div>;
+                  })}
+                  {videoFrameTracks.length === 0 && (
+                    <div className="px-2.5 py-2 text-xs text-text-muted">No frames yet — add media or pick a layout under the canvas to create one.</div>
                   )}
                 </div>
-              </div>
-              <div className="mt-5 px-2 pb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">Layers</div>
-              <div className="space-y-1">
-                {(timeline.textOverlays ?? []).map((overlay) => <div key={overlay.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected(null); setSelectedOverlayId(overlay.id); setSelectedCaptionId(null); setInspectorFocus('text'); setInspectorTab('text'); setInspectorOpen(true); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selectedOverlayId === overlay.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">T</span><span className="truncate">{overlay.text || 'Text layer'}</span></button><button type="button" onClick={() => removeOverlay(overlay.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label={`Delete ${overlay.text || 'text'} layer`} title="Delete layer">×</button></div>)}
-                {(timeline.captions ?? []).map((caption) => <div key={caption.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected(null); setSelectedCaptionId(caption.id); setSelectedOverlayId(null); setInspectorFocus('captions'); setInspectorTab('text'); setInspectorOpen(true); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selectedCaptionId === caption.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">CC</span><span className="truncate">{caption.text || 'Caption layer'}</span></button><button type="button" onClick={() => removeCaption(caption.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label="Delete caption layer" title="Delete layer">×</button></div>)}
-                {timeline.tracks.filter((track) => track.kind === 'overlay').flatMap((track) => track.clips.map((clip) => ({ track, clip }))).map(({ track, clip }) => <div key={clip.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected({ trackId: track.id, clipId: clip.id }); setInspectorTab('media'); setInspectorFocus('media'); setInspectorOpen(true); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.clipId === clip.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">▧</span><span className="truncate">{mediaById.get(clip.mediaAssetId)?.name || 'Media layer'}</span></button><button type="button" onClick={() => deleteClip(track.id, clip.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label="Delete media layer" title="Delete layer">×</button></div>)}
-                {(timeline.textOverlays?.length ?? 0) === 0 && (timeline.captions?.length ?? 0) === 0 && !timeline.tracks.some((track) => track.kind === 'overlay' && track.clips.length > 0) && <div className="px-2.5 py-2 text-xs text-text-muted">No layers yet</div>}
-              </div>
+              )}
+              {navTab === 'layers' && (
+                <div className="space-y-1" role="tabpanel" aria-label="Layers">
+                  {audioLayerItems.map(({ track, clip }) => (
+                    <button
+                      key={clip.id}
+                      type="button"
+                      onClick={() => {
+                        setSelected({ trackId: track.id, clipId: clip.id });
+                        setSelectedCaptionId(null);
+                        setSelectedOverlayId(null);
+                        setInspectorFocus('audio');
+                        setInspectorTab('audio');
+                        setInspectorOpen(true);
+                        setAddMenu(null);
+                        seek(clip.startMs);
+                      }}
+                      className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.clipId === clip.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}
+                    >
+                      <span className="text-accent-text" aria-hidden="true">♫</span>
+                      <span className="truncate">{clip.label || mediaById.get(clip.mediaAssetId)?.name || track.label}</span>
+                    </button>
+                  ))}
+                  {(timeline.textOverlays ?? []).map((overlay) => <div key={overlay.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected(null); setSelectedOverlayId(overlay.id); setSelectedCaptionId(null); setInspectorFocus('text'); setInspectorTab('text'); setInspectorOpen(true); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selectedOverlayId === overlay.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">T</span><span className="truncate">{overlay.text || 'Text layer'}</span></button><button type="button" onClick={() => removeOverlay(overlay.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label={`Delete ${overlay.text || 'text'} layer`} title="Delete layer">×</button></div>)}
+                  {(timeline.captions ?? []).map((caption) => <div key={caption.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected(null); setSelectedCaptionId(caption.id); setSelectedOverlayId(null); setInspectorFocus('captions'); setInspectorTab('captions'); setInspectorOpen(true); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selectedCaptionId === caption.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">CC</span><span className="truncate">{caption.text || 'Caption layer'}</span></button><button type="button" onClick={() => removeCaption(caption.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label="Delete caption layer" title="Delete layer">×</button></div>)}
+                  {timeline.tracks.filter((track) => track.kind === 'overlay').flatMap((track) => track.clips.map((clip) => ({ track, clip }))).map(({ track, clip }) => <div key={clip.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected({ trackId: track.id, clipId: clip.id }); setInspectorTab('media'); setInspectorFocus('media'); setInspectorOpen(true); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.clipId === clip.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">▧</span><span className="truncate">{mediaById.get(clip.mediaAssetId)?.name || 'Media layer'}</span></button><button type="button" onClick={() => deleteClip(track.id, clip.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label="Delete media layer" title="Delete layer">×</button></div>)}
+                  {audioLayerItems.length === 0 && (timeline.textOverlays?.length ?? 0) === 0 && (timeline.captions?.length ?? 0) === 0 && !timeline.tracks.some((track) => track.kind === 'overlay' && track.clips.length > 0) && <div className="px-2.5 py-2 text-xs text-text-muted">No layers yet — audio, text, captions, and image layers appear here.</div>}
+                </div>
+              )}
             </div>
           </aside>
         <div className="editor-workspace flex-1 min-w-0 flex flex-col min-h-0 overflow-y-auto custom-scrollbar">
@@ -1431,8 +1508,10 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
               <FramingLayoutBar
                 layout={timeline.framingLayout ?? 'solo'}
                 aspectRatio={timeline.aspectRatio}
+                framingPadding={framingPadding}
                 onApplyLayout={applyLayout}
                 onChangeAspectRatio={changeAspectRatio}
+                onSetPadding={setPadding}
                 onAddMedia={() => setAddMenu({ x: 0.5, y: 0.5 })}
                 onOpenInspector={() => setInspectorOpen(true)}
                 inspectorOpen={inspectorOpen}
@@ -1458,11 +1537,16 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
               inert={isCompactViewport && !inspectorOpen}
               onPointerUp={endTransformBatch}
             >
-              <div className="flex items-center justify-between px-3 py-2 border-b border-border-default lg:hidden">
-                <span className="text-sm font-medium">Inspector</span>
-                <button onClick={() => setInspectorOpen(false)} className="px-2 py-1 rounded border border-border-default text-xs">Close</button>
+              <div className="flex items-center gap-1 border-b border-border-default lg:hidden">
+                <ContextualToolRail
+                  orientation="horizontal"
+                  active={activeTool}
+                  onSelect={openTool}
+                />
+                <button onClick={() => setInspectorOpen(false)} className="mr-2 shrink-0 px-2 py-1 rounded border border-border-default text-xs">Close</button>
               </div>
               <InspectorTabs
+                hideTabBarOnDesktop
                 tab={inspectorTab}
                 focus={inspectorFocus}
                 onTabChange={(tab) => {
@@ -1470,6 +1554,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                   if (tab === 'media') setInspectorFocus('media');
                   if (tab === 'audio') setInspectorFocus('audio');
                   if (tab === 'text') setInspectorFocus('text');
+                  if (tab === 'captions') setInspectorFocus('captions');
                   if (tab === 'stickers') setInspectorFocus('stickers');
                 }}
                 onAddOverlayLayer={addOverlayLayer}
@@ -1496,7 +1581,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 onSetTransform={setTransform}
                 onResetTransform={resetTransform}
                 onAddAsset={addMediaToTrack}
-                onRemoveAsset={(assetId) => { void removeMediaAsset(assetId); }}
+                onRemoveAsset={requestRemoveMediaAsset}
                 onUploadFile={onUploadFile}
                 onAssignEmptyFrame={assignMediaToEmptyFrame}
                 selectedCaptionId={selectedCaptionId}
@@ -1521,6 +1606,20 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       </div>
       )}
 
+      <ConfirmDialog
+        isOpen={pendingMediaRemoval !== null}
+        title="Remove media from project?"
+        message={pendingMediaRemoval
+          ? `Remove “${pendingMediaRemoval.name}” from this project? The media is not deleted from your library.`
+          : ''}
+        confirmLabel="Remove media"
+        onConfirm={() => {
+          const target = pendingMediaRemoval;
+          setPendingMediaRemoval(null);
+          if (target) void removeMediaAsset(target.assetId);
+        }}
+        onCancel={() => setPendingMediaRemoval(null)}
+      />
     </div>
   );
 }

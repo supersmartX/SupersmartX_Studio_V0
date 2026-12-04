@@ -27,20 +27,22 @@ export function ShareIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
+/** Feather "video" — the standard video-camera glyph. */
 export function CameraIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+      <polygon strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" points="23 7 16 12 23 17 23 7" />
+      <rect strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" x="1" y="5" width="15" height="14" rx="2" ry="2" />
     </svg>
   );
 }
 
-/** Camera with a slash — the state must read as "off" at icon-only widths. */
+/** Feather "video-off" — camera state must read as "off" at icon-only widths. */
 export function CameraOffIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 3l18 18" />
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 16v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5.66 0H14a2 2 0 0 1 2 2v3.34l1 1L23 7v10" />
+      <line strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" x1="1" y1="1" x2="23" y2="23" />
     </svg>
   );
 }
@@ -136,19 +138,27 @@ export function DiscordIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
+/** Feather "mic" — the standard microphone glyph. */
 export function MicrophoneIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 10v2a7 7 0 0 1-14 0v-2" />
+      <line strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" x1="12" y1="19" x2="12" y2="23" />
+      <line strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" x1="8" y1="23" x2="16" y2="23" />
     </svg>
   );
 }
 
+/** Feather "mic-off" — muted state must read as "off" at icon-only widths. */
 export function MicrophoneOffIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
+      <line strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" x1="1" y1="1" x2="23" y2="23" />
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6" />
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23" />
+      <line strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" x1="12" y1="19" x2="12" y2="23" />
+      <line strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" x1="8" y1="23" x2="16" y2="23" />
     </svg>
   );
 }
@@ -273,6 +283,18 @@ export function ScreenShareIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+    </svg>
+  );
+}
+
+/** Feather "monitor" + filled inset — picture-in-picture, reads as Screen + Webcam. */
+export function ScreenWebcamIcon({ className = 'w-4 h-4' }: IconProps) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <rect strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" x="2" y="3" width="20" height="14" rx="2" ry="2" />
+      <line strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" x1="8" y1="21" x2="16" y2="21" />
+      <line strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" x1="12" y1="17" x2="12" y2="21" />
+      <rect x="13" y="10.5" width="6.5" height="4.5" rx="1" fill="currentColor" stroke="none" />
     </svg>
   );
 }

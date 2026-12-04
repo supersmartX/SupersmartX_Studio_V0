@@ -9,7 +9,7 @@ export const SEO_CONFIG = {
     name: 'SupersmartX',
     legalName: 'SupersmartX',
     url: 'https://studio.supersmartx.com',
-    logo: 'https://studio.supersmartx.com/brand/studio/logo/primary/studio-mark-approved-1024.png',
+    logo: 'https://studio.supersmartx.com/brand/studio/supersmartx_studio_favicon_app_icons/supersmartx-icon-512.png',
     description:
       'Creator Content Studio — Record once. Publish everywhere. A browser-based tool for creators, educators and teams.',
     sameAs: [] as string[], // Add verified profiles when available (LinkedIn, GitHub, Product Hunt)

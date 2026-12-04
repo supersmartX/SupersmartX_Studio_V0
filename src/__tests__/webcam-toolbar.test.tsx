@@ -20,15 +20,6 @@ function props(overrides: Partial<ToolbarProps> = {}): ToolbarProps & { onOverla
     onOverlayChange: vi.fn(),
     canvasAspect: 16 / 9,
     cameraAspect: 16 / 9,
-    isCameraOn: true,
-    onCameraToggle: vi.fn(),
-    videoDevices: [
-      { deviceId: 'cam-a', kind: 'videoinput', label: 'Built-in Camera', groupId: 'g', toJSON: () => {} } as MediaDeviceInfo,
-      { deviceId: 'cam-b', kind: 'videoinput', label: 'External Camera', groupId: 'g', toJSON: () => {} } as MediaDeviceInfo,
-    ],
-    selectedVideoDevice: 'cam-a',
-    onVideoDeviceChange: vi.fn(),
-    deviceChangeLocked: false,
     ...overrides,
   };
   return base as ToolbarProps & { onOverlayChange: MockFn };
@@ -98,20 +89,15 @@ describe('WebcamToolbar controls', () => {
     expect(patch.y).toBeGreaterThan(0.75);
   });
 
-  it('keeps camera capture and device selection with the Screen + Webcam controls', () => {
-    const p = renderToolbar();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Webcam camera device' }), {
-      target: { value: 'cam-b' },
-    });
-    expect(p.onVideoDeviceChange).toHaveBeenCalledWith('cam-b');
-    fireEvent.click(screen.getByRole('button', { name: 'Turn camera capture off' }));
-    expect(p.onCameraToggle).toHaveBeenCalledTimes(1);
+  it('leaves camera capture and device selection to the transport camera chip', () => {
+    // De-duplication contract: the recording bar's left-side Camera chip owns
+    // camera on/off and device selection in every mode. The tray must not
+    // render a second set of camera controls.
+    renderToolbar();
+    expect(screen.queryByRole('combobox', { name: 'Webcam camera device' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Turn camera capture off' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Turn camera capture on' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Hide webcam' })).toBeInTheDocument();
-  });
-
-  it('locks camera device switching while a take is live', () => {
-    renderToolbar({ deviceChangeLocked: true });
-    expect(screen.getByRole('combobox', { name: 'Webcam camera device' })).toBeDisabled();
   });
 });
 
@@ -207,8 +193,6 @@ describe('WebcamToolbar layout', () => {
     expect(screen.getByRole('button', { name: 'Use circular webcam shape' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Move webcam to bottom right' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Disable webcam mirroring' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Webcam camera device' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Turn camera capture off' })).toBeInTheDocument();
   });
 
   it('keeps the full labels when the tray is wide', () => {

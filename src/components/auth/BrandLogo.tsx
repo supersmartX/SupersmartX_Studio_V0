@@ -9,11 +9,12 @@ export function BrandLogo({ size = 'md' }: BrandLogoProps) {
   return (
     <div className="flex items-center gap-2">
       <Image
-        src="/brand/studio/logo/primary/studio-mark-approved-1024.png"
+        src="/brand/studio/supersmartx_studio_symbol_transparent.svg"
         alt="SupersmartX Studio"
         width={px}
         height={px}
         className="rounded"
+        unoptimized
         priority
       />
       <span className={`${size === 'sm' ? 'text-lg' : 'text-xl'} font-semibold tracking-tight text-text-primary`}>SupersmartX</span>

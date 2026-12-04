@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
 import { AuthModal } from '@/components/auth/AuthModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ArrowRightIcon, CameraIcon, ProjectsIcon } from '@/components/icons';
 import { getAllRecordings, type StoredRecording } from '@/lib/recording-store';
 import { VideoEditor } from '@/components/editor/VideoEditor';
@@ -54,6 +55,9 @@ type ProjectRecord = {
   exportRefs: ProjectExportRef[];
   mediaAssets?: ProjectMediaAsset[];
 };
+type PendingProjectAction =
+  | { kind: 'detach'; mediaAssetId: string }
+  | { kind: 'delete' };
 
 function formatDate(value: string | null | undefined) {
   if (!value) return 'Never';
@@ -102,6 +106,7 @@ export default function ProjectDetailPage() {
   const [mediaLoading, setMediaLoading] = useState(false);
   const [showAttachMedia, setShowAttachMedia] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [pendingAction, setPendingAction] = useState<PendingProjectAction | null>(null);
 
   const [loadingLocal, setLoadingLocal] = useState(false);
 
@@ -177,13 +182,14 @@ export default function ProjectDetailPage() {
 
   const detachMediaAsset = async (mediaAssetId: string) => {
     if (!project) return;
-    if (!window.confirm('Detach this asset from the project? The asset will remain in your library.')) return;
-    setError(null);
+    setSaving(true); setError(null);
     try {
       await api(`/api/projects/${project.id}/media-assets/${mediaAssetId}`, { method: 'DELETE' });
       await loadMediaAssets();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to detach asset');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -280,7 +286,6 @@ export default function ProjectDetailPage() {
 
   const remove = async () => {
     if (!project) return;
-    if (!window.confirm(`Delete "${project.name}"?`)) return;
     setSaving(true); setError(null);
     try {
       await api<{ ok: true }>(`/api/projects/${project.id}`, { method: 'DELETE' });
@@ -342,10 +347,13 @@ export default function ProjectDetailPage() {
           {error && <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300" role="alert">{error}</div>}
           {notice && <div className="rounded-xl border border-accent/25 bg-accent/10 px-4 py-3 text-sm text-accent-text" role="status">{notice}</div>}
           {loading && (
-            <div className="rounded-2xl border border-border-subtle bg-surface p-5 space-y-2" aria-hidden="true">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <div key={i} className="h-6 rounded-lg bg-hover animate-pulse" />
-              ))}
+            <div className="rounded-2xl border border-border-subtle bg-surface p-5 space-y-2" role="status" aria-live="polite">
+              <span className="sr-only">Loading project</span>
+              <div aria-hidden="true">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="h-6 rounded-lg bg-hover animate-pulse" />
+                ))}
+              </div>
             </div>
           )}
 
@@ -378,7 +386,7 @@ export default function ProjectDetailPage() {
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => void save()} disabled={saving} className="rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50 transition-colors">{saving ? 'Saving…' : 'Save project'}</button>
                   <button type="button" onClick={() => void duplicate()} disabled={saving} className="rounded-lg border border-border-default bg-elevated px-4 py-2.5 text-sm font-medium text-text-secondary hover:text-text-primary hover:border-border-strong hover:bg-overlay disabled:opacity-50 transition-colors">Duplicate</button>
-                  <button type="button" onClick={() => void remove()} disabled={saving} className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-50 transition-colors">Delete</button>
+                  <button type="button" onClick={() => setPendingAction({ kind: 'delete' })} disabled={saving} className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-50 transition-colors">Delete</button>
                 </div>
                 <div className="text-xs text-text-muted flex flex-wrap gap-x-4 gap-y-1">
                   <span>Created {formatDate(project.createdAt)}</span>
@@ -423,7 +431,7 @@ export default function ProjectDetailPage() {
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <a href={asset.signedUrl || '#'} target="_blank" rel="noreferrer" className={`text-xs px-2 py-1 rounded border border-border-subtle ${asset.signedUrl ? 'text-text-secondary hover:text-text-primary' : 'text-text-muted pointer-events-none'}`}>Open</a>
-                          <button type="button" onClick={() => void detachMediaAsset(asset.id)} className="text-xs px-2 py-1 rounded border border-red-500/30 text-red-300 hover:bg-red-500/10">Detach</button>
+                          <button type="button" disabled={saving} onClick={() => setPendingAction({ kind: 'detach', mediaAssetId: asset.id })} className="text-xs px-2 py-1 rounded border border-red-500/30 text-red-300 hover:bg-red-500/10 disabled:opacity-50">Detach</button>
                         </div>
                       </div>
                     ))}
@@ -527,7 +535,7 @@ export default function ProjectDetailPage() {
                         </div>
                         <div className="flex items-center gap-2 pt-1">
                           <button type="button" onClick={() => void openMediaAsset(asset)} className="flex-1 px-2 py-1.5 rounded-lg bg-accent/10 text-accent-text text-xs font-medium hover:bg-accent/20">Open</button>
-                          <button type="button" onClick={() => void detachMediaAsset(asset.id)} className="px-2 py-1.5 rounded-lg bg-red-500/10 text-red-300 text-xs font-medium hover:bg-red-500/20">Detach</button>
+                          <button type="button" disabled={saving} onClick={() => setPendingAction({ kind: 'detach', mediaAssetId: asset.id })} className="px-2 py-1.5 rounded-lg bg-red-500/10 text-red-300 text-xs font-medium hover:bg-red-500/20 disabled:opacity-50">Detach</button>
                         </div>
                       </div>
                     ))}
@@ -557,6 +565,24 @@ export default function ProjectDetailPage() {
           )}
         </div>
       </div>
+      <ConfirmDialog
+        isOpen={pendingAction !== null}
+        title={pendingAction?.kind === 'detach' ? 'Detach media asset?' : 'Delete project?'}
+        message={pendingAction?.kind === 'detach'
+          ? 'Detach this asset from the project? The asset will remain in your library.'
+          : project
+            ? `Delete “${project.name}”? This removes the project and its project references.`
+            : ''}
+        confirmLabel={pendingAction?.kind === 'detach' ? 'Detach asset' : 'Delete project'}
+        onConfirm={() => {
+          const action = pendingAction;
+          setPendingAction(null);
+          if (!action) return;
+          if (action.kind === 'detach') void detachMediaAsset(action.mediaAssetId);
+          else void remove();
+        }}
+        onCancel={() => setPendingAction(null)}
+      />
     </AppShell>
   );
 }

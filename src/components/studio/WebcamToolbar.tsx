@@ -11,8 +11,6 @@ import {
   type WebcamCorner,
 } from '@/lib/recording/webcam-overlay';
 import {
-  CameraIcon,
-  CameraOffIcon,
   CloseIcon,
   EyeIcon,
   EyeOffIcon,
@@ -29,13 +27,6 @@ interface WebcamToolbarProps {
   canvasAspect: number;
   /** Camera frame aspect (width/height), matching what the compositor uses. */
   cameraAspect: number;
-  isCameraOn: boolean;
-  onCameraToggle: () => void;
-  videoDevices: MediaDeviceInfo[];
-  selectedVideoDevice: string;
-  onVideoDeviceChange: (deviceId: string) => void;
-  /** Device switching re-acquires the stream — locked while a take is live. */
-  deviceChangeLocked: boolean;
   /**
    * Screen-share management actions (Change source / Stop sharing), shown
    * while idle only — they join the pill behind a divider so the tray's row
@@ -47,8 +38,8 @@ interface WebcamToolbarProps {
 }
 
 /**
- * Fitted width (px) below which the toolbar drops its text labels and shrinks
- * the device select, so it always stays ONE row instead of wrapping.
+ * Fitted width (px) below which the toolbar drops its text labels, so it
+ * always stays ONE row instead of wrapping.
  */
 const TOOLBAR_COMPACT_WIDTH_PX = 560;
 
@@ -95,20 +86,16 @@ export function ScreenShareActions({
 }
 
 /**
- * The Screen + Webcam controls live in the recording bar's capture-options
- * drop-up, alongside camera capture/device and screen-share actions.
+ * The Screen + Webcam overlay controls (visibility, size, shape, position,
+ * mirroring) plus screen-share management. Camera capture and device
+ * selection live in the recording bar's left-side Camera chip — this tray
+ * must not duplicate them.
  */
 export function WebcamToolbar({
   overlay,
   onOverlayChange,
   canvasAspect,
   cameraAspect,
-  isCameraOn,
-  onCameraToggle,
-  videoDevices,
-  selectedVideoDevice,
-  onVideoDeviceChange,
-  deviceChangeLocked,
   showShareActions = false,
   onChangeSource,
   onStopSharing,
@@ -239,39 +226,6 @@ export function WebcamToolbar({
             <FlipIcon className="h-4 w-4" />
           ) : (
             <span>Mirror</span>
-          )}
-        </button>
-
-        <select
-          aria-label="Webcam camera device"
-          title="Camera device"
-          value={overlay.deviceId || selectedVideoDevice}
-          onChange={(e) => onVideoDeviceChange(e.target.value)}
-          disabled={deviceChangeLocked || videoDevices.length === 0}
-          className={`ml-0.5 rounded-lg border border-border-default bg-elevated px-1.5 py-1.5 text-[11px] text-text-secondary transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40 ${
-            toolbarCompact ? 'w-[88px]' : 'max-w-[110px]'
-          }`}
-        >
-          {videoDevices.length === 0 && <option value="">No camera found</option>}
-          {videoDevices.map((device) => (
-            <option key={device.deviceId} value={device.deviceId}>
-              {device.label || `Camera ${device.deviceId.slice(0, 8)}`}
-            </option>
-          ))}
-        </select>
-
-        <button
-          type="button"
-          onClick={onCameraToggle}
-          aria-pressed={isCameraOn ? undefined : true}
-          aria-label={isCameraOn ? 'Turn camera capture off' : 'Turn camera capture on'}
-          title={isCameraOn ? 'Turn camera capture off' : 'Turn camera capture on'}
-          className={toolbarButton}
-        >
-          {isCameraOn ? (
-            <CameraIcon className="h-4 w-4" />
-          ) : (
-            <CameraOffIcon className="h-4 w-4 text-recording" />
           )}
         </button>
 

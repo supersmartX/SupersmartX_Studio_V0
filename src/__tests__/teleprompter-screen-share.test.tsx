@@ -8,6 +8,7 @@ const props = () => ({
   focusViewEnabled: false, onFocusViewToggle: vi.fn(),
   mirrorCamera: false, onMirrorCameraToggle: vi.fn(),
   countdownEnabled: true, onCountdownToggle: vi.fn(), onUpgradeClick: vi.fn(),
+  teleprompterEnabled: false, onTeleprompterEnabledChange: vi.fn(),
   script: 'Keep reading this script.', onScriptChange: vi.fn(),
   onClearScript: vi.fn(), wordCount: 4, progress: 10, onLoadInspiration: vi.fn(),
 });

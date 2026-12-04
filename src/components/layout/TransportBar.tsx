@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useCallback, useState, useEffect } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { RecordingState, CaptureSource } from '@/types';
 import { formatTime } from '@/utils/format';
 import {
@@ -15,7 +15,7 @@ import {
   PlayIcon,
   RecordIcon,
   RefreshIcon,
-  ScreenShareIcon,
+  ScreenWebcamIcon,
   StopIcon,
 } from '@/components/icons';
 import { DailyRecordingIndicator } from '@/components/studio/DailyRecordingIndicator';
@@ -35,6 +35,10 @@ interface TransportBarProps {
   canRecord: boolean;
   hasRecording: boolean;
   isMicMuted: boolean;
+  /** True when the microphone toggle may set the next recording's preference. */
+  micControlEnabled?: boolean;
+  /** Prevent changing mute state during a take with no live microphone track. */
+  micToggleDisabled?: boolean;
   elapsedSeconds: number;
   /**
    * UX-002: why Start is unavailable right now, already resolved from real
@@ -47,14 +51,8 @@ interface TransportBarProps {
   isCameraOn: boolean;
   captureSource: CaptureSource;
   onCaptureSourceChange: (source: CaptureSource) => void;
-  isScreenSharing: boolean;
   screenShareSupported: boolean;
-  screenShareSurface?: 'monitor' | 'window' | 'browser' | null;
-  /**
-   * True only while a live capture stream exists. Before permission is granted
-   * (or after a failure) the mic/camera chips are not live controls, so they
-   * must not claim "Camera on / Mic on" and must not pretend to toggle.
-   */
+  /** True only when the selected source currently has a live microphone track. */
   captureActive: boolean;
   onStart: () => void;
   onPause: () => void;
@@ -68,9 +66,9 @@ interface TransportBarProps {
    */
   onCancelCountdown?: () => void;
   /**
-   * Device lists come straight from the camera hook (enumerateDevices). Camera
-   * selection lives behind the camera chip in Camera mode; Screen + Webcam
-   * renders its camera controls in WebcamToolbar to avoid a duplicate.
+   * Device lists come straight from the camera hook (enumerateDevices).
+   * Selection lives behind the left-side camera chip in every mode; the
+   * WebcamToolbar tray carries only overlay controls, never camera controls.
    */
   videoDevices: MediaDeviceInfo[];
   audioDevices: MediaDeviceInfo[];
@@ -176,6 +174,7 @@ function DeviceChip({
   onToggle,
   disabled,
   inactive = false,
+  toggleDisabled = false,
   title,
   menu,
   menuBottom,
@@ -193,8 +192,10 @@ function DeviceChip({
   setOpenMenu: (m: DeviceMenu) => void;
   onToggle: () => void;
   disabled: boolean;
-  /** No live capture: the chip shows the off state and its toggle is inert. */
+  /** Prevents interaction when no microphone preference is available. */
   inactive?: boolean;
+  /** A mode can expose a mute preference before capture, then lock it mid-take. */
+  toggleDisabled?: boolean;
   title?: string;
   /** The device list, positioned relative to THIS chip (not the bar). */
   menu?: ReactNode;
@@ -216,7 +217,7 @@ function DeviceChip({
         aria-pressed={ariaPressed}
         aria-label={ariaLabel}
         title={title}
-        disabled={inactive}
+        disabled={inactive || toggleDisabled}
         className={`flex items-center gap-1.5 pl-2.5 pr-1.5 sm:pl-3 sm:pr-2 rounded-full transition-colors min-w-[44px] min-h-[44px] disabled:cursor-not-allowed ${
           isOff ? 'text-white' : inactive ? 'text-text-muted' : 'text-text-secondary hover:text-text-primary'
         }`}
@@ -319,10 +320,10 @@ export function TransportBar({
   isCameraOn,
   captureSource,
   onCaptureSourceChange,
-  isScreenSharing,
   screenShareSupported,
-  screenShareSurface = null,
   captureActive,
+  micControlEnabled = captureActive,
+  micToggleDisabled = false,
   elapsedSeconds,
   recordBlockerHint = null,
   onMicToggle,
@@ -443,59 +444,11 @@ export function TransportBar({
   // never happen while (or just before) a capture is in flight. The chevron
   // only reopens in an idle state.
   const devicePickUnavailable = !isIdle;
-  const captureModeLabel =
-    captureSource === 'camera' ? 'Camera' : captureSource === 'screen' ? 'Screen' : 'Screen + Cam';
-  const captureModes = [
-    {
-      source: 'camera',
-      label: 'Camera',
-      description: 'Record from your camera.',
-      icon: <CameraIcon className="h-4 w-4" />,
-      disabled: false,
-    },
-    {
-      source: 'screen',
-      label: 'Screen',
-      description: 'Capture a screen, window, or tab.',
-      icon: <ScreenShareIcon className="h-4 w-4" />,
-      disabled: !screenShareSupported,
-    },
-  ] as const;
-  const handleCaptureModeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const options = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'),
-    );
-    if (options.length === 0) return;
-
-    const currentIndex = options.findIndex((option) => option === event.currentTarget.ownerDocument.activeElement);
-    let nextIndex: number;
-    switch (event.key) {
-      case 'ArrowDown':
-      case 'ArrowRight':
-        nextIndex = (currentIndex + 1 + options.length) % options.length;
-        break;
-      case 'ArrowUp':
-      case 'ArrowLeft':
-        nextIndex = (currentIndex <= 0 ? options.length : currentIndex) - 1;
-        break;
-      case 'Home':
-        nextIndex = 0;
-        break;
-      case 'End':
-        nextIndex = options.length - 1;
-        break;
-      default:
-        return;
-    }
-
-    event.preventDefault();
-    const nextOption = options[nextIndex];
-    nextOption.focus();
-    const source = nextOption.dataset.captureSource;
-    if (source === 'camera' || source === 'screen') {
-      onCaptureSourceChange(source);
-    }
-  };
+  // Exactly two recording modes: Camera and Screen + Webcam. The right-side
+  // toggle switches between them directly — no dropdown, no second entry
+  // point. A legacy persisted 'screen' source reads as "not camera" and the
+  // toggle returns it to Camera.
+  const isScreenWebcamMode = captureSource !== 'camera';
 
   const micMenu = (
     <div className="w-[260px] max-w-full max-sm:w-full overflow-hidden rounded-xl border border-border-default bg-elevated shadow-2xl">
@@ -629,11 +582,25 @@ export function TransportBar({
                   ? isMicMuted
                     ? 'Unmute microphone'
                     : 'Mute microphone'
-                  : 'Mic off — not started'
+                  : micToggleDisabled
+                    ? 'Microphone not available in this recording'
+                    : micControlEnabled
+                      ? isMicMuted
+                        ? 'Unmute microphone for recording'
+                        : 'Mute microphone for recording'
+                      : 'Mic off — not started'
               }
-              ariaPressed={captureActive ? isMicMuted : undefined}
+              ariaPressed={micControlEnabled && !micToggleDisabled ? isMicMuted : undefined}
               stateLabel="On"
-              stateLabelOff={captureActive ? 'Muted' : 'Off'}
+              stateLabelOff={
+                captureActive || isMicMuted
+                  ? 'Muted'
+                  : micToggleDisabled
+                    ? 'Unavailable'
+                    : micControlEnabled
+                      ? 'Not started'
+                      : 'Off'
+              }
               isOff={!captureActive || isMicMuted}
               icon={
                 !captureActive || isMicMuted ? (
@@ -646,43 +613,14 @@ export function TransportBar({
               openMenu={openMenu}
               setOpenMenu={setDeviceMenu}
               onToggle={onMicToggle}
-              disabled={devicePickUnavailable || !captureActive}
-              inactive={!captureActive}
+              disabled={devicePickUnavailable || !micControlEnabled}
+              toggleDisabled={micToggleDisabled}
+              inactive={!micControlEnabled}
               menu={micMenu}
               menuBottom={deviceMenuBottom}
             />
 
-            {captureSource !== 'camera' && (
-              <div
-                className="inline-flex h-11 shrink-0 items-stretch overflow-hidden rounded-xl border border-accent/30 bg-accent/10 text-accent"
-                title={
-                  isScreenSharing
-                    ? `Screen sharing active${screenShareSurface ? ` (${screenShareSurface === 'monitor' ? 'Entire Screen' : screenShareSurface === 'window' ? 'Window' : 'Browser Tab'})` : ''}`
-                    : 'Screen sharing not started'
-                }
-              >
-                <span className="flex shrink-0 items-center justify-center gap-1.5 px-2.5 sm:px-3 text-sm font-medium">
-                  <ScreenShareIcon className="w-4 h-4" />
-                  {/* Long source names ("Entire Screen") are the widest thing in
-                      the chip row. Below 3xl they stay screen-reader-only so the
-                      mic and camera chips keep their slot instead of scrolling
-                      out of view on laptop widths. */}
-                  <span className="sr-only 3xl:not-sr-only">
-                    {isScreenSharing
-                      ? screenShareSurface === 'monitor'
-                        ? 'Entire Screen'
-                        : screenShareSurface === 'window'
-                          ? 'Window'
-                          : screenShareSurface === 'browser'
-                            ? 'Tab'
-                            : 'Sharing'
-                      : 'Screen'}
-                  </span>
-                </span>
-              </div>
-            )}
-            {captureSource === 'camera' && (
-              <DeviceChip
+            <DeviceChip
                 deviceName="Camera"
                 ariaLabel={
                   captureActive
@@ -711,7 +649,10 @@ export function TransportBar({
                 menu={cameraMenu}
                 menuBottom={deviceMenuBottom}
               />
-            )}
+
+            {/* No screen status chip: the mode toggle on the right already
+                identifies Screen + Webcam mode, and a second screen icon on
+                the left duplicated it while crowding the Record button. */}
           </div>
         )}
       </div>
@@ -848,124 +789,29 @@ export function TransportBar({
           fixed-centre Record button. */}
       <div className="min-w-0 flex items-center justify-end gap-1 col-start-3 row-start-1">
         {!hasRecording && (
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              onClick={() => setOpenMenu(openMenu === 'capture' ? null : 'capture')}
-              aria-haspopup="dialog"
-              aria-expanded={openMenu === 'capture'}
-              aria-label="Capture mode and settings"
-              title={`Capture mode: ${captureModeLabel}`}
-              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-border-default bg-elevated px-2.5 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary"
-            >
-              {captureSource === 'camera' ? (
-                <CameraIcon className="h-4 w-4" />
-              ) : (
-                <ScreenShareIcon className="h-4 w-4" />
-              )}
-              <span className="max-w-[4.5rem] truncate text-[11px] sm:max-w-[6rem]">{captureModeLabel}</span>
-              <ChevronDownIcon className={`h-3 w-3 transition-transform ${openMenu === 'capture' ? 'rotate-180' : ''}`} />
-            </button>
-
-            {openMenu === 'capture' && (
-              <div
-                role="dialog"
-                aria-label="Capture mode and settings"
-                className="absolute bottom-full right-0 z-30 mb-2 max-h-[min(70vh,32rem)] w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl border border-border-default bg-elevated p-3 shadow-2xl animate-popover-in"
-              >
-                {isIdle ? (
-                  <>
-                    <div
-                      className="flex w-full flex-col gap-1"
-                      role="radiogroup"
-                      aria-label="Capture source"
-                      onKeyDown={handleCaptureModeKeyDown}
-                    >
-                      {captureModes.map(({ source, label, description, icon, disabled }) => {
-                        const selected = source === 'camera' ? captureSource === 'camera' : captureSource !== 'camera';
-                        return (
-                          <button
-                            key={source}
-                            type="button"
-                            role="radio"
-                            aria-label={label}
-                            aria-checked={selected}
-                            aria-describedby={`capture-mode-${source}-description`}
-                            data-capture-source={source}
-                            tabIndex={selected || (!screenShareSupported && source === 'camera') ? 0 : -1}
-                            onClick={() => {
-                              if (source === 'screen' && captureSource !== 'camera') {
-                                setOpenMenu('capture');
-                                return;
-                              }
-                              onCaptureSourceChange(source);
-                              setOpenMenu(source === 'screen' ? 'capture' : null);
-                            }}
-                            disabled={disabled}
-                            className={`flex min-h-[56px] w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors ${
-                              selected
-                                ? 'border-accent/40 bg-accent/10 text-text-primary'
-                                : 'border-transparent text-text-secondary hover:border-border-default hover:bg-hover'
-                            } disabled:cursor-not-allowed disabled:opacity-40`}
-                            title={
-                              disabled
-                                ? 'Screen sharing is not supported in this browser'
-                                : description
-                            }
-                          >
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-elevated text-accent">
-                              {icon}
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-[13px] font-medium">{label}</span>
-                              <span
-                                id={`capture-mode-${source}-description`}
-                                className="mt-0.5 block text-[11px] leading-snug text-text-muted"
-                              >
-                                {description}
-                              </span>
-                            </span>
-                            <span
-                              aria-hidden="true"
-                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
-                                selected ? 'border-accent' : 'border-border-strong'
-                              }`}
-                            >
-                              {selected && <span className="h-2 w-2 rounded-full bg-accent" />}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {captureSource !== 'camera' && (
-                      <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-border-default px-3 py-2 text-text-secondary transition-colors hover:bg-hover has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-40">
-                        <input
-                          type="checkbox"
-                          aria-label="Include webcam"
-                          checked={captureSource === 'screen-camera'}
-                          disabled={!screenShareSupported}
-                          onChange={(event) =>
-                            onCaptureSourceChange(event.target.checked ? 'screen-camera' : 'screen')
-                          }
-                          className="h-4 w-4 shrink-0 accent-accent"
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[12px] font-medium text-text-primary">Include webcam</span>
-                          <span className="block text-[11px] leading-snug text-text-muted">
-                            Show a movable camera overlay while sharing.
-                          </span>
-                        </span>
-                      </label>
-                    )}
-                  </>
-                ) : (
-                  <p className="px-1 py-2 text-[12px] text-text-muted">
-                    Capture mode cannot be changed during a recording.
-                  </p>
-                )}
-              </div>
+          /* The single mode control: shows the CURRENT mode — Camera or
+             Screen + Webcam — with its own icon. Clicking switches to the
+             other mode; the accessible name states that action. */
+          <button
+            type="button"
+            onClick={() => onCaptureSourceChange(isScreenWebcamMode ? 'camera' : 'screen-camera')}
+            aria-pressed={isScreenWebcamMode}
+            aria-label={isScreenWebcamMode ? 'Switch to Camera mode' : 'Switch to Screen + Webcam mode'}
+            title={isScreenWebcamMode ? 'Switch to Camera' : 'Switch to Screen + Webcam'}
+            disabled={!isIdle || (!screenShareSupported && !isScreenWebcamMode)}
+            className={`flex min-h-[44px] items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              isScreenWebcamMode
+                ? 'border-accent/40 bg-accent/10 text-accent'
+                : 'border-border-default bg-elevated text-text-secondary hover:text-text-primary'
+            }`}
+          >
+            {isScreenWebcamMode ? (
+              <ScreenWebcamIcon className="h-4 w-4" />
+            ) : (
+              <CameraIcon className="h-4 w-4" />
             )}
-          </div>
+            <span className="max-w-[5.5rem] truncate">{isScreenWebcamMode ? 'Screen + Cam' : 'Camera'}</span>
+          </button>
         )}
         {dailyBudget && (
           <DailyRecordingIndicator

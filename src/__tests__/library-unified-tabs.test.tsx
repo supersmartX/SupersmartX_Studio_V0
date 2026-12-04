@@ -82,7 +82,12 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/components/auth/AuthModal', () => ({ AuthModal: () => null }));
 vi.mock('@/components/library/ProjectPickerModal', () => ({ ProjectPickerModal: () => null }));
 vi.mock('@/components/library/MediaAssetCard', () => ({
-  MediaAssetCard: ({ asset }: { asset: MediaAsset }) => <div data-testid={`asset-${asset.id}`}>{asset.name}</div>,
+  MediaAssetCard: ({ asset, onDelete }: { asset: MediaAsset; onDelete: (id: string) => void }) => (
+    <article data-testid={`asset-${asset.id}`}>
+      <div>{asset.name}</div>
+      <button type="button" onClick={() => onDelete(asset.id)}>Delete {asset.name}</button>
+    </article>
+  ),
 }));
 
 import { RecordingsPanel } from '@/components/studio/LibraryPanel';
@@ -251,5 +256,39 @@ describe('Library page — one tab row for everything', () => {
     expect(await screen.findByTestId('asset-asset-1')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('button', { name: /Preview video/i })).not.toBeInTheDocument());
     expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
+  });
+
+  it('uses roving arrow-key navigation for the library tabs', async () => {
+    render(<LibraryPage />);
+
+    const tabs = await screen.findAllByRole('tab');
+    expect(tabs[0]).toHaveAttribute('tabindex', '0');
+    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' });
+
+    expect(tabs[1]).toHaveFocus();
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+    expect(tabs[0]).toHaveAttribute('tabindex', '-1');
+  });
+
+  it('searches media assets and exposes a clear-search empty state', async () => {
+    render(<LibraryPage />);
+
+    expect(await screen.findByTestId('asset-asset-1')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search media assets' }), { target: { value: 'no-match' } });
+
+    expect(await screen.findByText('No media assets match “no-match”')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(await screen.findByTestId('asset-asset-1')).toBeInTheDocument();
+  });
+
+  it('confirms asset deletion in the shared accessible dialog', async () => {
+    render(<LibraryPage />);
+
+    expect(await screen.findByTestId('asset-asset-1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete clip.mp4' }));
+    expect(await screen.findByRole('alertdialog', { name: 'Delete media asset?' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete asset' }));
+
+    await waitFor(() => expect(screen.queryByTestId('asset-asset-1')).not.toBeInTheDocument());
   });
 });

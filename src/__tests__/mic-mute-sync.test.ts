@@ -103,6 +103,6 @@ describe('useMicMuteSync', () => {
       join(process.cwd(), 'src', 'components', 'layout', 'TransportBar.tsx'),
       'utf8',
     );
-    expect(transport).toContain('ariaPressed={captureActive ? isMicMuted : undefined}');
+    expect(transport).toContain('ariaPressed={micControlEnabled && !micToggleDisabled ? isMicMuted : undefined}');
   });
 });

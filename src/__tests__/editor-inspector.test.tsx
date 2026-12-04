@@ -76,19 +76,54 @@ describe('InspectorTabs audio workflow', () => {
     const onAddAsset = vi.fn();
     render(<InspectorTabs {...inspectorProps(onAddAsset)} />);
 
-    expect(screen.getByRole('button', { name: 'audio' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('tab', { name: 'audio' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('voiceover.webm')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add audio' }));
 
     expect(onAddAsset).toHaveBeenCalledWith(audioAsset, 'audio');
   });
+
+  it('supports arrow-key navigation between inspector tabs', () => {
+    const onTabChange = vi.fn();
+    render(<InspectorTabs {...inspectorProps(vi.fn(), { onTabChange })} />);
+
+    const audioTab = screen.getByRole('tab', { name: 'audio' });
+    fireEvent.keyDown(audioTab, { key: 'ArrowRight' });
+
+    // Tab order: media, captions, text, templates, background, audio, stickers, clip
+    expect(onTabChange).toHaveBeenCalledWith('stickers');
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'stickers' }));
+  });
 });
 
 describe('InspectorTabs tool availability', () => {
-  it('does not expose retired Templates or Motion sections', () => {
+  it('exposes Templates as a design-preset panel and keeps Motion retired', () => {
     render(<InspectorTabs {...inspectorProps(vi.fn())} />);
 
-    expect(screen.queryByRole('button', { name: 'templates' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'motion' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'templates' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'motion' })).not.toBeInTheDocument();
+  });
+
+  it('searches larger media bins without hiding unrelated editor controls', () => {
+    const media = Array.from({ length: 5 }, (_, index): MediaAssetWithUrl => ({
+      ...audioAsset,
+      id: `video-${index}`,
+      name: index === 4 ? 'final-cut.mp4' : `clip-${index}.mp4`,
+      type: 'video',
+      mimeType: 'video/mp4',
+    }));
+    const mediaById = new Map(media.map((asset) => [asset.id, asset]));
+    render(<InspectorTabs {...inspectorProps(vi.fn(), {
+      tab: 'media',
+      focus: 'media',
+      media,
+      mediaById,
+    })} />);
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search project media' }), { target: { value: 'final-cut' } });
+
+    expect(screen.getByText('final-cut.mp4')).toBeInTheDocument();
+    expect(screen.queryByText('clip-0.mp4')).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'clip' })).toBeInTheDocument();
   });
 });

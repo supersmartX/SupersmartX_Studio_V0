@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import type { ClipTransform, CompositionClip, CompositionTimeline } from '@/lib/project-compositions';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { hasMirroredAudioClip, type ClipTransform, type CompositionClip, type CompositionTimeline } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 import {
   computeDrawRect,
@@ -124,11 +124,11 @@ interface ElementDragState {
 function drawElementSelection(ctx: CanvasRenderingContext2D, b: OverlayBounds, w: number) {
   ctx.save();
   ctx.setLineDash([6, 5]);
-  ctx.strokeStyle = 'rgba(139,92,246,0.95)';
+  ctx.strokeStyle = 'rgba(192,133,82,0.95)';
   ctx.lineWidth = Math.max(1.5, w * 0.0025);
   ctx.strokeRect(b.x, b.y, b.width, b.height);
   ctx.setLineDash([]);
-  ctx.fillStyle = 'rgba(139,92,246,0.95)';
+  ctx.fillStyle = 'rgba(192,133,82,0.95)';
   const size = Math.max(8, w * 0.012);
   for (const [hx, hy] of [
     [b.x, b.y],
@@ -184,6 +184,8 @@ export function PreviewCompositor({
   const captionBoxesRef = useRef<ElementBoundsEntry[]>([]);
   const dragRef = useRef<CanvasDragState | null>(null);
   const elementDragRef = useRef<ElementDragState | null>(null);
+  const drawRef = useRef<() => void>(() => {});
+  const lastMediaNudgeRef = useRef(0);
   const [mediaRevision, setMediaRevision] = useState(0);
   const invalidateMedia = useCallback(() => setMediaRevision((revision) => revision + 1), []);
 
@@ -249,6 +251,8 @@ export function PreviewCompositor({
         v.setAttribute('data-preview-pool', id);
         const entry: PoolEntry = { kind: 'video', el: v, failed: false, ready: false };
         v.addEventListener('loadeddata', () => { entry.ready = true; invalidateMedia(); }, { once: true });
+        v.addEventListener('pause', invalidateMedia);
+        v.addEventListener('seeked', invalidateMedia);
         v.addEventListener('error', () => { entry.failed = true; invalidateMedia(); });
         v.src = asset.signedUrl;
         if (host) host.appendChild(v);
@@ -380,11 +384,11 @@ export function PreviewCompositor({
           el = img;
         } else {
           const v = entry.el as HTMLVideoElement;
+          v.volume = Math.min(1, Math.max(0, clip.volume ?? 1));
+          v.muted = track.muted || (clip.volume ?? 1) === 0 || hasMirroredAudioClip(tl, clip);
           // Sync: while playing, correct large drift; while paused, seek precisely.
           if (isPlaying) {
             v.playbackRate = Math.max(0.1, clip.speed || 1);
-            v.volume = Math.min(1, Math.max(0, clip.volume ?? 1));
-            v.muted = track.muted || (clip.volume ?? 1) === 0;
             if (v.paused) {
               try { v.currentTime = sourceSec; } catch { /* ignore */ }
               void v.play().catch(() => { /* autoplay rejection is fine while paused-seek covers it */ });
@@ -393,9 +397,24 @@ export function PreviewCompositor({
             }
           } else {
             if (!v.paused) v.pause();
-            if (Math.abs(v.currentTime - sourceSec) > 0.03) { try { v.currentTime = sourceSec; } catch { /* ignore */ } }
+            // While paused, tolerate small drift instead of re-seeking: every
+            // seek drops the decoded frame and flashes the background through.
+            if (Math.abs(v.currentTime - sourceSec) > 0.35) { try { v.currentTime = sourceSec; } catch { /* ignore */ } }
           }
-          if (v.readyState < 2) continue;
+          if (v.readyState < 2) {
+            // No decodable frame right now (mid-seek or still loading). The
+            // pool's seeked/loadeddata listeners schedule the repaint; nudge
+            // it here too when the element is not seeking (stalled data),
+            // throttled so a permanently stalled element cannot spin renders.
+            if (!v.seeking) {
+              const now = Date.now();
+              if (now - lastMediaNudgeRef.current > 500) {
+                lastMediaNudgeRef.current = now;
+                invalidateMedia();
+              }
+            }
+            continue;
+          }
           srcW = v.videoWidth || w;
           srcH = v.videoHeight || h;
           el = v;
@@ -420,11 +439,11 @@ export function PreviewCompositor({
         const isOverlay = track.kind === 'overlay';
         if (framingEnabled && latest.current.selectedClipId === clip.id) {
           ctx.save();
-          ctx.strokeStyle = 'rgba(139,92,246,0.95)';
+          ctx.strokeStyle = 'rgba(192,133,82,0.95)';
           ctx.lineWidth = Math.max(2, w * 0.003);
           ctx.strokeRect(r.boxX, r.boxY, r.boxW, r.boxH);
           const hs = Math.max(10, w * 0.016);
-          ctx.fillStyle = 'rgba(139,92,246,0.95)';
+          ctx.fillStyle = 'rgba(192,133,82,0.95)';
           ctx.fillRect(r.boxX + r.boxW - hs, r.boxY + r.boxH - hs, hs, hs);
           ctx.restore();
         }
@@ -475,12 +494,12 @@ export function PreviewCompositor({
         const isSelected = latest.current.selectedEmptyTrackId === slot.trackId;
         ctx.save();
         ctx.setLineDash([10, 7]);
-        ctx.strokeStyle = isSelected ? 'rgba(139,92,246,0.95)' : 'rgba(255,255,255,0.3)';
+        ctx.strokeStyle = isSelected ? 'rgba(192,133,82,0.95)' : 'rgba(255,255,255,0.3)';
         ctx.lineWidth = Math.max(2, w * 0.003);
         roundRect(ctx, r.boxX + 6, r.boxY + 6, Math.max(10, r.boxW - 12), Math.max(10, r.boxH - 12), 10);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = isSelected ? 'rgba(139,92,246,0.95)' : 'rgba(255,255,255,0.55)';
+        ctx.fillStyle = isSelected ? 'rgba(192,133,82,0.95)' : 'rgba(255,255,255,0.55)';
         ctx.font = `500 ${Math.max(12, Math.round(h * 0.028))}px Inter, system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -518,6 +537,7 @@ export function PreviewCompositor({
 
       ctx.restore();
     };
+    drawRef.current = draw;
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
   }, [
@@ -533,6 +553,13 @@ export function PreviewCompositor({
     framingPadding,
     mediaRevision,
   ]);
+
+  // A canvas resize (e.g. an aspect-ratio change) reallocates the bitmap and
+  // wipes it. Repaint synchronously in the same commit so the cleared frame
+  // never becomes visible; the rAF loop above only covers later updates.
+  useLayoutEffect(() => {
+    drawRef.current();
+  }, [internal.w, internal.h]);
 
   const toCanvasPx = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;

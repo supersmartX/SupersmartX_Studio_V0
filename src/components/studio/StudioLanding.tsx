@@ -1,0 +1,395 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useSession } from 'next-auth/react';
+import { AppShell } from '@/components/shell/AppShell';
+import { useShell } from '@/components/shell/ShellContext';
+import { listLocalProjects, saveLocalProject } from '@/lib/local-projects-store';
+import { getAllRecordings } from '@/lib/recording-store';
+import { mediaTypeOfFile, probeMediaDuration } from '@/lib/media-import';
+import { createDefaultTimeline } from '@/lib/project-compositions';
+import { CameraIcon, FilmIcon, LibraryIcon, ProjectsIcon, SparkleIcon } from '@/components/icons';
+
+interface ProjectSummary {
+  id: string;
+  name: string;
+  updatedAt: string;
+}
+
+interface RecordingSummary {
+  id: string;
+  name: string;
+  duration: number;
+  createdAt: string;
+}
+
+interface AssetSummary {
+  id: string;
+  name: string;
+  type: string;
+  createdAt: string;
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/**
+ * The Studio landing screen — the single creation entry point. Three actions
+ * (Record New, Import Video, Open Project) plus the lightest possible recents
+ * view. This is NOT a second dashboard: it links into the existing project,
+ * library, and recording systems instead of duplicating them.
+ */
+export function StudioLanding() {
+  const { status } = useSession();
+  const { setWorkspaceHeader } = useShell();
+  const isAuthenticated = status === 'authenticated';
+
+  const [cloudProjects, setCloudProjects] = useState<ProjectSummary[]>([]);
+  const [deviceProjects, setDeviceProjects] = useState<ProjectSummary[]>([]);
+  const [recordings, setRecordings] = useState<RecordingSummary[]>([]);
+  const [assets, setAssets] = useState<AssetSummary[]>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    setWorkspaceHeader({
+      title: 'Studio',
+      subtitle: 'Record, import, and edit in one workspace',
+      breadcrumbs: [{ label: 'Studio' }],
+    });
+    return () => { setWorkspaceHeader(null); };
+  }, [setWorkspaceHeader]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      // Device projects and local recordings are IndexedDB-backed: they work
+      // for guests and signed-in creators alike. Cloud lists load only when a
+      // session exists; a 401 just means "nothing to show here".
+      const localProjects = listLocalProjects()
+        .then((rows) => rows
+          .map(({ id, name, updatedAt }) => ({ id, name, updatedAt: updatedAt || '' }))
+          .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+          .slice(0, 4))
+        .catch(() => []);
+      const localRecordings = getAllRecordings()
+        .then((rows) => rows
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+          .slice(0, 4)
+          .map(({ id, name, duration, createdAt }) => ({ id, name, duration, createdAt })))
+        .catch(() => []);
+      const cloud = isAuthenticated
+        ? fetch('/api/projects?limit=4', { cache: 'no-store' })
+            .then((res) => (res.ok ? res.json() : { projects: [] }))
+            .then((body) => (Array.isArray(body.projects) ? body.projects.slice(0, 4) : []))
+            .catch(() => [])
+        : Promise.resolve([]);
+      const media = isAuthenticated
+        ? fetch('/api/media-assets', { cache: 'no-store' })
+            .then((res) => (res.ok ? res.json() : { assets: [] }))
+            .then((body) => (Array.isArray(body.assets) ? body.assets.slice(0, 4) : []))
+            .catch(() => [])
+        : Promise.resolve([]);
+
+      const [device, takes, projects, mediaAssets] = await Promise.all([localProjects, localRecordings, cloud, media]);
+      if (cancelled) return;
+      setDeviceProjects(device);
+      setRecordings(takes);
+      setCloudProjects(projects);
+      setAssets(mediaAssets);
+      setLoaded(true);
+    };
+    void load();
+    return () => { cancelled = true; };
+  }, [isAuthenticated]);
+
+  const recentProjects = useMemo(() => {
+    const merged = [
+      ...cloudProjects.map((project) => ({ ...project, source: 'cloud' as const })),
+      ...deviceProjects.map((project) => ({ ...project, source: 'device' as const })),
+    ];
+    return merged
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      .slice(0, 4);
+  }, [cloudProjects, deviceProjects]);
+
+  const openRecording = useCallback(() => { window.location.href = '/studio/record'; }, []);
+
+  // ── Direct import: pick a local file → project → editor ────────────────
+  // The editor already bootstraps a device project's media onto the timeline
+  // (the record-review handoff uses that path), and cloud uploads follow the
+  // same presign/PUT/complete/attach contract the editor uses. Free-plan
+  // presigns are rejected server-side (403), so those imports fall back to a
+  // device project — the editor opens it in guest mode regardless of session.
+  const router = useRouter();
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const openAsDeviceProject = useCallback(async (file: File, type: 'video' | 'image' | 'audio', durationSeconds: number | null) => {
+    const suffix = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const localId = `local-${suffix}`;
+    await saveLocalProject({
+      id: localId,
+      name: file.name.replace(/\.[^.]+$/, '') || 'Imported video',
+      timeline: createDefaultTimeline(),
+      media: [{
+        id: `local-media-${suffix}`,
+        name: file.name,
+        type,
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        durationSeconds,
+        blob: file,
+      }],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    router.push(`/studio/editor/${encodeURIComponent(localId)}`);
+  }, [router]);
+
+  const handleImportFile = useCallback(async (file: File) => {
+    setImportError(null);
+    const type = mediaTypeOfFile(file);
+    if (!type) {
+      setImportError(`Unsupported file: ${file.name}`);
+      return;
+    }
+    setImporting(true);
+    try {
+      const durationSeconds = await probeMediaDuration(file, type);
+
+      // Signed-in creators: a cloud project keeps the media with the project
+      // everywhere they sign in. Free plan presigns 403 → device project.
+      if (isAuthenticated) {
+        setImporting(true);
+        try {
+          const createRes = await fetch('/api/projects', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: file.name.replace(/\.[^.]+$/, '') || 'Imported video', kind: 'import', metadata: {} }),
+          });
+          const created = await createRes.json().catch(() => ({}));
+          const projectId: string | null = createRes.ok ? created?.project?.id ?? null : null;
+          if (projectId) {
+            const presignRes = await fetch('/api/media-assets/presign', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ fileName: file.name, contentType: file.type || 'application/octet-stream', sizeBytes: file.size }),
+            });
+            const presign = await presignRes.json().catch(() => ({}));
+            if (presignRes.ok && presign?.uploadUrl) {
+              const putRes = await fetch(presign.uploadUrl, {
+                method: 'PUT',
+                headers: { 'Content-Type': file.type || 'application/octet-stream' },
+                body: file,
+              });
+              if (!putRes.ok) throw new Error('Upload to storage failed');
+              const completeRes = await fetch('/api/media-assets/complete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  r2Key: String(presign.r2Key),
+                  name: file.name,
+                  mimeType: file.type || 'application/octet-stream',
+                  type,
+                  sizeBytes: file.size,
+                  durationSeconds,
+                  metadata: { source: 'studio-import' },
+                }),
+              });
+              const completed = await completeRes.json().catch(() => ({}));
+              if (!completeRes.ok || !completed?.asset?.id) throw new Error(completed?.error || 'Failed to register the uploaded file');
+              const attachRes = await fetch(`/api/projects/${encodeURIComponent(projectId)}/media-assets`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mediaAssetId: completed.asset.id }),
+              });
+              if (!attachRes.ok) throw new Error('Upload finished, but the file could not be attached to the project');
+              router.push(`/studio/editor/${encodeURIComponent(projectId)}`);
+              return;
+            }
+            // Presign refused (e.g. free plan) or failed — fall back to a
+            // device project below rather than dead-ending the creator.
+          }
+        } catch {
+          // Cloud path failed — the file is still here; keep it local.
+        }
+      }
+
+      await openAsDeviceProject(file, type, durationSeconds);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Import failed');
+    } finally {
+      setImporting(false);
+    }
+  }, [isAuthenticated, openAsDeviceProject, router]);
+
+  return (
+    <AppShell>
+      <div className="h-full overflow-y-auto custom-scrollbar">
+        <div className="mx-auto max-w-[1180px] space-y-8 px-4 py-6 pb-16 sm:px-6 sm:py-8 lg:px-8">
+          <header className="space-y-2">
+            <div className="inline-flex items-center gap-2 rounded-full border border-border-subtle bg-elevated px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">
+              <SparkleIcon className="w-3.5 h-3.5" />
+              Creator Workspace
+            </div>
+            <h1 className="text-3xl font-bold tracking-tight text-text-primary sm:text-4xl">Studio</h1>
+            <p className="max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-base">
+              Start a new recording, bring in footage, or pick up a project — record and edit live in the same workspace.
+            </p>
+          </header>
+
+          <input
+            ref={importInputRef}
+            type="file"
+            accept="video/*,audio/*,image/*"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (file) void handleImportFile(file);
+            }}
+          />
+
+          <section aria-label="Start creating" className="grid gap-4 sm:grid-cols-3">
+            <Link
+              href="/studio/record"
+              className="group flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface p-5 transition-all duration-150 hover:border-accent/40 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-muted text-accent transition-colors group-hover:bg-accent group-hover:text-white">
+                <CameraIcon className="h-5 w-5" />
+              </span>
+              <span className="text-[15px] font-semibold text-text-primary">Record New</span>
+              <span className="text-[13px] leading-relaxed text-text-secondary">Camera or screen + webcam with teleprompter</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              disabled={importing}
+              aria-label="Import Video — choose a file from this device"
+              className="group flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface p-5 text-left transition-all duration-150 hover:border-accent/40 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-wait disabled:opacity-70"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-muted text-accent transition-colors group-hover:bg-accent group-hover:text-white">
+                <FilmIcon className="h-5 w-5" />
+              </span>
+              <span className="text-[15px] font-semibold text-text-primary">{importing ? 'Importing…' : 'Import Video'}</span>
+              <span className="text-[13px] leading-relaxed text-text-secondary">
+                {importing
+                  ? 'Setting up your project — the editor opens next.'
+                  : 'Pick a file from this device and open it in the editor'}
+              </span>
+            </button>
+            <Link
+              href="/projects"
+              className="group flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface p-5 transition-all duration-150 hover:border-accent/40 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-muted text-accent transition-colors group-hover:bg-accent group-hover:text-white">
+                <ProjectsIcon className="h-5 w-5" />
+              </span>
+              <span className="text-[15px] font-semibold text-text-primary">Open Project</span>
+              <span className="text-[13px] leading-relaxed text-text-secondary">Continue where you left off</span>
+            </Link>
+          </section>
+
+          {importError && (
+            <p role="alert" className="text-[13px] text-error">{importError}</p>
+          )}
+
+          <section aria-label="Recent work" className="grid gap-6 lg:grid-cols-3">
+            {/* Recent projects — every project opens in the editor at
+                /studio/editor/{id}; device (IndexedDB) projects use the same
+                route in guest mode, so one list covers both storages. */}
+            <div className="rounded-2xl border border-border-subtle bg-surface p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-text-primary">Recent Projects</h2>
+                <Link href="/projects" className="text-xs text-text-muted hover:text-text-primary">View all</Link>
+              </div>
+              {recentProjects.length === 0 ? (
+                <p className="text-[13px] text-text-muted">{loaded ? 'No projects yet — start with Record New or Import Video.' : 'Loading…'}</p>
+              ) : (
+                <ul className="space-y-1">
+                  {recentProjects.map((project) => (
+                    <li key={project.id}>
+                      <Link
+                        href={`/studio/editor/${encodeURIComponent(project.id)}`}
+                        className="flex items-center gap-2 rounded-lg px-2 py-2 text-[13px] text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
+                      >
+                        <ProjectsIcon className="w-4 h-4 shrink-0 text-text-muted" />
+                        <span className="min-w-0 flex-1 truncate">{project.name || 'Untitled Project'}</span>
+                        <span className="shrink-0 text-[11px] text-text-muted">{project.updatedAt ? formatDate(project.updatedAt) : ''}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Recently recorded — takes live in the record workspace (its
+                sidebar owns the recordings panel and restore flow). */}
+            <div className="rounded-2xl border border-border-subtle bg-surface p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-text-primary">Recently Recorded</h2>
+                <button type="button" onClick={openRecording} className="text-xs text-text-muted hover:text-text-primary">Open recorder</button>
+              </div>
+              {recordings.length === 0 ? (
+                <p className="text-[13px] text-text-muted">{loaded ? 'No takes on this device yet.' : 'Loading…'}</p>
+              ) : (
+                <ul className="space-y-1">
+                  {recordings.map((take) => (
+                    <li key={take.id}>
+                      <button
+                        type="button"
+                        onClick={openRecording}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[13px] text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
+                      >
+                        <CameraIcon className="w-4 h-4 shrink-0 text-text-muted" />
+                        <span className="min-w-0 flex-1 truncate">{take.name || 'Untitled take'}</span>
+                        <span className="shrink-0 text-[11px] tabular-nums text-text-muted">{formatDuration(take.duration)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Recently imported — the Library owns uploads and media. */}
+            <div className="rounded-2xl border border-border-subtle bg-surface p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-text-primary">Recently Imported</h2>
+                <Link href="/library" className="text-xs text-text-muted hover:text-text-primary">Open library</Link>
+              </div>
+              {assets.length === 0 ? (
+                <p className="text-[13px] text-text-muted">{loaded ? 'Nothing imported yet — uploads land here.' : 'Loading…'}</p>
+              ) : (
+                <ul className="space-y-1">
+                  {assets.map((asset) => (
+                    <li key={asset.id}>
+                      <Link
+                        href="/library"
+                        className="flex items-center gap-2 rounded-lg px-2 py-2 text-[13px] text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
+                      >
+                        <LibraryIcon className="w-4 h-4 shrink-0 text-text-muted" />
+                        <span className="min-w-0 flex-1 truncate">{asset.name || 'Untitled media'}</span>
+                        <span className="shrink-0 text-[11px] capitalize text-text-muted">{asset.type}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    </AppShell>
+  );
+}

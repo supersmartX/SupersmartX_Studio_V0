@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
     // proxy-appended peer), matching the login limiter — a client-supplied
     // prefix entry would otherwise let callers pick their own rate-limit key.
     const ip = request.headers.get('x-forwarded-for')?.split(',').pop()?.trim() || 'unknown';
-    const { allowed, retryAfterMs } = await rateLimitDistributed(`reset:${ip}`, 5, 60_000);
+    const { allowed, retryAfterMs } = await rateLimitDistributed(`reset:${ip}`, 5, 60_000, 'closed');
     if (!allowed) {
       return NextResponse.json(
         { error: 'Too many requests. Please try again later.' },

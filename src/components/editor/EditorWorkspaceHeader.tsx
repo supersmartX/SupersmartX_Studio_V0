@@ -2,6 +2,7 @@
 
 import { createElement, useLayoutEffect, useMemo } from 'react';
 import { useShell } from '@/components/shell/ShellContext';
+import { WorkspaceModeSwitcher } from '@/components/shell/WorkspaceModeSwitcher';
 import { EditorToolbar, type EditorToolbarProps } from '@/components/editor/EditorToolbar';
 
 export interface EditorWorkspaceHeaderProps extends EditorToolbarProps {
@@ -46,19 +47,33 @@ export function EditorWorkspaceHeader({
     [canUndo, canRedo, onUndo, onRedo, canExport, exporting, onExport, onCancelExport],
   );
 
+  // Same project, two modes: the centred switcher jumps to the record
+  // workspace with this project linked, never re-creating or re-targeting it.
+  const modeSwitcher = useMemo(
+    () => (
+      <WorkspaceModeSwitcher
+        mode="edit"
+        recordHref={`/studio/record?project=${encodeURIComponent(projectId)}`}
+        editHref={`/studio/editor/${encodeURIComponent(projectId)}`}
+      />
+    ),
+    [projectId],
+  );
+
   useLayoutEffect(() => {
     setWorkspaceHeader({
       title,
       subtitle: isGuest ? 'On this device' : undefined,
-      breadcrumbs: [{ label: 'Projects', href: '/projects' }, { label: title }],
+      breadcrumbs: [{ label: 'Studio', href: '/studio' }, { label: title }],
       onTitleChange,
       titleEditLabel: 'Project name',
       saveStatus,
       actions: toolbar,
+      center: modeSwitcher,
     });
     // Signing in from the preview editor must come back to THIS project.
     setAuthCallbackUrl(projectId ? `/studio/editor/${projectId}` : '/projects');
-  }, [title, isGuest, saveStatus, onTitleChange, toolbar, projectId, setWorkspaceHeader, setAuthCallbackUrl]);
+  }, [title, isGuest, saveStatus, onTitleChange, toolbar, modeSwitcher, projectId, setWorkspaceHeader, setAuthCallbackUrl]);
 
   // Leave the shell clean when the editor unmounts so the next workspace does
   // not inherit this project's header.

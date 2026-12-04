@@ -52,6 +52,7 @@ export async function rateLimitDistributed(
   key: string,
   maxRequests: number,
   windowMs: number,
+  failureMode: 'open' | 'closed' = 'open',
 ): Promise<{ allowed: boolean; retryAfterMs: number }> {
   // Unit tests intentionally use the synchronous in-memory limiter; database
   // integration suites provide a real PostgreSQL schema explicitly.
@@ -81,9 +82,11 @@ export async function rateLimitDistributed(
       retryAfterMs: row.allowed ? 0 : Math.max(0, new Date(row.reset_at).getTime() - Date.now()),
     };
   } catch {
-    // Fail open to the existing local limiter only when the shared table is
-    // unavailable. This preserves availability while deployments roll out the
-    // migration; sensitive routes still retain their existing safeguards.
+    if (failureMode === 'closed') {
+      return { allowed: false, retryAfterMs: windowMs };
+    }
+    // Fail open to the local limiter by default to preserve availability;
+    // security-sensitive callers can opt into failing closed.
     return rateLimit(key, maxRequests, windowMs);
   }
 }

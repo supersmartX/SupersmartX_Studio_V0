@@ -9,6 +9,7 @@ import {
   createProjectForUser,
   duplicateProjectForUser,
   attachRecordingToProject,
+  updateProjectForUser,
   isValidRecordingR2Key,
 } from '@/lib/projects';
 
@@ -35,6 +36,23 @@ describeDb('project duplicate fidelity and recording attach validation', () => {
   afterEach(() => {
     resetDb();
     setMigrated(false);
+  });
+
+  it('updateProjectForUser merges PATCHed metadata instead of replacing it', async () => {
+    const user = await createUser(`meta-${Date.now()}@example.test`, 'Meta Test', 'x');
+    const project = await createProjectForUser(user.id, {
+      name: 'Original',
+      metadata: { creationMode: { mode: 'start-scratch' }, initialSettings: { aspectRatio: '9:16' } },
+    } as any);
+
+    // The studio review handoff PATCHes only initialSettings.
+    const updated = await updateProjectForUser(user.id, project.id, {
+      metadata: { initialSettings: { aspectRatio: '16:9', premiumVisualPresetId: 'clean-studio' } } as any,
+    });
+
+    expect(updated).not.toBeNull();
+    expect(updated!.metadata.creationMode).toEqual({ mode: 'start-scratch' });
+    expect(updated!.metadata.initialSettings).toEqual({ aspectRatio: '16:9', premiumVisualPresetId: 'clean-studio' });
   });
 
   it('duplicate copies the composition row (new id, same timeline, version reset)', async () => {

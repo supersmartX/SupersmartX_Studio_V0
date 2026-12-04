@@ -40,12 +40,17 @@
      #8D8D96 measures ≥4.5:1 on every background this token is used on. */
   --dt-text-muted:    #8D8D96;
 
-  --dt-accent:        #7C3AED;
-  --dt-accent-hover:  #8B5CF6;
-  --dt-accent-dark:   #6D28D9;
-  --dt-accent-muted:  rgba(124, 58, 237, 0.12);
+  /* Midnight & Copper: restrained copper accent on midnight charcoal. */
+  --dt-accent:        #C08552;
+  --dt-accent-hover:  #CE9462;
+  --dt-accent-dark:   #A96F3F;
+  --dt-accent-muted:  rgba(192, 133, 82, 0.14);
   /* Accent as TEXT (see @theme note below). */
-  --dt-accent-text:   #9575F9;
+  --dt-accent-text:   #D9A268;
+
+  /* Warm ivory active surface + ink text for segmented/active states. */
+  --dt-ivory:          #F3EDE3;
+  --dt-ink:            #201A14;
 
   --dt-input:         #1A1A1A;
 
@@ -57,7 +62,7 @@
   --dt-border-faint:    rgba(255, 255, 255, 0.06);
   --dt-ring-faint:      rgba(255, 255, 255, 0.08);
 
-  --dt-shadow-glow:            0 0 20px rgba(124, 58, 237, 0.3);
+  --dt-shadow-glow:            0 0 20px rgba(192, 133, 82, 0.28);
   --dt-shadow-glow-recording:  0 0 20px rgba(239, 68, 68, 0.3);
   --dt-shadow-canvas:          0 8px 32px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.04);
 }
@@ -79,12 +84,16 @@
   --dt-text-secondary:#52525B;
   --dt-text-muted:    #6E6E76;
 
-  --dt-accent:        #7C3AED;
-  --dt-accent-hover:  #6D28D9;
-  --dt-accent-dark:   #5B21B6;
-  --dt-accent-muted:  rgba(124, 58, 237, 0.1);
-  /* Darker violet keeps ≥4.5:1 on white/surface backgrounds. */
-  --dt-accent-text:   #6D28D9;
+  /* Midnight & Copper light surfaces: copper accent, warm ivory, dark ink. */
+  --dt-accent:        #B4713A;
+  --dt-accent-hover:  #9A5F2C;
+  --dt-accent-dark:   #7C4A1E;
+  --dt-accent-muted:  rgba(180, 113, 58, 0.12);
+  /* Darker copper keeps ≥4.5:1 on white/surface backgrounds. */
+  --dt-accent-text:   #8A5526;
+
+  --dt-ivory:          #F6F0E6;
+  --dt-ink:            #201A14;
 
   --dt-input:         #F1F1F3;
 
@@ -94,7 +103,7 @@
   --dt-border-faint:    rgba(0, 0, 0, 0.06);
   --dt-ring-faint:      rgba(0, 0, 0, 0.1);
 
-  --dt-shadow-glow:            0 0 20px rgba(124, 58, 237, 0.2);
+  --dt-shadow-glow:            0 0 20px rgba(180, 113, 58, 0.2);
   --dt-shadow-glow-recording:  0 0 20px rgba(239, 68, 68, 0.25);
   --dt-shadow-canvas:          0 8px 32px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.04);
 }
@@ -135,6 +144,10 @@
   --color-accent-dark:   var(--dt-accent-dark);
   --color-accent-muted:  var(--dt-accent-muted);
   --color-accent-text:   var(--dt-accent-text);
+
+  /* Warm ivory active surface + ink text (Midnight & Copper active states). */
+  --color-ivory:         var(--dt-ivory);
+  --color-ink:           var(--dt-ink);
 
   /* ── Color: Semantic ───────────────────────────────────────────────────── */
   --color-success:       #22C55E;

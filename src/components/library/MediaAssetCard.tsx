@@ -1,8 +1,11 @@
 'use client';
 
 import { useState } from 'react';
+import type { FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { MediaThumbnail } from './MediaThumbnail';
+import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import {
   formatBytes,
   formatDuration,
@@ -24,13 +27,30 @@ interface MediaAssetCardProps {
   onAddToProject: (asset: MediaAsset) => void;
   onAssetAttached: (assetId: string, project: AttachedProjectRef) => void;
   onError: (message: string) => void;
+  deleteDisabled?: boolean;
+  isDeleting?: boolean;
 }
 
-export function MediaAssetCard({ asset, attachedProjects, onOpen, onDelete, onAddToProject, onAssetAttached, onError }: MediaAssetCardProps) {
+export function MediaAssetCard({ asset, attachedProjects, onOpen, onDelete, onAddToProject, onAssetAttached, onError, deleteDisabled = false, isDeleting = false }: MediaAssetCardProps) {
   const router = useRouter();
   const [downloading, setDownloading] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [downloadNote, setDownloadNote] = useState<string | null>(null);
   const [creatingProject, setCreatingProject] = useState(false);
+  const [isProjectNameDialogOpen, setIsProjectNameDialogOpen] = useState(false);
+  const [projectName, setProjectName] = useState('');
+  const [projectNameError, setProjectNameError] = useState<string | null>(null);
+
+  const handleOpenAsset = async () => {
+    setOpening(true);
+    try {
+      await onOpen(asset);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed to open asset');
+    } finally {
+      setOpening(false);
+    }
+  };
 
   /**
    * `/api/download` only serves export IDs, so asset downloads use the asset's
@@ -62,16 +82,22 @@ export function MediaAssetCard({ asset, attachedProjects, onOpen, onDelete, onAd
   };
 
   /** Creates a fresh project, attaches the asset to it, then opens the editor. */
-  const handleUseInEditor = async () => {
-    const defaultName = stripFileExtension(asset.name) || asset.name;
-    const answer = window.prompt('Name for the new project:', defaultName);
-    if (answer === null) return;
-    const name = answer.trim();
+  const openProjectNameDialog = () => {
+    setProjectName(stripFileExtension(asset.name) || asset.name);
+    setProjectNameError(null);
+    setIsProjectNameDialogOpen(true);
+  };
+
+  const handleUseInEditor = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const name = projectName.trim();
     if (!name) {
-      onError('Project name is required');
+      setProjectNameError('Project name is required');
       return;
     }
+    if (creatingProject) return;
     setCreatingProject(true);
+    setProjectNameError(null);
     try {
       const res = await fetch('/api/projects', {
         method: 'POST',
@@ -92,6 +118,7 @@ export function MediaAssetCard({ asset, attachedProjects, onOpen, onDelete, onAd
       if (!attachRes.ok) throw new Error(attachBody.error || 'Project was created but the asset could not be attached');
 
       onAssetAttached(asset.id, { id: project.id, name: project.name || name });
+      setIsProjectNameDialogOpen(false);
       router.push(`/studio/editor/${project.id}`);
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Failed to create project from asset');
@@ -100,7 +127,7 @@ export function MediaAssetCard({ asset, attachedProjects, onOpen, onDelete, onAd
     }
   };
 
-  const busy = downloading || creatingProject;
+  const busy = downloading || opening || creatingProject;
 
   return (
     <article className="group rounded-2xl border border-border-subtle bg-surface overflow-hidden hover:border-accent/30 transition-colors">
@@ -131,15 +158,43 @@ export function MediaAssetCard({ asset, attachedProjects, onOpen, onDelete, onAd
             ))}
           </div>
         )}
-        {downloadNote && <div className="text-[11px] text-text-muted">{downloadNote}</div>}
+        {downloadNote && <div role="status" aria-live="polite" className="text-[11px] text-text-muted">{downloadNote}</div>}
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          <button onClick={() => void onOpen(asset)} className="flex-1 px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20">Open</button>
-          <button onClick={() => void handleDownload()} disabled={downloading} title="Downloads via a signed temporary URL" className="px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50">{downloading ? '…' : 'Download'}</button>
-          <button onClick={() => onAddToProject(asset)} disabled={busy} className="px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50">Add to project</button>
-          <button onClick={() => void handleUseInEditor()} disabled={busy} className="px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50">{creatingProject ? 'Opening…' : 'Use in editor'}</button>
-          <button onClick={() => void onDelete(asset.id)} className="px-3 py-1.5 rounded-lg bg-red-500/10 text-red-300 text-xs font-medium hover:bg-red-500/20">Delete</button>
+          <button type="button" onClick={() => void handleOpenAsset()} disabled={busy} aria-busy={opening} className="min-h-10 flex-1 px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">{opening ? 'Opening…' : 'Open'}</button>
+          <button type="button" onClick={() => void handleDownload()} disabled={busy} aria-busy={downloading} title="Downloads via a signed temporary URL" className="min-h-10 px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">{downloading ? 'Preparing…' : 'Download'}</button>
+          <button type="button" onClick={() => onAddToProject(asset)} disabled={busy} className="min-h-10 px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Add to project</button>
+          <button type="button" onClick={openProjectNameDialog} disabled={busy} className="min-h-10 px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Use in editor</button>
+          <button type="button" onClick={() => void onDelete(asset.id)} disabled={deleteDisabled || isDeleting || busy} aria-busy={isDeleting} className="min-h-10 px-3 py-1.5 rounded-lg bg-red-500/10 text-red-300 text-xs font-medium hover:bg-red-500/20 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">{isDeleting ? 'Deleting…' : 'Delete'}</button>
         </div>
       </div>
+      <Modal
+        isOpen={isProjectNameDialogOpen}
+        onClose={() => { if (!creatingProject) setIsProjectNameDialogOpen(false); }}
+        title="Create project from asset"
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={(event) => void handleUseInEditor(event)} className="space-y-4">
+          <p className="text-sm text-text-secondary">The asset will be attached to a new project and opened in the editor.</p>
+          <div>
+            <label htmlFor={`project-name-${asset.id}`} className="mb-1.5 block text-sm font-medium text-text-primary">Project name</label>
+            <input
+              id={`project-name-${asset.id}`}
+              data-modal-initial-focus
+              value={projectName}
+              onChange={(event) => { setProjectName(event.target.value); setProjectNameError(null); }}
+              maxLength={120}
+              aria-invalid={Boolean(projectNameError)}
+              aria-describedby={projectNameError ? `project-name-error-${asset.id}` : undefined}
+              className="w-full rounded-lg border border-border-default bg-elevated px-3 py-2.5 text-sm text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            />
+            {projectNameError && <p id={`project-name-error-${asset.id}`} role="alert" className="mt-1.5 text-xs text-error">{projectNameError}</p>}
+          </div>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button type="button" variant="secondary" onClick={() => setIsProjectNameDialogOpen(false)} disabled={creatingProject}>Cancel</Button>
+            <Button type="submit" disabled={creatingProject} aria-busy={creatingProject}>{creatingProject ? 'Creating…' : 'Create & open'}</Button>
+          </div>
+        </form>
+      </Modal>
     </article>
   );
 }

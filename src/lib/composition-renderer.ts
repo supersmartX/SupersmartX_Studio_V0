@@ -1,8 +1,8 @@
 'use client';
 
 import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, QUALITY_HIGH, QUALITY_MEDIUM, QUALITY_LOW, AudioBufferSource } from 'mediabunny';
+import { findMirroredVideoClip, hasMirroredAudioClip, getCompositionDurationMs } from './project-compositions';
 import type { CompositionTimeline, CompositionClip, CompositionCaption, TextOverlay } from './project-compositions';
-import { getCompositionDurationMs } from './project-compositions';
 import { DEFAULT_EXPORT_FPS, AAC_AUDIO_BITRATE } from '@/config/composition-presets';
 import { resolveClipCrop, FULL_SOURCE_CROP, type SourceCrop } from '@/lib/editor/framing';
 import { recordExportTelemetry } from '@/lib/export/export-telemetry';
@@ -637,6 +637,7 @@ async function mixAudioWithVideoBuffers(
     if (track.kind !== 'video' && track.kind !== 'audio') continue;
     for (const clip of track.clips) {
       throwIfAborted(signal);
+      if (track.kind === 'video' && hasMirroredAudioClip(timeline, clip)) continue;
       const asset = loaded.get(clip.mediaAssetId);
       if (!asset) continue;
       let buffer: AudioBuffer | null = null;
@@ -646,7 +647,8 @@ async function mixAudioWithVideoBuffers(
       const src = offline.createBufferSource();
       src.buffer = buffer;
       const gainNode = offline.createGain();
-      const clipGain = Math.max(0, Math.min(2, clip.volume));
+      const mirroredVideoClip = track.kind === 'audio' ? findMirroredVideoClip(timeline, clip) : null;
+      const clipGain = Math.max(0, Math.min(2, clip.volume * (mirroredVideoClip?.volume ?? 1)));
       gainNode.gain.value = clipGain * master;
       src.connect(gainNode).connect(offline.destination);
       const clipStartSec = clip.startMs / 1000;

@@ -287,7 +287,7 @@ describe('STATE 8 — the preview BOX is the platform frame', () => {
     // (measured 6.36:1 at 1600x900 and 11.25:1 at 1440x620). The shape now
     // comes from getPreviewBoxStyle, and the sizing classes are gone.
     const source = readFileSync(join(process.cwd(), 'src/components/layout/Canvas.tsx'), 'utf-8');
-    expect(source).toContain('getPreviewBoxStyle(activeRatio)');
+    expect(source).toMatch(/getPreviewBoxStyle\((activeRatio|canvasAspectRatio)\)/);
     expect(source).not.toMatch(/sm:h-full/);
     expect(source).not.toMatch(/max-w-5xl/);
   });

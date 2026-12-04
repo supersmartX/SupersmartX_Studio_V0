@@ -62,8 +62,10 @@ describe('FramingLayoutBar actions', () => {
       <FramingLayoutBar
         layout="solo"
         aspectRatio="16:9"
+        framingPadding={0.08}
         onApplyLayout={vi.fn()}
         onChangeAspectRatio={vi.fn()}
+        onSetPadding={vi.fn()}
         onAddMedia={onAddMedia}
         onOpenInspector={onOpenInspector}
         inspectorOpen={false}

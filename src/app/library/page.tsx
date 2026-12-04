@@ -1,13 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ChangeEvent, KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
 import { LibraryIcon, PlayIcon, PlusIcon } from '@/components/icons';
 import { MediaAssetCard } from '@/components/library/MediaAssetCard';
 import { ProjectPickerModal } from '@/components/library/ProjectPickerModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RecordingsPanel } from '@/components/studio/LibraryPanel';
+import { getNextRovingTabValue } from '@/lib/ui/roving-tabs';
 import {
   filterLibraryAssets,
   type AttachedProjectRef,
@@ -51,17 +54,21 @@ export default function LibraryPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
   const [tab, setTab] = useState<LibraryTab>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
   const [pickerAsset, setPickerAsset] = useState<MediaAsset | null>(null);
+  const [pendingDeleteAssetId, setPendingDeleteAssetId] = useState<string | null>(null);
+  const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
 
   /** Only associations confirmed by the server during this session — the list
    * endpoint does not expose existing project links, so nothing is fabricated. */
   const [attachedProjects, setAttachedProjects] = useState<Record<string, AttachedProjectRef[]>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const tabRefs = useRef<Partial<Record<LibraryTab, HTMLButtonElement>>>({});
 
   // Same plan source the Studio reads: the session carries the persisted plan,
   // which decides whether saved exports come from the cloud (Creator) or local.
@@ -88,7 +95,13 @@ export default function LibraryPage() {
   }, [status, loadAssets]);
 
   const assetFilter: LibraryFilter = tab === 'exports' ? 'all' : tab;
-  const filtered = useMemo(() => filterLibraryAssets(assets, assetFilter), [assets, assetFilter]);
+  const query = searchQuery.trim().toLocaleLowerCase();
+  const filtered = useMemo(
+    () => filterLibraryAssets(assets, assetFilter).filter((asset) =>
+      !query || `${asset.name} ${asset.mimeType} ${asset.type}`.toLocaleLowerCase().includes(query),
+    ),
+    [assets, assetFilter, query],
+  );
 
   const showMediaAssets = MEDIA_TYPE_TABS.includes(tab);
   const showRecordingsExports = RECORDINGS_TABS.includes(tab);
@@ -110,7 +123,7 @@ export default function LibraryPage() {
     fileInputRef.current?.click();
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -198,7 +211,9 @@ export default function LibraryPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this media asset? It will be removed from storage. Assets attached to projects must be detached first — deletion is refused while links exist.')) return;
+    if (deletingAssetId) return;
+    setDeletingAssetId(id);
+    setError(null);
     try {
       const res = await fetch(`/api/media-assets/${id}`, { method: 'DELETE' });
       const body = await res.json().catch(() => ({}));
@@ -206,6 +221,8 @@ export default function LibraryPage() {
       setAssets(prev => prev.filter(a => a.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete asset');
+    } finally {
+      setDeletingAssetId(null);
     }
   };
 
@@ -222,6 +239,17 @@ export default function LibraryPage() {
     }
   };
 
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, current: LibraryTab) => {
+    const values = LIBRARY_TABS.map((item) => item.value);
+    const next = getNextRovingTabValue(event.key, values, current);
+    if (!next) return;
+    event.preventDefault();
+    setTab(next);
+    tabRefs.current[next]?.focus();
+  };
+
+  const pendingDeleteAsset = assets.find((asset) => asset.id === pendingDeleteAssetId) ?? null;
+
   return (
     <AppShell>
       <LibraryWorkspaceHeader />
@@ -234,21 +262,41 @@ export default function LibraryPage() {
               {LIBRARY_TABS.map(t => (
                 <button
                   key={t.value}
+                  ref={(element) => { tabRefs.current[t.value] = element ?? undefined; }}
+                  type="button"
                   onClick={() => setTab(t.value)}
+                  onKeyDown={(event) => handleTabKeyDown(event, t.value)}
+                  id={`library-tab-${t.value}`}
+                  aria-controls="library-panel"
                   role="tab"
                   aria-selected={tab === t.value}
+                  tabIndex={tab === t.value ? 0 : -1}
                   className={`px-3 py-1.5 rounded-lg text-sm border transition-colors ${tab === t.value ? 'bg-accent/15 text-accent border-accent/30' : 'bg-elevated text-text-secondary border-border-subtle hover:text-text-primary'}`}
                 >
                   {t.label}
                 </button>
               ))}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              {showMediaAssets && status === 'authenticated' && (
+                <label className="w-full sm:w-56">
+                  <span className="sr-only">Search media assets</span>
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder="Search media assets"
+                    className="w-full rounded-xl border border-border-default bg-elevated px-3 py-2.5 text-sm text-text-primary placeholder:text-text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  />
+                </label>
+              )}
               <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileChange}
                 accept="video/*,image/*,audio/*,.mp4,.webm,.mov,.mkv,.jpg,.jpeg,.png,.gif,.webp,.svg,.avif,.mp3,.wav,.ogg,.m4a,.aac,.flac" />
               <button
+                type="button"
                 onClick={handleUploadClick}
                 disabled={uploading || status === 'unauthenticated'}
+                aria-busy={uploading}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-white text-sm font-medium disabled:opacity-50"
               >
                 <PlayIcon className="w-4 h-4" />
@@ -257,8 +305,9 @@ export default function LibraryPage() {
             </div>
           </div>
 
-          {uploadProgress && <div className="rounded-xl border border-accent/25 bg-accent/10 px-4 py-3 text-sm text-accent">{uploadProgress}</div>}
-          {error && <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
+          <div role="tabpanel" id="library-panel" aria-labelledby={`library-tab-${tab}`} tabIndex={0} className="space-y-5">
+          {uploadProgress && <div role="status" aria-live="polite" className="rounded-xl border border-accent/25 bg-accent/10 px-4 py-3 text-sm text-accent">{uploadProgress}</div>}
+          {error && <div role="alert" aria-live="assertive" className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
 
           {/* Original recordings + saved exports, flat under the same tabs.
               The panel owns loading, preview, rename and deletion — the page
@@ -291,8 +340,14 @@ export default function LibraryPage() {
                   <p className="text-sm text-text-muted mt-2 max-w-md mx-auto">Media assets are stored once in your account and reusable across projects without duplicating files. Sign in to upload — or start with device media in the editor.</p>
                 </div>
               ) : loading ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
-                  {Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-52 rounded-2xl border border-border-subtle bg-surface animate-pulse" />)}
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4" role="status" aria-live="polite" aria-label="Loading media assets">
+                  {Array.from({ length: 8 }).map((_, i) => <div key={i} aria-hidden="true" className="h-52 rounded-2xl border border-border-subtle bg-surface animate-pulse" />)}
+                </div>
+              ) : filtered.length === 0 && query ? (
+                <div className="rounded-2xl border border-dashed border-border-subtle bg-surface/60 p-10 text-center">
+                  <LibraryIcon className="w-10 h-10 text-text-muted mx-auto mb-3" />
+                  <div className="text-lg font-medium text-text-primary">No media assets match “{searchQuery.trim()}”</div>
+                  <button type="button" onClick={() => setSearchQuery('')} className="inline-flex mt-4 items-center gap-2 px-4 py-2 rounded-xl border border-border-default text-sm text-text-primary hover:bg-overlay focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Clear search</button>
                 </div>
               ) : filtered.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-border-subtle bg-surface/60 p-10 text-center">
@@ -311,7 +366,9 @@ export default function LibraryPage() {
                       asset={asset}
                       attachedProjects={attachedProjects[asset.id] ?? []}
                       onOpen={openAsset}
-                      onDelete={handleDelete}
+                      onDelete={setPendingDeleteAssetId}
+                      deleteDisabled={deletingAssetId !== null}
+                      isDeleting={deletingAssetId === asset.id}
                       onAddToProject={setPickerAsset}
                       onAssetAttached={handleAssetAttached}
                       onError={setError}
@@ -326,8 +383,24 @@ export default function LibraryPage() {
             <div className="font-medium text-text-secondary mb-1">Storage model</div>
             Assets are stored once in Cloudflare R2 under <code className="text-text-secondary">media/{'{userId}'}/...</code> and referenced by projects. Deleting an asset removes the R2 object only after all project links are detached — deletion is refused while links exist.
           </div>
+          </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={pendingDeleteAsset !== null}
+        title="Delete media asset?"
+        message={pendingDeleteAsset
+          ? `Delete “${pendingDeleteAsset.name}” from storage? Assets attached to projects must be detached first; deletion is refused while links exist.`
+          : ''}
+        confirmLabel="Delete asset"
+        onConfirm={() => {
+          const assetId = pendingDeleteAssetId;
+          setPendingDeleteAssetId(null);
+          if (assetId) void handleDelete(assetId);
+        }}
+        onCancel={() => setPendingDeleteAssetId(null)}
+      />
 
       <ProjectPickerModal
         isOpen={pickerAsset !== null}

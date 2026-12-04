@@ -13,6 +13,8 @@ interface CanvasProps {
   onFocusViewToggle: () => void;
   focusViewDisabled?: boolean;
   aspectRatio: AspectRatio;
+  /** Optional live preview shape, e.g. the native ratio of a shared screen. */
+  previewAspectRatio?: number;
   /** When provided, Canvas shows this recorded video instead of children (review mode) */
   reviewVideoUrl?: string;
   reviewAspectRatio?: AspectRatio;
@@ -53,6 +55,7 @@ export function Canvas({
   onFocusViewToggle,
   focusViewDisabled = false,
   aspectRatio,
+  previewAspectRatio,
   reviewVideoUrl,
   reviewAspectRatio,
   reviewVideoStyle,
@@ -64,6 +67,13 @@ export function Canvas({
 }: CanvasProps) {
   const activeRatio = reviewAspectRatio || aspectRatio;
   const isReview = !!reviewVideoUrl;
+  const canvasAspectRatio =
+    !isReview &&
+    typeof previewAspectRatio === 'number' &&
+    Number.isFinite(previewAspectRatio) &&
+    previewAspectRatio > 0
+    ? previewAspectRatio
+    : activeRatio;
 
   return (
     <div
@@ -87,7 +97,7 @@ export function Canvas({
            tokens require. */
         className="relative isolate bg-canvas rounded-xl overflow-hidden ring-1 ring-ring-faint"
         style={{
-          ...getPreviewBoxStyle(activeRatio),
+          ...getPreviewBoxStyle(canvasAspectRatio),
           boxShadow: 'var(--shadow-canvas)',
         }}
       >

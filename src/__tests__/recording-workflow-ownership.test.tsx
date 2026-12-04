@@ -672,7 +672,9 @@ describe('the studio page owns both transitions', () => {
 /* ----------------------------- test helpers ----------------------------- */
 
 function readStudioPageSource(): string {
-  return readSource('src/app/studio/page.tsx');
+  // The record workspace lives at /studio/record since Studio's landing
+  // screen took over the /studio route; the workflow under test is unchanged.
+  return readSource('src/app/studio/record/page.tsx');
 }
 
 function readSource(relativePath: string): string {

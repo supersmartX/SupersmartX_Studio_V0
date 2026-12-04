@@ -149,6 +149,51 @@ export interface CompositionTimeline {
   premiumVisual?: PremiumVisualConfig;
 }
 
+/**
+ * Mirrored-audio pairing pairs an audio-track clip with the video clip whose
+ * audio it plays. Pairing is by shared asset plus overlapping time range —
+ * NOT exact field equality: after any edit (trim, move, speed change) the two
+ * clips drift apart and exact matching would silently break the pairing,
+ * leaving the video element unmuted so the same audio played twice slightly
+ * offset (audible as echo/distortion).
+ */
+function clipOverlapMs(a: CompositionClip, b: CompositionClip): number {
+  return Math.min(a.startMs + a.durationMs, b.startMs + b.durationMs)
+    - Math.max(a.startMs, b.startMs);
+}
+
+export function findMirroredVideoClip(
+  timeline: CompositionTimeline,
+  audioClip: CompositionClip,
+): CompositionClip | null {
+  let best: CompositionClip | null = null;
+  let bestOverlap = 0;
+  for (const track of timeline.tracks) {
+    if (track.kind !== 'video') continue;
+    for (const clip of track.clips) {
+      if (clip.mediaAssetId !== audioClip.mediaAssetId) continue;
+      const overlap = clipOverlapMs(clip, audioClip);
+      if (overlap > bestOverlap) {
+        bestOverlap = overlap;
+        best = clip;
+      }
+    }
+  }
+  return best;
+}
+
+export function hasMirroredAudioClip(
+  timeline: CompositionTimeline,
+  videoClip: CompositionClip,
+): boolean {
+  return timeline.tracks.some((track) =>
+    track.kind === 'audio' && track.clips.some((clip) =>
+      clip.mediaAssetId === videoClip.mediaAssetId
+      && clipOverlapMs(clip, videoClip) > 0,
+    ),
+  );
+}
+
 export interface ProjectCompositionRecord {
   id: string;
   projectId: string;

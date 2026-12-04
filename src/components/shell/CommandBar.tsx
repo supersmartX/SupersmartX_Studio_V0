@@ -117,11 +117,11 @@ export function CommandBar() {
     const actionItems: CommandItem[] = [
       {
         id: 'action-new-recording',
-        label: 'New recording',
-        description: 'Open the recording studio',
-        href: '/studio',
+        label: 'Record new video',
+        description: 'Open the recording workspace',
+        href: '/studio/record',
         group: 'Actions',
-        keywords: ['record', 'camera', 'teleprompter', 'capture'],
+        keywords: ['record', 'studio', 'camera', 'teleprompter', 'capture'],
       },
       {
         id: 'action-settings',

@@ -4,7 +4,7 @@ export type ShellNavItem = {
   id: string;
   label: string;
   href: string;
-  icon: 'home' | 'record' | 'editor' | 'create' | 'projects' | 'library' | 'exports' | 'settings';
+  icon: 'home' | 'studio' | 'projects' | 'library' | 'exports' | 'settings';
   /** Match exact path or prefix. */
   match?: 'exact' | 'prefix';
   /** Show in primary rail section. */
@@ -27,20 +27,13 @@ export const SHELL_NAV_ITEMS: ShellNavItem[] = [
     status: 'live',
   },
   {
-    id: 'create',
-    label: 'Create',
-    href: '/create',
-    icon: 'create',
-    match: 'prefix',
-    section: 'primary',
-    status: 'live',
-  },
-  {
-    id: 'record',
-    label: 'Record',
+    // One creation destination: the Studio landing (/studio) with the record
+    // workspace at /studio/record and the editor at /studio/editor/*.
+    id: 'studio',
+    label: 'Studio',
     href: '/studio',
-    icon: 'record',
-    match: 'exact',
+    icon: 'studio',
+    match: 'prefix',
     section: 'primary',
     status: 'live',
   },

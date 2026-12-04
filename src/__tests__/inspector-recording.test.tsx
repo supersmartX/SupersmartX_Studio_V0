@@ -8,6 +8,7 @@ const props = () => ({
   focusViewEnabled: false, onFocusViewToggle: vi.fn(),
   mirrorCamera: false, onMirrorCameraToggle: vi.fn(),
   countdownEnabled: true, onCountdownToggle: vi.fn(), onUpgradeClick: vi.fn(),
+  teleprompterEnabled: false, onTeleprompterEnabledChange: vi.fn(),
   script: 'Keep reading this script.', onScriptChange: vi.fn(), onClearScript: vi.fn(),
   wordCount: 4, progress: 10, onLoadInspiration: vi.fn(), onClose: vi.fn(),
 });
@@ -64,5 +65,14 @@ describe('recording inspector', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Camera & Preview' }));
     expect(screen.getByRole('switch', { name: 'Show Focus View' })).toBeDisabled();
     expect(screen.getByText('Available only in Camera mode.')).toBeInTheDocument();
+  });
+
+  it('requires an explicit selection to show the teleprompter', () => {
+    const p = props();
+    render(<InspectorPanel {...p} inspectorContext="preparing" />);
+    const toggle = screen.getByRole('switch', { name: 'Show teleprompter' });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(p.onTeleprompterEnabledChange).toHaveBeenCalledWith(true);
   });
 });

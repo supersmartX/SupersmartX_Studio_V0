@@ -41,7 +41,6 @@ function renderBarProps(state: RecordingState) {
     onMicToggle: vi.fn(),
     captureSource: 'camera' as const,
     onCaptureSourceChange: vi.fn(),
-    isScreenSharing: false,
     screenShareSupported: true,
     onCameraToggle: vi.fn(),
     isCameraOn: true,

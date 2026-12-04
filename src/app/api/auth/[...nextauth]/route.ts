@@ -8,7 +8,7 @@ const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 async function rateLimitedPOST(request: NextRequest) {
   const forwarded = request.headers.get('x-forwarded-for');
   const ip = forwarded?.split(',').pop()?.trim() || '127.0.0.1';
-  const rl = await rateLimitDistributed(`login:${ip}`, LOGIN_RATE_LIMIT_MAX, LOGIN_RATE_LIMIT_WINDOW_MS);
+  const rl = await rateLimitDistributed(`login:${ip}`, LOGIN_RATE_LIMIT_MAX, LOGIN_RATE_LIMIT_WINDOW_MS, 'closed');
   if (!rl.allowed) {
     return NextResponse.json(
       { error: 'Too many login attempts. Please try again later.' },

@@ -115,12 +115,13 @@ flowchart TD
 - Header: workspace title, account controls (from shell).
 - Quick actions row: **Record**, **Import**, **New Project**, **Continue editing** — each a single tap to its entry point.
 - Recent projects: cards from real data (project name, updated date, thumbnail where available) → click opens project detail.
+- Render the recent-project list once; do not repeat it beside Recent activity.
 - Recent activity: latest recording / edit / export events.
 - Workspace status: storage used + plan usage (from `/api/user/stats`).
 - States: loading skeletons; signed-out state offering sign-in; empty states ("No projects yet — create one") that are honest, never masking auth errors.
 - Home is an entry point: no module management, no product marketing grid.
 
-**Current status:** [PARTIAL] — page is fully static (`home/page.tsx`, 136 lines, no fetch). Record quick action [PRESENT] (`:14-22`); Import [MISSING]; New Project [MISSING] (deferred to /create); Recent projects [MISSING] (`lastOpenedAt` is tracked by the API but never surfaced); Recent activity [MISSING]; Workspace status [MISSING] (`/api/user/stats` exists, unused here). Also: page has no auth gate and shows shell to anonymous users (G1 family).
+**Current status:** [PARTIAL] — Home shows one combined recent-project list for cloud and device projects, recent exports, workspace status, and direct Record/Create/Import/Projects actions. Create's Open Project action routes to `/projects`, where both account and device projects are available; Create no longer repeats the recent-project list.
 
 ---
 
@@ -128,17 +129,18 @@ flowchart TD
 
 **Wireframe requirements**
 
-- **Recording setup region:** source selection with four declared options — Camera, Screen, Camera+Screen, Teleprompter; camera device menu; microphone device menu; screen source selection ("Share your screen" card, Change source, Stop sharing); recording preferences (countdown, mirror, recording format).
+- **Recording setup region:** three distinct source choices — Camera, Screen, and Screen + Camera; camera and microphone device controls; browser-native screen, window, or tab picker; recording preferences (countdown, mirror, recording format). Teleprompter display is an explicit opt-in control, not a capture mode.
+- **Interactive device sharing:** out of scope. Studio supports browser-native webcam and screen/window/tab capture, with optional webcam overlay; it does not provide desktop mouse or keyboard control. Do not imply native control or future availability.
 - **Capture region:** full-bleed preview (composed canvas for Camera+Screen), transport controls Record / Pause / Resume / Stop, live timer, recovery-status line ("backed up in this browser", real states only).
-- **Review region:** playback with play/pause/seek/restart/sound; Retake; Delete (confirm); **Save to project**; **upload and recovery status** persisted in the tray (cloud-saved vs on-device vs upload-failed); **Open in Editor** offered as the post-save step.
+- **Review region:** playback with play/pause/seek/restart/sound; Retake returns to setup in the same capture mode and never auto-starts; Delete (confirm); **Save to project**; **upload and recovery status** persisted in the tray (cloud-saved vs on-device vs upload-failed); **Open in Editor** offered as the post-save step.
 - Project association must be reachable **without** a deep link: a project picker in review, pre-selecting `?project=` when present.
 - Mobile: recording controls remain accessible; preview occupies main screen.
 
 **Current status:** [PARTIAL]
 - Setup: source / camera / mic / screen-source / preferences all [PRESENT] (`TransportBar.tsx:576-624`, `useStudioCamera.ts`, `page.tsx:1080-1103, 1690-1715`).
-- Modes Camera / Screen / Camera+Screen [PRESENT] (`page.tsx:188-204`).
-- Teleprompter [PARTIAL]: fully functional (scroll, voice follow, Free 3-min/session cap, screen-share suppression, script-end auto-stop) but implemented as a script-presence **overlay**, not a 4th mode (`page.tsx:1918-1924`); teleprompter-only capture impossible.
-- Review playback [PRESENT] (`ReviewPlayer`), Retake [PRESENT] (`page.tsx:1479-1495`).
+- Modes Camera / Screen / Screen + Camera [PRESENT] (`TransportBar.tsx`).
+- Teleprompter [PARTIAL]: scroll, voice follow, Free 3-min/session cap, screen-share suppression, and script-end auto-stop are supported; the canvas overlay is shown only after the user enables **Show teleprompter**. Teleprompter-only capture is not a mode.
+- Review playback [PRESENT] (`ReviewPlayer`); Retake returns to setup and requires explicit Record to begin another take.
 - Save to project [PARTIAL] — real R2 upload + MediaAsset + ProjectRecording with r2Key (`page.tsx:234-325`) but URL-gated (no picker).
 - Upload status [PARTIAL] — real upload, surfaced only as a transient toast; review tray still says "Saved in this browser" after cloud upload (`page.tsx:2066`).
 - Recovery status [PARTIAL] — recovery sink end-to-end [PRESENT] but status line unmounts at review (`page.tsx:1932`).

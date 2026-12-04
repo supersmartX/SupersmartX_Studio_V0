@@ -100,74 +100,86 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
         <MenuIcon className="w-5 h-5" />
       </button>
 
-      {showBackButton && (
-        <button
-          onClick={handleBack}
-          className="p-2 -ml-1 rounded-lg text-text-secondary hover:text-text-primary hover:bg-hover transition-colors"
-          aria-label="Go back"
-          data-testid="workspace-header-back"
-        >
-          <ArrowLeftIcon className="w-5 h-5" />
-        </button>
-      )}
-
-      <div className="min-w-0 flex-1">
-        {visibleBreadcrumbs && visibleBreadcrumbs.length > 0 ? (
-          <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs mb-0.5">
-            {visibleBreadcrumbs.map((crumb, index) => (
-              <span key={index} className="flex items-center gap-1.5">
-                {index > 0 && <ChevronRightIcon className="w-3 h-3 text-text-muted" />}
-                {crumb.href ? (
-                  <Link
-                    href={crumb.href}
-                    className="text-text-muted hover:text-text-primary transition-colors truncate max-w-[150px]"
-                  >
-                    {crumb.label}
-                  </Link>
-                ) : (
-                  <span className="text-text-primary font-medium truncate max-w-[150px]">{crumb.label}</span>
-                )}
-              </span>
-            ))}
-          </nav>
-        ) : null}
-        <div className="flex items-center gap-2 min-w-0">
-          {title && (workspaceHeader?.onTitleChange ? (
-            <input
-              value={title}
-              onChange={(event) => workspaceHeader.onTitleChange?.(event.target.value)}
-              maxLength={120}
-              spellCheck={false}
-              aria-label={workspaceHeader.titleEditLabel ?? 'Project name'}
-              data-testid="workspace-title-input"
-              className="min-w-0 max-w-[min(48vw,360px)] truncate rounded-md border border-transparent bg-transparent px-1 py-0.5 text-[14px] font-semibold text-text-primary outline-none transition-colors hover:border-border-default focus:border-border-strong focus:bg-elevated"
-            />
-          ) : (
-            <h1 className="text-[14px] font-semibold text-text-primary truncate">{title}</h1>
-          ))}
-          {subtitle && (
-            <span className="hidden sm:inline text-xs text-text-muted truncate">{subtitle}</span>
-          )}
-          {saveStatus && (
-            // The status is the creator's only proof that work reached the
-            // device or the account, so it stays visible at every width: a
-            // compact dot on phones, the sentence from `sm` up.
-            <span
-              role="status"
-              aria-live="polite"
-              aria-label={`Save status: ${getSaveStatusLabel(saveStatus)}`}
-              title={getSaveStatusLabel(saveStatus)}
-              className={`ml-1.5 sm:ml-2 inline-flex shrink-0 items-center gap-1.5 px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-medium ${getSaveStatusColor(saveStatus)}`}
-              data-testid="workspace-save-status"
+      {/* Left / centre / right: the centre slot (workspace mode switcher)
+          stays visually centred no matter how wide the title or actions are. */}
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="min-w-0 flex-1 flex items-center gap-2">
+          {showBackButton && (
+            <button
+              onClick={handleBack}
+              className="p-2 -ml-1 shrink-0 rounded-lg text-text-secondary hover:text-text-primary hover:bg-hover transition-colors"
+              aria-label="Go back"
+              data-testid="workspace-header-back"
             >
-              <span
-                className={`w-1.5 h-1.5 rounded-full bg-current ${saveStatus === 'saving' ? 'animate-pulse' : ''}`}
-                aria-hidden="true"
-              />
-              <span className="hidden sm:inline">{getSaveStatusLabel(saveStatus)}</span>
-            </span>
+              <ArrowLeftIcon className="w-5 h-5" />
+            </button>
           )}
+
+          <div className="min-w-0">
+            {visibleBreadcrumbs && visibleBreadcrumbs.length > 0 ? (
+              <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs mb-0.5">
+                {visibleBreadcrumbs.map((crumb, index) => (
+                  <span key={index} className="flex items-center gap-1.5">
+                    {index > 0 && <ChevronRightIcon className="w-3 h-3 text-text-muted" />}
+                    {crumb.href ? (
+                      <Link
+                        href={crumb.href}
+                        className="text-text-muted hover:text-text-primary transition-colors truncate max-w-[150px]"
+                      >
+                        {crumb.label}
+                      </Link>
+                    ) : (
+                      <span className="text-text-primary font-medium truncate max-w-[150px]">{crumb.label}</span>
+                    )}
+                  </span>
+                ))}
+              </nav>
+            ) : null}
+            <div className="flex items-center gap-2 min-w-0">
+              {title && (workspaceHeader?.onTitleChange ? (
+                <input
+                  value={title}
+                  onChange={(event) => workspaceHeader.onTitleChange?.(event.target.value)}
+                  maxLength={120}
+                  spellCheck={false}
+                  aria-label={workspaceHeader.titleEditLabel ?? 'Project name'}
+                  data-testid="workspace-title-input"
+                  className="min-w-0 max-w-[min(48vw,360px)] truncate rounded-md border border-transparent bg-transparent px-1 py-0.5 text-[14px] font-semibold text-text-primary outline-none transition-colors hover:border-border-default focus:border-border-strong focus:bg-elevated"
+                />
+              ) : (
+                <h1 className="text-[14px] font-semibold text-text-primary truncate">{title}</h1>
+              ))}
+              {subtitle && (
+                <span className="hidden sm:inline text-xs text-text-muted truncate">{subtitle}</span>
+              )}
+              {saveStatus && (
+                // The status is the creator's only proof that work reached the
+                // device or the account, so it stays visible at every width: a
+                // compact dot on phones, the sentence from `sm` up.
+                <span
+                  role="status"
+                  aria-live="polite"
+                  aria-label={`Save status: ${getSaveStatusLabel(saveStatus)}`}
+                  title={getSaveStatusLabel(saveStatus)}
+                  className={`ml-1.5 sm:ml-2 inline-flex shrink-0 items-center gap-1.5 px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] font-medium ${getSaveStatusColor(saveStatus)}`}
+                  data-testid="workspace-save-status"
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full bg-current ${saveStatus === 'saving' ? 'animate-pulse' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span className="hidden sm:inline">{getSaveStatusLabel(saveStatus)}</span>
+                </span>
+              )}
+            </div>
+          </div>
         </div>
+
+        {workspaceHeader?.center && (
+          <div className="flex shrink-0 items-center justify-center" data-testid="workspace-header-center">
+            {workspaceHeader.center}
+          </div>
+        )}
       </div>
 
       <button

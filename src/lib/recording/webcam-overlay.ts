@@ -315,9 +315,9 @@ export function drawWebcamLayer(
 }
 
 /**
- * One composited frame: screen full-bleed, then the webcam overlay when it is
- * configured visible. Drawing the mirror by flipping AROUND the rect keeps the
- * mirrored preview identical to what MediaRecorder captures.
+ * One composited frame: the full screen fitted inside the canvas, then the
+ * webcam overlay when configured visible. Mirroring around the overlay rect
+ * keeps the preview identical to what MediaRecorder captures.
  */
 export function drawComposedFrame(
   ctx: CanvasRenderingContext2D,

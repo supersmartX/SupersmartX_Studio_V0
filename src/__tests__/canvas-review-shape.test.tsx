@@ -78,6 +78,47 @@ describe('Canvas review box shape per platform', () => {
     expect(ASPECT_RATIO_PRESETS['1:1'].cssClass).not.toBe(ASPECT_RATIO_PRESETS['4:5'].cssClass);
   });
 
+  it('uses the live shared-screen ratio without changing the configured output ratio', () => {
+    const { container } = render(
+      <Canvas
+        focusViewEnabled={false}
+        onFocusViewToggle={() => {}}
+        aspectRatio="9:16"
+        previewAspectRatio={16 / 10}
+      >
+        <div />
+      </Canvas>,
+    );
+    const box = Array.from(container.querySelectorAll<HTMLElement>('div')).find((el) => {
+      const s = el.style;
+      return s.aspectRatio !== '' || s.width !== '';
+    });
+    expect(box).toBeDefined();
+    expect(box!.style.aspectRatio).toBe(String(16 / 10));
+    expect(box!.style.width).toBe(`min(100cqw, ${100 * (16 / 10)}cqh)`);
+  });
+
+  it('does not replace the review frame shape with the live preview ratio', () => {
+    const { container } = render(
+      <Canvas
+        focusViewEnabled={false}
+        onFocusViewToggle={() => {}}
+        aspectRatio="16:9"
+        previewAspectRatio={16 / 10}
+        reviewVideoUrl="blob:review"
+        reviewAspectRatio="9:16"
+      >
+        <div />
+      </Canvas>,
+    );
+    const box = Array.from(container.querySelectorAll<HTMLElement>('div')).find((el) => {
+      const s = el.style;
+      return s.aspectRatio !== '' || s.width !== '';
+    });
+    const expected = ASPECT_RATIO_PRESETS['9:16'];
+    expect(box!.style.aspectRatio).toBe(`${expected.width} / ${expected.height}`);
+  });
+
   it('applies the shared-geometry crop style to the review video', () => {
     const { container } = render(
       <Canvas

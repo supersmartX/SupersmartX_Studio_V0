@@ -9,6 +9,7 @@ import { PLATFORM_PRESETS } from '@/constants';
 import { isActiveJobStatus, isTerminalJobStatus } from '@/lib/export/job-transitions';
 import type { ExportJobStatus } from '@/types/db';
 import { ExportsWorkspaceHeader } from '@/components/exports/ExportsWorkspaceHeader';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,6 +47,7 @@ type ExportJobItem = {
 };
 
 type FilterTab = 'all' | 'processing' | 'completed' | 'failed' | 'cancelled';
+type PendingExportAction = { kind: 'delete' | 'cancel'; id: string };
 
 const FILTER_TABS: { id: FilterTab; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -118,8 +120,10 @@ export default function ExportsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<{ id: string; kind: 'download' | 'delete' | 'cancel' } | null>(null);
   const [tab, setTab] = useState<FilterTab>('all');
   const [now, setNow] = useState(() => Date.now());
+  const [pendingAction, setPendingAction] = useState<PendingExportAction | null>(null);
 
   const loadExports = useCallback(async (): Promise<boolean> => {
     try {
@@ -241,6 +245,7 @@ export default function ExportsPage() {
 
   const download = async (id: string) => {
     setBusyId(id);
+    setBusyAction({ id, kind: 'download' });
     setError(null);
     try {
       const res = await fetch(`/api/download?exportId=${encodeURIComponent(id)}`, { cache: 'no-store' });
@@ -252,12 +257,13 @@ export default function ExportsPage() {
       setError(e instanceof Error ? e.message : 'Download failed');
     } finally {
       setBusyId(null);
+      setBusyAction(null);
     }
   };
 
   const remove = async (id: string) => {
-    if (!confirm('Delete this export record? This may remove the stored file.')) return;
     setBusyId(id);
+    setBusyAction({ id, kind: 'delete' });
     setError(null);
     try {
       const res = await fetch(`/api/exports/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -268,14 +274,15 @@ export default function ExportsPage() {
       setError(e instanceof Error ? e.message : 'Delete failed');
     } finally {
       setBusyId(null);
+      setBusyAction(null);
     }
   };
 
   // Owner-scoped cancel: the server rejects illegal transitions (e.g. a job
   // that already completed server-side between render and click).
   const cancelJob = async (id: string) => {
-    if (!confirm('Cancel this export? The partially encoded output is discarded.')) return;
     setBusyId(id);
+    setBusyAction({ id, kind: 'cancel' });
     setError(null);
     try {
       const res = await fetch(`/api/export-jobs/${encodeURIComponent(id)}`, {
@@ -290,6 +297,7 @@ export default function ExportsPage() {
       setError(e instanceof Error ? e.message : 'Cancel failed');
     } finally {
       setBusyId(null);
+      setBusyAction(null);
     }
   };
 
@@ -325,15 +333,16 @@ export default function ExportsPage() {
       <div className="h-full overflow-y-auto custom-scrollbar">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
 
-          {error && <div className="rounded-button border border-red-500/20 bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</div>}
+          {error && <div role="alert" aria-live="assertive" className="rounded-button border border-red-500/20 bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</div>}
 
           {status === 'authenticated' && !loading && (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Filter exports">
               {FILTER_TABS.map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
+                  aria-pressed={tab === t.id}
                   className={`px-3 py-1.5 rounded-button border text-sm transition-colors ${
                     tab === t.id
                       ? 'border-accent bg-accent/10 text-accent font-medium'
@@ -358,7 +367,7 @@ export default function ExportsPage() {
               </div>
             </div>
           ) : loading ? (
-            <div className="rounded-card border border-border-subtle bg-surface-raised p-8 text-sm text-text-muted">Loading exports…</div>
+            <div className="rounded-card border border-border-subtle bg-surface-raised p-8 text-sm text-text-muted" role="status" aria-live="polite">Loading exports…</div>
           ) : nothingAtAll && tab === 'all' ? (
             <div className="rounded-card border border-dashed border-border-default bg-surface-raised p-10 text-center">
               <ExportsIcon className="w-8 h-8 text-text-muted mx-auto mb-3" />
@@ -385,7 +394,7 @@ export default function ExportsPage() {
                     </div>
                   ) : (
                     <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
+                      <table className="w-full text-sm" aria-label="Export jobs">
                         <thead className="bg-hover text-text-muted">
                           <tr>
                             <th className="text-left font-medium px-4 py-3">Platform</th>
@@ -425,7 +434,14 @@ export default function ExportsPage() {
                                     <span className="text-xs text-text-muted">—</span>
                                   ) : (
                                     <div className="flex items-center gap-2 min-w-[140px]">
-                                      <div className="flex-1 h-1.5 rounded-full bg-hover overflow-hidden">
+                                      <div
+                                        className="flex-1 h-1.5 rounded-full bg-hover overflow-hidden"
+                                        role="progressbar"
+                                        aria-label={`Export progress for ${platformLabel(job.config.platformId)}`}
+                                        aria-valuemin={0}
+                                        aria-valuemax={100}
+                                        aria-valuenow={Math.max(0, Math.min(100, Math.round(job.progress)))}
+                                      >
                                         <div className="h-full bg-accent rounded-full transition-[width] duration-500" style={{ width: `${Math.max(0, Math.min(100, job.progress))}%` }} />
                                       </div>
                                       <span className="text-xs text-text-secondary tabular-nums w-9 text-right">{Math.round(job.progress)}%</span>
@@ -453,11 +469,12 @@ export default function ExportsPage() {
                                     {cancellable && (
                                       <button
                                         type="button"
-                                        onClick={() => void cancelJob(job.id)}
-                                        disabled={busyId === job.id}
+                                        onClick={() => setPendingAction({ kind: 'cancel', id: job.id })}
+                                        disabled={busyId !== null}
+                                        aria-busy={busyAction?.id === job.id && busyAction.kind === 'cancel'}
                                         className="px-2.5 py-1.5 rounded-button border border-red-500/20 text-red-300 text-xs hover:bg-red-500/10 disabled:opacity-50"
                                       >
-                                        Cancel
+                                        {busyAction?.id === job.id && busyAction.kind === 'cancel' ? 'Cancelling…' : 'Cancel'}
                                       </button>
                                     )}
                                   </div>
@@ -483,7 +500,7 @@ export default function ExportsPage() {
                       <h2 className="text-sm font-semibold text-text-primary">Completed</h2>
                     </div>
                     <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
+                      <table className="w-full text-sm" aria-label="Completed exports">
                         <thead className="bg-hover text-text-muted">
                           <tr>
                             <th className="text-left font-medium px-4 py-3">Export</th>
@@ -527,8 +544,8 @@ export default function ExportsPage() {
                               <td className="px-4 py-3 text-text-secondary whitespace-nowrap">{formatDate(exp.createdAt)}</td>
                               <td className="px-4 py-3">
                                 <div className="flex items-center justify-end gap-2">
-                                  <button type="button" onClick={() => void download(exp.id)} disabled={busyId === exp.id} className="px-2.5 py-1.5 rounded-button border border-border-default bg-surface-base text-xs hover:bg-surface-overlay disabled:opacity-50">Download</button>
-                                  <button type="button" onClick={() => void remove(exp.id)} disabled={busyId === exp.id} className="px-2.5 py-1.5 rounded-button border border-red-500/20 text-red-300 text-xs hover:bg-red-500/10 disabled:opacity-50">Delete</button>
+                                  <button type="button" onClick={() => void download(exp.id)} disabled={busyId !== null} aria-busy={busyAction?.id === exp.id && busyAction.kind === 'download'} className="px-2.5 py-1.5 rounded-button border border-border-default bg-surface-base text-xs hover:bg-surface-overlay disabled:opacity-50">{busyAction?.id === exp.id && busyAction.kind === 'download' ? 'Preparing…' : 'Download'}</button>
+                                  <button type="button" onClick={() => setPendingAction({ kind: 'delete', id: exp.id })} disabled={busyId !== null} aria-busy={busyAction?.id === exp.id && busyAction.kind === 'delete'} className="px-2.5 py-1.5 rounded-button border border-red-500/20 text-red-300 text-xs hover:bg-red-500/10 disabled:opacity-50">{busyAction?.id === exp.id && busyAction.kind === 'delete' ? 'Deleting…' : 'Delete'}</button>
                                 </div>
                               </td>
                             </tr>
@@ -543,6 +560,24 @@ export default function ExportsPage() {
           )}
         </div>
       </div>
+      <ConfirmDialog
+        isOpen={pendingAction !== null}
+        title={pendingAction?.kind === 'cancel' ? 'Cancel export?' : 'Delete export?'}
+        message={pendingAction?.kind === 'cancel'
+          ? 'Cancel this export? The partially encoded output is discarded.'
+          : pendingAction
+            ? 'Delete this export record? This may remove the stored file.'
+            : ''}
+        confirmLabel={pendingAction?.kind === 'cancel' ? 'Cancel export' : 'Delete export'}
+        onConfirm={() => {
+          const action = pendingAction;
+          setPendingAction(null);
+          if (!action) return;
+          if (action.kind === 'cancel') void cancelJob(action.id);
+          else void remove(action.id);
+        }}
+        onCancel={() => setPendingAction(null)}
+      />
     </AppShell>
   );
 }

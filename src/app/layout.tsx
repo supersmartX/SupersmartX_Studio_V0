@@ -51,14 +51,14 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: '/brand/studio/icon/favicon-32.png', sizes: '32x32', type: 'image/png' },
-      { url: '/brand/studio/icon/favicon-16.png', sizes: '16x16', type: 'image/png' },
-      { url: '/brand/studio/icon/app-icon-192.png', sizes: '192x192', type: 'image/png' },
-      { url: '/brand/studio/icon/app-icon-512.png', sizes: '512x512', type: 'image/png' },
+      { url: '/brand/studio/supersmartx_studio_favicon_app_icons/supersmartx-icon-32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/brand/studio/supersmartx_studio_favicon_app_icons/supersmartx-icon-16.png', sizes: '16x16', type: 'image/png' },
+      { url: '/brand/studio/supersmartx_studio_favicon_app_icons/apple-touch-or-app-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/brand/studio/supersmartx_studio_favicon_app_icons/apple-touch-or-app-512.png', sizes: '512x512', type: 'image/png' },
     ],
-    apple: '/brand/studio/icon/apple-touch-icon.png',
+    apple: '/brand/studio/supersmartx_studio_favicon_app_icons/apple-touch-or-app-180.png',
     other: [
-      { rel: 'icon', url: '/brand/studio/icon/favicon.svg', type: 'image/svg+xml' },
+      { rel: 'icon', url: '/brand/studio/supersmartx_studio_symbol_transparent.svg', type: 'image/svg+xml' },
     ],
   },
   openGraph: {

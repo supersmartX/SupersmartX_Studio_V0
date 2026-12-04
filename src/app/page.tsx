@@ -311,7 +311,7 @@ export default function LandingPage() {
   // Ordinary Google sign-in returning with ?checkout= reopened the payment
   // form after every login (Issue 2).
   const creatorCallbackUrl = hasPendingPlan
-    ? `/studio?checkout=creator_${billingPeriod}`
+    ? `/studio/record?checkout=creator_${billingPeriod}`
     : '/studio';
 
   const handleLandingAuthSuccess = useCallback(() => {
@@ -321,7 +321,7 @@ export default function LandingPage() {
         stored === 'creator_monthly' || stored === 'creator_yearly'
           ? stored
           : null;
-      router.push(plan ? `/studio?checkout=${plan}` : '/studio');
+      router.push(plan ? `/studio/record?checkout=${plan}` : '/studio');
     } catch {
       router.push('/studio');
     }

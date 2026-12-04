@@ -42,9 +42,11 @@ export interface ScreenCameraComposition {
   /**
    * The canvas the composition is painted onto. Mount it as the preview: the
    * exact surface that is captured is the exact surface the user sees.
+   * Its output stream retains source audio tracks; Studio combines those into
+   * one track before recording when more than one source is present.
    */
   canvasEl: HTMLCanvasElement | null;
-  /** The composed MediaStream (canvas video + live audio) for the recorder. */
+  /** Canvas video plus source audio; Studio mixes multiple audio sources before recording. */
   composedStream: MediaStream | null;
   /**
    * Imperative readiness for Record: (re)attaches sources, waits for the

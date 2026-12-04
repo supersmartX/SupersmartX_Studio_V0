@@ -3,7 +3,6 @@ import { AppShell } from '@/components/shell/AppShell';
 import { CreateStartHub } from '@/components/create/CreateStartHub';
 import { isCreateModeSlug, type CreateModeSlug } from '@/components/create/create-modes';
 import { CreateWorkspaceHeader } from '@/components/create/CreateWorkspaceHeader';
-import { RecentProjectsPanel } from '@/components/projects/RecentProjectsPanel';
 
 export const metadata: Metadata = {
   title: 'Create — SupersmartX Studio',
@@ -36,9 +35,6 @@ export default async function CreatePage({ searchParams }: { searchParams: Promi
           </header>
 
           <CreateStartHub initialModeSlug={initialMode} />
-
-          <RecentProjectsPanel id="recent-projects" />
-
         </div>
       </div>
     </AppShell>

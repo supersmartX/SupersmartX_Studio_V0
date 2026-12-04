@@ -231,7 +231,7 @@ export async function touchProjectOpened(userId: string, projectId: string): Pro
 
 export async function updateProjectForUser(userId: string, projectId: string, input: UpdateProjectInput): Promise<ProjectRecord | null> {
   await ensureMigrated();
-  const existing = await getPrisma().project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
+  const existing = await getPrisma().project.findFirst({ where: { id: projectId, userId }, select: { id: true, metadata: true } });
   if (!existing) return null;
   const data: any = {};
   if (input.name !== undefined) {
@@ -245,7 +245,18 @@ export async function updateProjectForUser(userId: string, projectId: string, in
     data.archivedAt = data.status === 'archived' ? new Date() : null;
   }
   if (input.kind !== undefined) data.kind = normalizeKind(input.kind);
-  if (input.metadata !== undefined) data.metadata = (input.metadata && typeof input.metadata === 'object' ? input.metadata : {}) as any;
+  if (input.metadata !== undefined) {
+    // Clients PATCH partial metadata (e.g. the studio handoff persists only
+    // initialSettings) — merge over the stored object so unrelated keys set
+    // at creation survive. Incoming keys win on conflicts.
+    const base = (existing.metadata && typeof existing.metadata === 'object' && !Array.isArray(existing.metadata)
+      ? existing.metadata
+      : {}) as Record<string, unknown>;
+    const patch = (input.metadata && typeof input.metadata === 'object' && !Array.isArray(input.metadata)
+      ? input.metadata
+      : {}) as Record<string, unknown>;
+    data.metadata = { ...base, ...patch } as any;
+  }
   if (input.thumbnailR2Key !== undefined) data.thumbnailR2Key = input.thumbnailR2Key || null;
   if (input.lastOpenedAt !== undefined) data.lastOpenedAt = input.lastOpenedAt ? new Date(input.lastOpenedAt) : null;
   if (Object.keys(data).length === 0) return getProjectForUser(userId, projectId);

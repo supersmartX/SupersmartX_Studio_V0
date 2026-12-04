@@ -205,7 +205,14 @@ export function getPreviewBoxContainerStyle(): React.CSSProperties {
  * A box that is exactly `aspectRatio` and always fits its container.
  * Must be rendered inside an element carrying getPreviewBoxContainerStyle().
  */
-export function getPreviewBoxStyle(aspectRatio: AspectRatio): React.CSSProperties {
+export function getPreviewBoxStyle(aspectRatio: AspectRatio | number): React.CSSProperties {
+  if (typeof aspectRatio === 'number') {
+    const ratio = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 16 / 9;
+    return {
+      width: `min(100cqw, ${100 * ratio}cqh)`,
+      aspectRatio: String(ratio),
+    };
+  }
   const preset = ASPECT_RATIO_PRESETS[aspectRatio];
   const w = preset?.width ?? 16;
   const h = preset?.height ?? 9;

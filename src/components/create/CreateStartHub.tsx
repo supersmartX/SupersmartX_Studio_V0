@@ -67,6 +67,7 @@ export function CreateStartHub({ initialModeSlug }: { initialModeSlug?: CreateMo
   const [importing, setImporting] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [createdProjectId, setCreatedProjectId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const mode = initialMode ?? getCreateMode('start-scratch');
@@ -75,6 +76,7 @@ export function CreateStartHub({ initialModeSlug }: { initialModeSlug?: CreateMo
 
   const createProjectRecord = useCallback(async (name: string) => {
     const metadata = buildCreationModeMetadata(mode ?? getCreateMode('start-scratch')!, { aspectRatio: aspect, segmentSeconds: null }, {});
+    if (status === 'loading') throw new Error('Checking your account. Please try again in a moment.');
     if (status === 'authenticated') {
       const res = await fetch('/api/projects', {
         method: 'POST',
@@ -98,6 +100,7 @@ export function CreateStartHub({ initialModeSlug }: { initialModeSlug?: CreateMo
     if (busy || !mode) return;
     setStarting(true);
     setError(null);
+    setCreatedProjectId(null);
     try {
       const created = await createProjectRecord(defaultProjectName(mode));
       router.push(`/studio/editor/${created.id}`);
@@ -112,6 +115,7 @@ export function CreateStartHub({ initialModeSlug }: { initialModeSlug?: CreateMo
     if (list.length === 0 || importing || starting) return;
     setImporting(true);
     setError(null);
+    setCreatedProjectId(null);
     try {
       const supported = list.filter((file) => mediaTypeOfFile(file));
       if (supported.length === 0) throw new Error('Choose video, image or audio files to import.');
@@ -120,6 +124,7 @@ export function CreateStartHub({ initialModeSlug }: { initialModeSlug?: CreateMo
         ? supported[0].name.replace(/\.[^.]+$/, '')
         : `${defaultProjectName(mode ?? getCreateMode('start-scratch')!)} (imported media)`;
       const created = await createProjectRecord(name);
+      setCreatedProjectId(created.id);
       const failures: string[] = [];
       if (created.kind === 'local') {
         const local = await getLocalProject(created.id);
@@ -152,7 +157,9 @@ export function CreateStartHub({ initialModeSlug }: { initialModeSlug?: CreateMo
       }
       if (failures.length === supported.length) throw new Error(failures[0]);
       if (failures.length > 0 || unsupported > 0) {
-        setError(`${failures.length + unsupported} file(s) could not be imported. The rest are in the editor.`);
+        setError(`${failures.length + unsupported} file(s) could not be imported. Open the project to continue with the available media.`);
+        setImporting(false);
+        return;
       }
       router.push(`/studio/editor/${created.id}`);
     } catch (e) {
@@ -163,11 +170,7 @@ export function CreateStartHub({ initialModeSlug }: { initialModeSlug?: CreateMo
   }, [createProjectRecord, importing, mode, router, starting]);
 
   const openProjectEntry = () => {
-    if (status === 'authenticated') {
-      router.push('/projects');
-      return;
-    }
-    document.getElementById('recent-projects')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    router.push('/projects');
   };
 
   return (
@@ -225,7 +228,8 @@ export function CreateStartHub({ initialModeSlug }: { initialModeSlug?: CreateMo
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        disabled={busy}
+                        disabled={busy || status === 'loading'}
+                        aria-busy={importing}
                         className="inline-flex min-h-9 w-full items-center justify-center rounded-lg bg-accent px-3 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
                       >
                         {importing ? 'Importing…' : card.action}
@@ -244,7 +248,8 @@ export function CreateStartHub({ initialModeSlug }: { initialModeSlug?: CreateMo
                     <button
                       type="button"
                       onClick={() => void openEditor()}
-                      disabled={busy}
+                      disabled={busy || status === 'loading'}
+                      aria-busy={starting}
                       className="inline-flex min-h-9 w-full items-center justify-center rounded-lg bg-accent px-3 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
                     >
                       {starting ? 'Opening…' : card.action}
@@ -265,7 +270,17 @@ export function CreateStartHub({ initialModeSlug }: { initialModeSlug?: CreateMo
       </div>
 
       {error && (
-        <p role="alert" className="rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">{error}</p>
+        <div role="alert" aria-live="assertive" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-sm text-error">
+          <span>{error}</span>
+          {createdProjectId && (
+            <button type="button" onClick={() => router.push(`/studio/editor/${createdProjectId}`)} className="rounded-md border border-error/30 px-3 py-1.5 text-xs font-semibold hover:bg-error/10">
+              Open project
+            </button>
+          )}
+        </div>
+      )}
+      {status === 'loading' && (
+        <p role="status" aria-live="polite" className="text-xs text-text-muted">Checking your sign-in status…</p>
       )}
     </section>
   );

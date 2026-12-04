@@ -32,6 +32,12 @@ export type WorkspaceHeaderConfig = {
   saveStatus?: 'saved' | 'saving' | 'unsaved' | 'error' | null;
   /** Optional contextual actions for the workspace header */
   actions?: ReactNode;
+  /**
+   * Optional centred content (e.g. the Record/Edit WorkspaceModeSwitcher).
+   * The header lays out as left / centre / right so the centre slot stays
+   * visually centred regardless of the width of the other zones.
+   */
+  center?: ReactNode;
   /** Whether to show the back button */
   showBackButton?: boolean;
   /** Custom back navigation handler */

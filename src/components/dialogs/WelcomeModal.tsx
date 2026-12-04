@@ -87,7 +87,7 @@ export function WelcomeModal({
 
           <div className="relative w-14 h-14 mx-auto mb-4 rounded-2xl border border-accent/20 bg-accent/10 p-2 shadow-lg shadow-accent/10">
             <img
-              src="/brand/studio/logo/primary/studio-mark-approved-1024.png"
+              src="/brand/studio/supersmartx_studio_symbol_transparent.svg"
               alt="SupersmartX Logo"
               className="w-full h-full object-contain"
             />

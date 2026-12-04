@@ -276,7 +276,7 @@ export function Header({
         <Link href="/" className="flex items-center gap-2 group shrink-0">
           <div className="w-8 h-8 rounded-lg overflow-hidden flex-shrink-0">
             <img
-              src="/brand/studio/logo/primary/studio-mark-approved-1024.png"
+              src="/brand/studio/supersmartx_studio_symbol_transparent.svg"
               alt="SupersmartX Studio logo"
               className="w-full h-full object-cover"
               width={32}

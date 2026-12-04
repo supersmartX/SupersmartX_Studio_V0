@@ -18,7 +18,6 @@ function props(state: RecordingState = 'idle') {
     onMicToggle: vi.fn(),
     captureSource: 'camera' as const,
     onCaptureSourceChange: vi.fn(),
-    isScreenSharing: false,
     screenShareSupported: true,
     onCameraToggle: vi.fn(),
     isCameraOn: true,
@@ -56,4 +55,41 @@ describe('TransportBar device chips vs capture state', () => {
     expect(screen.getByRole('button', { name: 'Turn off camera' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Mic off — not started' })).not.toBeInTheDocument();
   });
+
+  it('lets screen-only users set a mic preference before granting microphone access', () => {
+    const p = props();
+    render(
+      <TransportBar
+        {...p}
+        captureSource="screen"
+        captureActive={false}
+        micControlEnabled
+      />,
+    );
+
+    const mute = screen.getByRole('button', { name: 'Mute microphone for recording' });
+    expect(mute).toBeEnabled();
+    expect(mute).toHaveAttribute('aria-pressed', 'false');
+    mute.click();
+    expect(p.onMicToggle).toHaveBeenCalledOnce();
+  });
+
+  it.each(['countdown', 'recording', 'paused'] as const)(
+    'locks the mic toggle during %s when no microphone track was included',
+    (recordingState) => {
+      render(
+        <TransportBar
+          {...props(recordingState)}
+          captureSource="screen"
+          captureActive={false}
+          micControlEnabled
+          micToggleDisabled
+        />,
+      );
+
+      expect(
+        screen.getByRole('button', { name: 'Microphone not available in this recording' }),
+      ).toBeDisabled();
+    },
+  );
 });

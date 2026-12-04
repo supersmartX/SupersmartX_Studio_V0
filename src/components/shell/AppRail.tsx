@@ -12,11 +12,9 @@ import { PRIMARY_NAV, SECONDARY_NAV, isNavActive, type ShellNavItem } from './na
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  CameraIcon,
   CrownIcon,
   CloseIcon,
   ExportsIcon,
-  FilmIcon,
   HelpIcon,
   HomeIcon,
   LibraryIcon,
@@ -133,9 +131,7 @@ function RailAccountMenu({ expanded }: { expanded: boolean }) {
 function NavIcon({ icon, className = 'w-[18px] h-[18px]' }: { icon: ShellNavItem['icon']; className?: string }) {
   switch (icon) {
     case 'home': return <HomeIcon className={className} />;
-    case 'record': return <CameraIcon className={className} />;
-    case 'editor': return <FilmIcon className={className} />;
-    case 'create': return <SparkleIcon className={className} />;
+    case 'studio': return <SparkleIcon className={className} />;
     case 'projects': return <ProjectsIcon className={className} />;
     case 'library': return <LibraryIcon className={className} />;
     case 'exports': return <ExportsIcon className={className} />;
@@ -302,7 +298,7 @@ export function AppRail() {
         ].join(' ')}>
           <Link href="/home" onClick={isMobile ? closeMobile : undefined} className="flex items-center gap-2.5 min-w-0" aria-label="SupersmartX home">
             <span className="flex items-center justify-center w-8 h-8 rounded-lg bg-accent/[0.12] shrink-0 overflow-hidden">
-              <img src="/brand/studio/logo/primary/studio-mark-approved-1024.png" alt="" width={20} height={20} className="w-5 h-5 object-contain" />
+              <img src="/brand/studio/supersmartx_studio_symbol_transparent.svg" alt="" width={20} height={20} className="w-5 h-5 object-contain" />
             </span>
             {showLabels && (
               <span className="text-[13px] font-semibold tracking-tight text-text-primary truncate">

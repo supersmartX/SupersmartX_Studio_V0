@@ -43,6 +43,8 @@ interface InspectorPanelProps {
   teleprompterNotice?: string | null;
   /** True while screen sharing: the teleprompter is hidden, so the script editor is read-only and cannot activate it. */
   screenShareActive?: boolean;
+  teleprompterEnabled: boolean;
+  onTeleprompterEnabledChange: (enabled: boolean) => void;
   script: string;
   onScriptChange: (value: string) => void;
   onClearScript: () => void;
@@ -71,6 +73,8 @@ export function InspectorPanel({
   onUpgradeClick,
   teleprompterNotice,
   screenShareActive = false,
+  teleprompterEnabled,
+  onTeleprompterEnabledChange,
   script,
   onScriptChange,
   onClearScript,
@@ -187,6 +191,8 @@ export function InspectorPanel({
       onUpgradeClick={onUpgradeClick}
       teleprompterNotice={teleprompterNotice}
       screenShareActive={screenShareActive}
+      teleprompterEnabled={teleprompterEnabled}
+      onTeleprompterEnabledChange={onTeleprompterEnabledChange}
       script={script}
       onScriptChange={onScriptChange}
       onClearScript={onClearScript}
@@ -374,6 +380,8 @@ function InspectorContent({
   onUpgradeClick,
   teleprompterNotice,
   screenShareActive,
+  teleprompterEnabled,
+  onTeleprompterEnabledChange,
   script,
   onScriptChange,
   onClearScript,
@@ -395,6 +403,8 @@ function InspectorContent({
   onUpgradeClick: () => void;
   teleprompterNotice?: string | null;
   screenShareActive?: boolean;
+  teleprompterEnabled: boolean;
+  onTeleprompterEnabledChange: (enabled: boolean) => void;
   script: string;
   onScriptChange: (value: string) => void;
   onClearScript: () => void;
@@ -559,6 +569,13 @@ function InspectorContent({
           </button>
 
           {!collapsedSections.teleprompter && (<>
+
+          <Toggle
+            checked={teleprompterEnabled}
+            onChange={onTeleprompterEnabledChange}
+            label="Show teleprompter"
+            description="Display your script over the Studio canvas."
+          />
 
           {teleprompterNotice && (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-elevated border border-border-subtle">

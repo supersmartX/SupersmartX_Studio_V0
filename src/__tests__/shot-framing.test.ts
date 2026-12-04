@@ -22,7 +22,6 @@ import {
 } from '@/lib/editor/framing';
 import {
   addShotPathKeyframe,
-  appendClipToTrack,
   clearShotPath,
   getShotGroups,
   panClipSource,

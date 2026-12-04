@@ -9,7 +9,6 @@ import { HomeWorkspaceHeader } from '@/components/home/HomeWorkspaceHeader';
 import {
   ArrowRightIcon,
   CameraIcon,
-  DownloadIcon,
   ExportsIcon,
   LibraryIcon,
   ProjectsIcon,
@@ -91,6 +90,8 @@ export default function HomePage() {
   // project in the same list: Home must be able to resume work a guest or a
   // signed-in creator started before signing in.
   const [deviceProjects, setDeviceProjects] = useState<DeviceProjectSummary[]>([]);
+  const [deviceLoading, setDeviceLoading] = useState(true);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
   const isGuest = status === 'unauthenticated';
 
   const loadHome = useCallback(async () => {
@@ -130,8 +131,16 @@ export default function HomePage() {
   }, []);
 
   const loadDeviceProjects = useCallback(async () => {
-    const rows = await listLocalProjects();
-    setDeviceProjects(rows.map(({ id, name, updatedAt, createdAt, mediaCount }) => ({ id, name, updatedAt, createdAt, mediaCount })));
+    setDeviceLoading(true);
+    setDeviceError(null);
+    try {
+      const rows = await listLocalProjects();
+      setDeviceProjects(rows.map(({ id, name, updatedAt, createdAt, mediaCount }) => ({ id, name, updatedAt, createdAt, mediaCount })));
+    } catch (err) {
+      setDeviceError(err instanceof Error ? err.message : 'Failed to load projects stored on this device');
+    } finally {
+      setDeviceLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -147,16 +156,17 @@ export default function HomePage() {
     ...deviceProjects.map((project) => ({ id: project.id, name: project.name, source: 'device' as const, status: null, sortKey: project.updatedAt || project.createdAt })),
   ].sort((a, b) => new Date(b.sortKey).getTime() - new Date(a.sortKey).getTime()), [projects, deviceProjects]);
   const recentProjects = allProjectEntries.slice(0, 6);
-  const continueTarget = allProjectEntries[0] ?? null;
+  const workspaceProjectsLoading = loading || deviceLoading;
+  const continueTarget = workspaceProjectsLoading ? null : allProjectEntries[0] ?? null;
   const recentExports = [...exports]
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     .slice(0, 3);
 
   const quickActions = [
-    { label: 'Record', href: '/studio', icon: CameraIcon, description: 'Open the teleprompter studio' },
-    { label: 'Create', href: '/create', icon: SparkleIcon, description: 'Start a fresh project' },
-    { label: 'Import', href: '/library', icon: LibraryIcon, description: 'Upload media to your library' },
+    { label: 'Studio', href: '/studio', icon: SparkleIcon, description: 'Record, import, and edit in one workspace' },
     { label: 'Projects', href: '/projects', icon: ProjectsIcon, description: 'Open an existing project' },
+    { label: 'Import', href: '/library', icon: LibraryIcon, description: 'Upload media to your library' },
+    { label: 'Create', href: '/create', icon: CameraIcon, description: 'Start from a framed template' },
   ];
 
   const planLabel = stats?.plan ? stats.plan.charAt(0).toUpperCase() + stats.plan.slice(1) : null;
@@ -166,8 +176,8 @@ export default function HomePage() {
       <HomeWorkspaceHeader />
       <div className="h-full overflow-y-auto custom-scrollbar">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
-          <section className="relative overflow-hidden rounded-[28px] border border-border-subtle bg-[linear-gradient(135deg,rgba(124,58,237,0.16),rgba(255,255,255,0.02)_45%,rgba(0,0,0,0)_100%)] p-6 sm:p-8">
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(124,58,237,0.16),transparent_42%)]" />
+          <section className="relative overflow-hidden rounded-[28px] border border-border-subtle bg-[linear-gradient(135deg,rgba(192,133,82,0.14),rgba(255,255,255,0.02)_45%,rgba(0,0,0,0)_100%)] p-6 sm:p-8">
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(192,133,82,0.14),transparent_42%)]" />
             <div className="relative max-w-3xl">
               <div className="inline-flex items-center gap-2 rounded-full border border-accent/20 bg-accent/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-accent">
                 <SparkleIcon className="w-3.5 h-3.5" />
@@ -217,27 +227,38 @@ export default function HomePage() {
                   ) : (
                     <div
                       aria-disabled="true"
-                      title="No projects yet — create one to continue editing"
+                      title={workspaceProjectsLoading ? 'Loading projects' : 'No projects yet — create one to continue editing'}
                       className="rounded-card border border-border-subtle bg-surface-raised p-5 opacity-50 cursor-not-allowed"
                     >
                       <div className="w-10 h-10 rounded-xl bg-hover text-text-muted flex items-center justify-center">
                         <ArrowRightIcon className="w-5 h-5" />
                       </div>
                       <h3 className="mt-3 text-sm font-semibold text-text-primary">Continue editing</h3>
-                      <p className="mt-1 text-xs text-text-muted">No projects yet — start in Create</p>
+                      <p className="mt-1 text-xs text-text-muted">{workspaceProjectsLoading ? 'Loading projects…' : 'No projects yet — start in Create'}</p>
                     </div>
                   )}
                 </div>
               </section>
 
               {error && (
-                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error">
+                <div role="alert" aria-live="assertive" className="flex flex-wrap items-center gap-3 rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error">
                   <span>{error}</span>
                   <button
+                    type="button"
                     onClick={() => void loadHome()}
+                    disabled={loading}
+                    aria-busy={loading}
                     className="rounded-lg border border-error/30 px-3 py-1 text-xs font-medium text-error hover:bg-error/10"
                   >
-                    Retry
+                    {loading ? 'Retrying…' : 'Retry'}
+                  </button>
+                </div>
+              )}
+              {deviceError && (
+                <div role="alert" aria-live="assertive" className="flex flex-wrap items-center gap-3 rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error">
+                  <span>{deviceError}</span>
+                  <button type="button" onClick={() => void loadDeviceProjects()} disabled={deviceLoading} aria-busy={deviceLoading} className="rounded-lg border border-error/30 px-3 py-1 text-xs font-medium text-error hover:bg-error/10">
+                    {deviceLoading ? 'Retrying…' : 'Retry device projects'}
                   </button>
                 </div>
               )}
@@ -250,8 +271,8 @@ export default function HomePage() {
                       View all
                     </Link>
                   </div>
-                  {loading ? (
-                    <div className="space-y-2">
+                  {workspaceProjectsLoading ? (
+                    <div className="space-y-2" role="status" aria-live="polite" aria-label="Loading recent projects">
                       {Array.from({ length: 3 }).map((_, i) => (
                         <div key={i} className="h-12 rounded-lg bg-hover animate-pulse" />
                       ))}
@@ -406,59 +427,8 @@ export default function HomePage() {
                     )}
                   </div>
 
-                  <div className="rounded-card border border-border-subtle bg-surface-raised p-5">
-                    <h3 className="text-sm font-semibold text-text-primary mb-3">Recent projects</h3>
-                    {loading ? (
-                      <div className="space-y-2">
-                        {Array.from({ length: 2 }).map((_, i) => (
-                          <div key={i} className="h-10 rounded-lg bg-hover animate-pulse" />
-                        ))}
-                      </div>
-                    ) : recentProjects.length === 0 ? (
-                      <p className="text-sm text-text-muted py-2">No projects yet.</p>
-                    ) : (
-                      <ul className="divide-y divide-border-subtle">
-                        {recentProjects.slice(0, 3).map((project) => (
-                          <li key={project.id}>
-                            <Link
-                              href={projectHref(project)}
-                              className="flex items-center justify-between gap-3 py-2.5 hover:text-accent transition-colors"
-                            >
-                              <span className="text-sm text-text-primary truncate">{project.name}</span>
-                              <span className="text-xs text-text-muted shrink-0">
-                                {formatRelativeDate(project.sortKey)}
-                              </span>
-                            </Link>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
                 </div>
               </section>
-
-              <section className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-border-subtle bg-surface-raised px-5 py-3 text-sm">
-                <span className="text-xs font-semibold uppercase tracking-wide text-text-muted">Workspace</span>
-                {[
-                  { href: '/studio', label: 'Studio / Record', icon: CameraIcon },
-                  { href: '/projects', label: 'Projects', icon: ProjectsIcon },
-                  { href: '/library', label: 'Media Library', icon: LibraryIcon },
-                  { href: '/exports', label: 'Exports', icon: DownloadIcon },
-                  { href: '/create', label: 'Create', icon: SparkleIcon },
-                ].map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className="inline-flex items-center gap-1.5 text-text-secondary hover:text-text-primary transition-colors"
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      {item.label}
-                    </Link>
-                  );
-                })}
-</section>
         </div>
       </div>
     </AppShell>

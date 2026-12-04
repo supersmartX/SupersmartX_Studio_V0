@@ -5,8 +5,10 @@ import { WebcamToolbar } from '@/components/studio/WebcamToolbar';
 import { DEFAULT_WEBCAM_OVERLAY } from '@/lib/recording/webcam-overlay';
 
 /**
- * The capture-options drop-up offers vertically listed modes; contextual
- * controls stay visible in the unified dock while Record remains centered.
+ * The recording toolbar is ONE horizontal row: mic + camera chips on the
+ * left, the Record action exactly centred (grid column 2), and a single
+ * Camera ↔ Screen + Webcam mode toggle on the right — no dropdown, no
+ * duplicate capture controls.
  */
 function props(overrides: Record<string, unknown> = {}) {
   return {
@@ -18,7 +20,6 @@ function props(overrides: Record<string, unknown> = {}) {
     onMicToggle: vi.fn(),
     captureSource: 'camera' as const,
     onCaptureSourceChange: vi.fn(),
-    isScreenSharing: false,
     screenShareSupported: true,
     onCameraToggle: vi.fn(),
     isCameraOn: true,
@@ -41,108 +42,51 @@ function props(overrides: Record<string, unknown> = {}) {
 }
 
 describe('TransportBar recording modes', () => {
-  it('offers vertically listed capture modes in the drop-up', () => {
-    render(<TransportBar {...props()} />);
+  it('offers exactly two recording modes through one toggle, without a dropdown', () => {
+    const p = props();
+    render(<TransportBar {...p} />);
     expect(screen.queryByRole('radiogroup', { name: 'Capture source' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Capture mode and settings' }));
-    const group = screen.getByRole('radiogroup', { name: 'Capture source' });
-    expect(group).toBeInTheDocument();
-    expect(group).toHaveClass('flex-col');
-    expect(screen.getByRole('radio', { name: 'Camera' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Screen' })).toBeInTheDocument();
-    expect(screen.getAllByRole('radio')).toHaveLength(2);
-    expect(screen.queryByRole('radio', { name: 'Screen + Cam' })).not.toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Capture mode and settings' })).toHaveClass(
-      'w-[min(24rem,calc(100vw-1.5rem))]',
-    );
+    expect(screen.queryByRole('dialog', { name: 'Capture mode and settings' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to Screen + Webcam mode' }));
+    expect(p.onCaptureSourceChange).toHaveBeenCalledWith('screen-camera');
   });
 
-  it('supports arrow-key selection without closing the mode list', () => {
-    const p = props();
+  it('switches back to Camera from Screen + Webcam mode', () => {
+    const p = props({ captureSource: 'screen-camera' });
     render(<TransportBar {...p} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Capture mode and settings' }));
-    const camera = screen.getByRole('radio', { name: 'Camera' });
-    camera.focus();
-    fireEvent.keyDown(camera, { key: 'ArrowDown' });
-
-    expect(screen.getByRole('radio', { name: 'Screen' })).toHaveFocus();
-    expect(p.onCaptureSourceChange).toHaveBeenCalledWith('screen');
-    expect(screen.getByRole('dialog', { name: 'Capture mode and settings' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to Camera mode' }));
+    expect(p.onCaptureSourceChange).toHaveBeenCalledWith('camera');
   });
 
-  it('selects Screen and reveals the optional webcam setting', () => {
-    const p = props();
-    render(<TransportBar {...p} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Capture mode and settings' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'Screen' }));
-    expect(p.onCaptureSourceChange).toHaveBeenCalledWith('screen');
-    expect(screen.getByRole('dialog', { name: 'Capture mode and settings' })).toBeInTheDocument();
-  });
-
-  it('disables Screen when screen sharing is unsupported', () => {
+  it('disables the mode toggle when screen sharing is unsupported', () => {
     render(<TransportBar {...props({ screenShareSupported: false })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Capture mode and settings' }));
-    expect(screen.getByRole('radio', { name: 'Screen' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Switch to Screen + Webcam mode' })).toBeDisabled();
   });
 
-  it('toggles webcam inclusion without adding another capture mode', () => {
-    const p = props({ captureSource: 'screen-camera' });
-    render(<TransportBar {...p} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Capture mode and settings' }));
-
-    expect(screen.getByRole('radio', { name: 'Screen' })).toHaveAttribute('aria-checked', 'true');
-    const includeWebcam = screen.getByRole('checkbox', { name: 'Include webcam' });
-    expect(includeWebcam).toBeChecked();
-    fireEvent.click(includeWebcam);
-    expect(p.onCaptureSourceChange).toHaveBeenCalledWith('screen');
-    expect(screen.getAllByRole('radio')).toHaveLength(2);
+  it('shows the mic and camera chips on the left in both modes, with no duplicate screen chip', () => {
+    const { unmount } = render(<TransportBar {...props()} />);
+    expect(screen.getByRole('button', { name: 'Turn off camera' })).toBeInTheDocument();
+    unmount();
+    render(<TransportBar {...props({ captureSource: 'screen-camera' })} />);
+    expect(screen.getByRole('button', { name: 'Turn off camera' })).toBeInTheDocument();
+    // The mode toggle already identifies Screen + Webcam mode; a second
+    // screen status chip on the left duplicated it.
+    expect(screen.queryByText('Entire Screen')).not.toBeInTheDocument();
   });
 
-  it('keeps webcam inclusion enabled when Screen is already selected', () => {
-    const p = props({ captureSource: 'screen-camera' });
-    render(<TransportBar {...p} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Capture mode and settings' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'Screen' }));
-
-    expect(p.onCaptureSourceChange).not.toHaveBeenCalled();
-    expect(screen.getByRole('checkbox', { name: 'Include webcam' })).toBeChecked();
-  });
-
-  it('shows screen status without duplicating the camera chip in Screen + Webcam mode', () => {
-    render(
-      <TransportBar
-        {...props({
-          captureSource: 'screen-camera',
-          isScreenSharing: true,
-          screenShareSurface: 'monitor',
-        })}
-      />,
-    );
-    expect(screen.getByText('Entire Screen')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Turn off camera' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Camera device options' })).not.toBeInTheDocument();
-  });
-
-  it('keeps Screen + Webcam controls visible in the dock without opening the mode menu', () => {
+  it('keeps Screen + Webcam overlay controls visible in the dock without camera duplication', () => {
     const webcamToolbar = (
       <WebcamToolbar
         overlay={{ ...DEFAULT_WEBCAM_OVERLAY }}
         onOverlayChange={vi.fn()}
         canvasAspect={16 / 9}
         cameraAspect={16 / 9}
-        isCameraOn
-        onCameraToggle={vi.fn()}
-        videoDevices={[
-          { deviceId: 'cam-a', kind: 'videoinput', label: 'Built-in Camera', groupId: 'g', toJSON: () => {} } as MediaDeviceInfo,
-        ]}
-        selectedVideoDevice="cam-a"
-        onVideoDeviceChange={vi.fn()}
-        deviceChangeLocked={false}
       />
     );
     render(
       <TransportBar
-        {...props({ captureSource: 'screen-camera', isScreenSharing: true, captureControls: webcamToolbar })}
+        {...props({ captureSource: 'screen-camera', captureControls: webcamToolbar })}
       />,
     );
 
@@ -150,10 +94,10 @@ describe('TransportBar recording modes', () => {
     expect(contextTools).toBeVisible();
     expect(contextTools).toHaveTextContent('Webcam controls');
     expect(screen.queryByRole('dialog', { name: 'Capture mode and settings' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Turn off camera' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Camera device options' })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('combobox', { name: 'Webcam camera device' })).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: 'Turn camera capture off' })).toHaveLength(1);
+    // Camera on/off and device selection live ONLY in the left camera chip;
+    // the overlay tray must not duplicate them.
+    expect(screen.getAllByRole('button', { name: 'Turn off camera' })).toHaveLength(1);
+    expect(screen.queryByRole('combobox', { name: 'Webcam camera device' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Hide webcam' })).toBeInTheDocument();
   });
 
@@ -180,18 +124,10 @@ describe('TransportBar recording modes', () => {
     expect(menu).toHaveStyle({ bottom: `${window.innerHeight - dockTop + 8}px` });
   });
 
-  it('does not show the camera chip in screen-only mode', () => {
-    render(<TransportBar {...props({ captureSource: 'screen', isScreenSharing: true })} />);
-    expect(screen.queryByRole('button', { name: 'Turn off camera' })).not.toBeInTheDocument();
-  });
-
   it('locks mode switching while a take is live', () => {
-    // The capture-source group renders only in an idle state, while contextual
-    // controls stay available during a take and mode switching is blocked.
+    // The mode toggle is idle-only; a live take cannot switch modes.
     render(<TransportBar {...props({ recordingState: 'recording' })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Capture mode and settings' }));
-    expect(screen.queryByRole('radiogroup', { name: 'Capture source' })).not.toBeInTheDocument();
-    expect(screen.getByText('Capture mode cannot be changed during a recording.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Switch to Screen + Webcam mode' })).toBeDisabled();
   });
 
   it('keeps the primary record action in the middle grid column at every width', () => {

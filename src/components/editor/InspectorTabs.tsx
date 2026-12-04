@@ -1,11 +1,13 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import type { CaptionStyle, ClipTransform, CompositionClip, CompositionTimeline, CompositionTrack, FramingLayout, TextOverlay } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 import { canSplitClipAtTime, clamp } from '@/lib/editor/timeline-ops';
 import { serializeSrt } from '@/lib/editor/srt';
 import { EmptyFramePanel } from '@/components/editor/EmptyFramePanel';
+import { getNextRovingTabValue } from '@/lib/ui/roving-tabs';
 import {
   CAPTION_STYLE_PRESETS,
   TEXT_OVERLAY_PRESETS,
@@ -17,14 +19,54 @@ import {
 // so existing consumers of the `InspectorTabs` module keep working.
 export { CAPTION_STYLE_PRESETS, TEXT_OVERLAY_PRESETS };
 
-export type InspectorTab = 'framing' | 'media' | 'audio' | 'text' | 'stickers';
+/**
+ * One panel per left-rail tool, plus `clip` — the contextual properties view
+ * a canvas selection opens. Templates (design presets) and Background are
+ * separate panels; layout selection lives under the canvas, not in either.
+ */
+export type InspectorTab = 'clip' | 'media' | 'audio' | 'captions' | 'text' | 'stickers' | 'templates' | 'background';
 export type InspectorFocus = 'media' | 'audio' | 'text' | 'captions' | 'stickers';
 
+const INSPECTOR_TABS: InspectorTab[] = ['media', 'captions', 'text', 'templates', 'background', 'audio', 'stickers', 'clip'];
+
 function NumberField({ label, value, min, max, step, onChange }: { label: string; value: number; min?: number; max?: number; step?: number; onChange: (n: number) => void }) {
+  // Draft state: while editing, the input shows exactly what the user typed.
+  // onChange still fires live (so the composition tracks keystrokes), but the
+  // canonical `value` cannot fight the draft mid-typing — parent clamps like
+  // `min=100` would otherwise snap "1000" to 100 while the "1" is still down.
+  // On blur/Enter the draft is committed once; an invalid or empty draft
+  // reverts to the canonical value without firing.
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? String(value);
+  const commitDraft = () => {
+    if (draft === null) return;
+    const parsed = Number(draft);
+    setDraft(null);
+    if (draft.trim() !== '' && Number.isFinite(parsed)) onChange(parsed);
+  };
   return (
     <label className="block">
       <div className="text-text-muted mb-1">{label}</div>
-      <input type="number" value={value} min={min} max={max} step={step} onChange={(e) => onChange(Number(e.target.value) || 0)} className="w-full bg-elevated border border-border-default rounded px-2 py-1" />
+      <input
+        type="number"
+        value={shown}
+        min={min}
+        max={max}
+        step={step}
+        onChange={(e) => {
+          const raw = e.target.value;
+          setDraft(raw);
+          if (raw.trim() !== '') {
+            const parsed = Number(raw);
+            if (Number.isFinite(parsed)) onChange(parsed);
+          }
+        }}
+        onBlur={commitDraft}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+        className="w-full bg-elevated border border-border-default rounded px-2 py-1"
+      />
     </label>
   );
 }
@@ -79,32 +121,101 @@ export interface InspectorTabsProps {
   onDeleteOverlay: (id: string) => void;
   // SRT caption import (parse + bulk-add is owned by the editor shell).
   onImportSrt: (file: File) => void;
+  /**
+   * When the workspace's ContextualToolRail owns tool selection on desktop,
+   * the built-in tab strip renders only below lg so the same tools are never
+   * shown twice at one width.
+   */
+  hideTabBarOnDesktop?: boolean;
 }
 
 export function InspectorTabs(props: InspectorTabsProps) {
   const { tab, onTabChange } = props;
-  const tabs: InspectorTab[] = ['framing', 'text', 'stickers', 'audio', 'media'];
+  const tabListId = useId();
+  const tabRefs = useRef<Partial<Record<InspectorTab, HTMLButtonElement>>>({});
+  const tabPanelId = `inspector-panel-${tabListId}`;
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, current: InspectorTab) => {
+    const next = getNextRovingTabValue(event.key, INSPECTOR_TABS, current);
+    if (!next) return;
+    event.preventDefault();
+    onTabChange(next);
+    tabRefs.current[next]?.focus();
+  };
+
   return (
     <div className="flex flex-col min-h-0">
-      <div className="flex overflow-x-auto border-b border-border-default sticky top-0 bg-surface z-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="toolbar" aria-label="Inspector tools">
-        {tabs.map((t) => (
+      <div className={`flex overflow-x-auto border-b border-border-default sticky top-0 bg-surface z-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${props.hideTabBarOnDesktop ? 'lg:hidden' : ''}`} role="tablist" aria-label="Inspector sections">
+        {INSPECTOR_TABS.map((t) => (
           <button
             key={t}
+            ref={(element) => { tabRefs.current[t] = element ?? undefined; }}
             type="button"
             onClick={() => onTabChange(t)}
-            aria-pressed={tab === t}
+            onKeyDown={(event) => handleTabKeyDown(event, t)}
+            id={`inspector-tab-${tabListId}-${t}`}
+            aria-controls={tabPanelId}
+            aria-selected={tab === t}
+            role="tab"
+            tabIndex={tab === t ? 0 : -1}
             className={`shrink-0 whitespace-nowrap px-3 py-2 text-xs font-medium capitalize ${tab === t ? 'text-accent border-b-2 border-accent' : 'text-text-muted'}`}
           >
             {t}
           </button>
         ))}
       </div>
-      <div className="p-3 overflow-auto text-xs">
-        {tab === 'framing' && <FramingTab {...props} />}
-        {tab === 'media' && <MediaTab {...props} />}
+      <div className="p-3 overflow-auto text-xs" id={tabPanelId} role="tabpanel" aria-labelledby={`inspector-tab-${tabListId}-${tab}`} tabIndex={0}>
+        {tab === 'clip' && <ClipPanel {...props} />}
+        {tab === 'media' && <MediaTab {...props} focus="media" />}
         {tab === 'audio' && <MediaTab {...props} focus="audio" />}
-        {tab === 'text' && <TextTab {...props} />}
-        {tab === 'stickers' && <StickerTab onAddSticker={props.onAddSticker} />}
+        {tab === 'captions' && <CaptionsPanel {...props} />}
+        {tab === 'text' && <TextPanel {...props} />}
+        {tab === 'stickers' && <StickerPanel {...props} />}
+        {tab === 'templates' && <TemplatesPanel {...props} />}
+        {tab === 'background' && <BackgroundPanel {...props} />}
+      </div>
+    </div>
+  );
+}
+
+/** Contextual properties for the clip or frame selected on the canvas. */
+function ClipPanel({ selectedClip, onSetTransform, onResetTransform, onDeleteClip }: InspectorTabsProps) {
+  if (!selectedClip) {
+    return (
+      <div className="space-y-2">
+        <div className="text-sm font-medium">Clip properties</div>
+        <div className="text-text-muted">Select a clip on the canvas or timeline to resize, reset, or remove its frame.</div>
+      </div>
+    );
+  }
+  const frameTransform = selectedClip.clip.transform ?? { x: 0, y: 0, width: 1, height: 1, scale: 1, opacity: 1, fit: 'cover' as const };
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-border-default bg-elevated/50 p-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] text-text-muted">Selected frame</div>
+            <div className="truncate text-xs font-medium">{selectedClip.clip.label || 'Video clip'}</div>
+          </div>
+          <button onClick={() => onDeleteClip(selectedClip.track.id, selectedClip.clip.id)} className="shrink-0 rounded border border-error/30 bg-error/10 px-2 py-1 text-[11px] text-error">Delete video</button>
+        </div>
+        <div className="mt-3 border-t border-border-default pt-3">
+          <div className="mb-2 flex items-center justify-between">
+            <div>
+              <div className="text-xs font-medium">Manual frame resize</div>
+              <div className="text-[11px] text-text-muted">Resize this frame without dragging its position.</div>
+            </div>
+            <button type="button" onClick={() => onResetTransform(selectedClip.track.id, selectedClip.clip.id)} className="rounded border border-border-default px-2 py-1 text-[11px] text-text-secondary hover:text-text-primary">Reset</button>
+          </div>
+          <label className="mb-2 block text-[11px] text-text-muted">
+            Width · {Math.round(frameTransform.width * 100)}%
+            <input type="range" min="0.1" max="1" step="0.01" value={frameTransform.width} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { width: Number(e.target.value) })} className="mt-1 w-full" />
+          </label>
+          <label className="block text-[11px] text-text-muted">
+            Height · {Math.round(frameTransform.height * 100)}%
+            <input type="range" min="0.1" max="1" step="0.01" value={frameTransform.height} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { height: Number(e.target.value) })} className="mt-1 w-full" />
+          </label>
+        </div>
       </div>
     </div>
   );
@@ -113,7 +224,15 @@ export function InspectorTabs(props: InspectorTabsProps) {
 function MediaTab({ selectedClip, media, mediaById, focus, playheadMs, onPatchClip, onSplitClip, onDeleteClip, onDuplicateClip, onAddAsset, onRemoveAsset, onUploadFile, onAssignEmptyFrame, onAddOverlayLayer, uploading, selectedEmptyTrackId, selectedEmptyFrameIndex }: InspectorTabsProps) {
   const editClip = focus === 'audio' && selectedClip?.track.kind !== 'audio' ? null : selectedClip;
   const canSplit = editClip ? canSplitClipAtTime(editClip.clip, playheadMs) : false;
-  const visibleMedia = focus === 'audio' ? media.filter((asset) => asset.type === 'audio' || asset.type === 'video') : media.filter((asset) => asset.type === 'video' || asset.type === 'image');
+  // Media focus shows the whole library (audio clips included) so every asset
+  // is addable/removable from one place; audio focus narrows to audio-bearing
+  // sources for the audio timeline.
+  const visibleMedia = focus === 'audio' ? media.filter((asset) => asset.type === 'audio' || asset.type === 'video') : media;
+  const [mediaQuery, setMediaQuery] = useState('');
+  const query = mediaQuery.trim().toLocaleLowerCase();
+  const matchingMedia = query
+    ? visibleMedia.filter((asset) => `${asset.name} ${asset.type}`.toLocaleLowerCase().includes(query))
+    : visibleMedia;
   return (
     <div className="space-y-3">
       {focus !== 'audio' && !editClip && selectedEmptyTrackId && (
@@ -148,7 +267,7 @@ function MediaTab({ selectedClip, media, mediaById, focus, playheadMs, onPatchCl
           {!canSplit && <p className="text-[11px] text-text-muted">Move the playhead at least 150 ms inside the clip to split.</p>}
         </div>
       ) : !selectedEmptyTrackId ? (
-        <div className="text-text-muted">{focus === 'audio' ? 'Select an audio clip in the Navigator or add a source from Project audio.' : 'Select a clip in the preview or Navigator to edit timing, trim, volume, and speed.'}</div>
+        <div className="text-text-muted">{focus === 'audio' ? 'Select an audio clip on the canvas or timeline to edit its timing and volume.' : 'Select a clip in the preview or Navigator to edit timing, trim, volume, and speed.'}</div>
       ) : null}
 
       <div className="pt-3 border-t border-border-default">
@@ -159,8 +278,23 @@ function MediaTab({ selectedClip, media, mediaById, focus, playheadMs, onPatchCl
             <input type="file" accept="video/*,audio/*,image/*" aria-label="Upload project media" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
           </label>
         </div>
+        <label className="mb-2 block">
+          <span className="sr-only">Search project {focus === 'audio' ? 'audio' : 'media'}</span>
+          <input
+            type="search"
+            value={mediaQuery}
+            onChange={(event) => setMediaQuery(event.target.value)}
+            placeholder={`Search ${focus === 'audio' ? 'audio' : 'media'}`}
+            className="w-full rounded border border-border-default bg-elevated px-2 py-1.5 text-xs text-text-primary placeholder:text-text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          />
+        </label>
         <div className="space-y-2 max-h-56 overflow-auto">
-          {visibleMedia.length === 0 ? <div className="text-text-muted">No {focus === 'audio' ? 'audio' : 'visual media'} in this project yet. Upload media here or on the project page.</div> : visibleMedia.map((asset) => (
+          {visibleMedia.length === 0 ? <div className="text-text-muted">No {focus === 'audio' ? 'audio' : 'media'} in this project yet. Upload media here or on the project page.</div> : matchingMedia.length === 0 ? (
+            <div className="text-text-muted" role="status" aria-live="polite">
+              <p>No project media matches “{mediaQuery}”.</p>
+              <button type="button" onClick={() => setMediaQuery('')} className="mt-1 text-accent-text hover:underline">Clear search</button>
+            </div>
+          ) : matchingMedia.map((asset) => (
             <div key={asset.id} className="rounded border border-border-default bg-elevated p-2">
               <div className="font-medium truncate" title={asset.name}>{asset.name}</div>
               <div className="text-[11px] text-text-muted">{asset.type} · {asset.durationSeconds ? `${asset.durationSeconds.toFixed(1)}s` : '—'}</div>
@@ -200,27 +334,177 @@ function MediaTab({ selectedClip, media, mediaById, focus, playheadMs, onPatchCl
   );
 }
 
-function StickerTab({ onAddSticker }: Pick<InspectorTabsProps, 'onAddSticker'>) {
+/** Sticker catalogue: every entry is a real text-overlay element on the canvas. */
+const STICKER_CATEGORIES: Array<{ id: string; label: string; items: string[] }> = [
+  { id: 'emoji', label: 'Emoji', items: ['✨', '🔥', '❤️', '👏', '💡', '✅', '🎉', '⭐', '👍', '🎙️', '💬', '🚀', '😂', '😮', '🙌', '💪', '🎯', '📌'] },
+  { id: 'reactions', label: 'Reactions', items: ['👍', '👎', '❤️', '😂', '😮', '😢', '🙌', '👏', '🔥', '💯'] },
+  { id: 'shapes', label: 'Shapes', items: ['●', '○', '■', '□', '▲', '△', '◆', '◇', '★', '☆', '♥', '➤'] },
+  { id: 'symbols', label: 'Icons & symbols', items: ['♪', '♫', '☀', '☁', '⚡', '☎', '✎', '⚑', '✂', '✓', '✕', '➔', '⏵', '⏸'] },
+];
+
+const STICKER_NAMES: Record<string, string> = {
+  '✨': 'sparkles', '🔥': 'fire', '❤️': 'heart', '👏': 'clap', '💡': 'bulb', '✅': 'check', '🎉': 'party', '⭐': 'star',
+  '👍': 'thumbs up', '🎙️': 'microphone', '💬': 'speech bubble', '🚀': 'rocket', '😂': 'laughing', '😮': 'wow', '🙌': 'raised hands',
+  '💪': 'flexed arm', '🎯': 'target', '📌': 'pin', '👎': 'thumbs down', '😢': 'crying', '💯': 'hundred points',
+  '●': 'circle', '○': 'ring', '■': 'square', '□': 'square outline', '▲': 'triangle', '△': 'triangle outline',
+  '◆': 'diamond', '◇': 'diamond outline', '★': 'star shape', '☆': 'star outline', '♥': 'heart shape', '➤': 'arrow',
+  '♪': 'music note', '♫': 'music notes', '☀': 'sun', '☁': 'cloud', '⚡': 'lightning', '☎': 'phone', '✎': 'pencil',
+  '⚑': 'flag', '✂': 'scissors', '✓': 'tick', '✕': 'cross', '➔': 'arrow', '⏵': 'play', '⏸': 'pause',
+};
+
+function describeSticker(item: string): string {
+  return STICKER_NAMES[item] ?? item;
+}
+
+function matchesSticker(item: string, categoryLabel: string, query: string): boolean {
+  const haystack = `${describeSticker(item)} ${categoryLabel}`.toLocaleLowerCase();
+  return haystack.includes(query) || item.includes(query);
+}
+
+function StickerPanel({ onAddSticker }: InspectorTabsProps) {
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLocaleLowerCase();
+  const categories = useMemo(
+    () => (q
+      ? STICKER_CATEGORIES
+        .map((category) => ({ ...category, items: category.items.filter((item) => matchesSticker(item, category.label, q)) }))
+        .filter((category) => category.items.length > 0)
+      : STICKER_CATEGORIES),
+    [q],
+  );
   return (
     <div className="space-y-4">
       <div>
         <div className="text-sm font-medium">Stickers</div>
-        <p className="mt-1 text-xs text-text-muted">Add a sticker to the canvas, then drag it into position.</p>
+        <p className="mt-1 text-xs text-text-muted">Click to add at the playhead, then drag it into position on the canvas.</p>
       </div>
-      <div className="grid grid-cols-4 gap-2">
-        {['✨', '🔥', '❤️', '👏', '💡', '✅', '🎉', '⭐', '👍', '🎙️', '💬', '🚀'].map((emoji) => (
-          <button key={emoji} type="button" onClick={() => onAddSticker?.(emoji)} className="flex h-11 items-center justify-center rounded-xl border border-border-default bg-elevated text-xl transition hover:border-accent/60 hover:bg-accent/10" aria-label={`Add ${emoji} sticker`}>{emoji}</button>
-        ))}
-      </div>
+      <label className="block">
+        <span className="sr-only">Search stickers</span>
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search stickers"
+          className="w-full rounded border border-border-default bg-elevated px-2 py-1.5 text-xs text-text-primary placeholder:text-text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        />
+      </label>
+      {categories.length === 0 ? (
+        <div className="text-text-muted" role="status" aria-live="polite">
+          <p>No stickers match “{query}”.</p>
+          <button type="button" onClick={() => setQuery('')} className="mt-1 text-accent-text hover:underline">Clear search</button>
+        </div>
+      ) : categories.map((category) => (
+        <div key={category.id}>
+          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">{category.label}</div>
+          <div className="grid grid-cols-4 gap-2">
+            {category.items.map((item, index) => (
+              <button key={`${category.id}-${index}`} type="button" onClick={() => onAddSticker?.(item)} className="flex h-11 items-center justify-center rounded-xl border border-border-default bg-elevated text-xl transition hover:border-accent/60 hover:bg-accent/10" aria-label={`Add ${describeSticker(item)} sticker`}>{item}</button>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
 
-function TextTab({ timeline, playheadMs, selectedCaptionId, onSelectCaption, onAddCaption, onUpdateCaption, onDeleteCaption, onApplyCaptionStyle, selectedOverlayId, onSelectOverlay, onAddOverlay, onUpdateOverlay, onDeleteOverlay, onImportSrt }: InspectorTabsProps) {
-  const captions = timeline.captions ?? [];
+// Safe font stacks: the composition renderer draws text through canvas
+// `ctx.font`, so only fonts resolvable by the browser render — these stacks
+// all end in a guaranteed generic family.
+const FONT_FAMILY_OPTIONS: Array<{ label: string; value: string }> = [
+  { label: 'Sans (Inter / system)', value: 'Inter, system-ui, sans-serif' },
+  { label: 'Serif (Georgia)', value: 'Georgia, "Times New Roman", serif' },
+  { label: 'Monospace', value: '"Courier New", monospace' },
+  { label: 'Display (Impact)', value: 'Impact, "Arial Black", sans-serif' },
+];
+
+function TextPanel({ timeline, playheadMs, selectedOverlayId, onSelectOverlay, onAddOverlay, onUpdateOverlay, onDeleteOverlay }: InspectorTabsProps) {
   const overlays = timeline.textOverlays ?? [];
-  const caption = captions.find((c) => c.id === selectedCaptionId) ?? null;
   const overlay = overlays.find((o) => o.id === selectedOverlayId) ?? null;
+  return (
+    <div className="space-y-4">
+      <div>
+        <div className="text-sm font-medium">Add text</div>
+        <div className="mt-1.5 flex gap-1.5 flex-wrap">
+          {TEXT_OVERLAY_PRESETS.map((preset) => (
+            <button key={preset.id} onClick={() => onAddOverlay(preset.values)} className="px-2 py-1 rounded border border-border-default bg-elevated">{preset.label}</button>
+          ))}
+          <button onClick={() => onAddOverlay()} className="px-2 py-1 rounded border border-border-default bg-elevated">Body text</button>
+        </div>
+        <div className="text-[11px] text-text-muted mt-1">Playhead {(playheadMs / 1000).toFixed(1)}s — new text starts there.</div>
+      </div>
+
+      {overlays.length === 0 ? <div className="text-text-muted">No text overlays yet — add a heading or subtitle above.</div> : (
+        <div className="space-y-1 max-h-32 overflow-auto">
+          {overlays.map((o) => (
+            <button key={o.id} onClick={() => onSelectOverlay(o.id)} className={`w-full text-left px-2 py-1 rounded border truncate ${selectedOverlayId === o.id ? 'border-accent bg-accent/10' : 'border-border-default bg-elevated'}`}>
+              {o.startMs / 1000}s — {o.text || '(empty)'}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {overlay && (
+        <div className="space-y-2 rounded border border-border-default bg-elevated p-2">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Edit text</div>
+          <textarea value={overlay.text} onChange={(e) => onUpdateOverlay(overlay.id, { text: e.target.value })} rows={2} className="w-full bg-elevated border border-border-default rounded px-2 py-1" aria-label="Text content" />
+          <div className="grid grid-cols-2 gap-2">
+            <NumberField label="Start (ms)" value={overlay.startMs} min={0} onChange={(n) => onUpdateOverlay(overlay.id, { startMs: Math.max(0, Math.floor(n)) })} />
+            <NumberField label="End (ms)" value={overlay.endMs} min={0} onChange={(n) => onUpdateOverlay(overlay.id, { endMs: Math.max(0, Math.floor(n)) })} />
+          </div>
+          <label className="block">
+            <div className="text-text-muted mb-1">Font</div>
+            <select value={overlay.fontFamily || FONT_FAMILY_OPTIONS[0].value} onChange={(e) => onUpdateOverlay(overlay.id, { fontFamily: e.target.value })} className="w-full bg-elevated border border-border-default rounded px-2 py-1">
+              {FONT_FAMILY_OPTIONS.map((font) => (
+                <option key={font.value} value={font.value}>{font.label}</option>
+              ))}
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <NumberField label="Font size" value={overlay.fontSize} min={10} max={160} onChange={(n) => onUpdateOverlay(overlay.id, { fontSize: clamp(Math.floor(n), 10, 160) })} />
+            <label className="block">
+              <div className="text-text-muted mb-1">Weight</div>
+              <select value={overlay.fontWeight} onChange={(e) => onUpdateOverlay(overlay.id, { fontWeight: e.target.value === 'bold' ? 'bold' : 'normal' })} className="w-full bg-elevated border border-border-default rounded px-2 py-1">
+                <option value="normal">Normal</option>
+                <option value="bold">Bold</option>
+              </select>
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <div className="text-text-muted mb-1">Color</div>
+              <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(overlay.color) ? overlay.color : '#ffffff'} onChange={(e) => onUpdateOverlay(overlay.id, { color: e.target.value })} className="w-full h-8 bg-elevated border border-border-default rounded" />
+            </label>
+            <label className="block">
+              <div className="text-text-muted mb-1">Align</div>
+              <select value={overlay.align} onChange={(e) => onUpdateOverlay(overlay.id, { align: e.target.value as 'left' | 'center' | 'right' })} className="w-full bg-elevated border border-border-default rounded px-2 py-1">
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <div className="text-text-muted mb-1">X ({overlay.x.toFixed(2)})</div>
+              <input type="range" min={0} max={1} step={0.01} value={overlay.x} onChange={(e) => onUpdateOverlay(overlay.id, { x: Number(e.target.value) })} className="w-full" />
+            </label>
+            <label className="block">
+              <div className="text-text-muted mb-1">Y ({overlay.y.toFixed(2)})</div>
+              <input type="range" min={0} max={1} step={0.01} value={overlay.y} onChange={(e) => onUpdateOverlay(overlay.id, { y: Number(e.target.value) })} className="w-full" />
+            </label>
+          </div>
+          <div className="flex gap-2">
+            <button onClick={() => onDeleteOverlay(overlay.id)} className="px-2 py-1.5 rounded border border-error/30 text-error bg-error/10">Delete text</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CaptionsPanel({ timeline, selectedCaptionId, onSelectCaption, onAddCaption, onUpdateCaption, onDeleteCaption, onApplyCaptionStyle, onImportSrt }: InspectorTabsProps) {
+  const captions = timeline.captions ?? [];
+  const caption = captions.find((c) => c.id === selectedCaptionId) ?? null;
 
   const exportSrt = () => {
     if (captions.length === 0) return;
@@ -247,7 +531,7 @@ function TextTab({ timeline, playheadMs, selectedCaptionId, onSelectCaption, onA
             <button onClick={onAddCaption} className="px-2 py-1 rounded border border-border-default bg-elevated">+ Add</button>
           </div>
         </div>
-        {captions.length === 0 ? <div className="text-text-muted">No captions yet.</div> : (
+        {captions.length === 0 ? <div className="text-text-muted">No captions yet. Add one at the playhead or import an SRT file.</div> : (
           <div className="space-y-1 max-h-32 overflow-auto mb-2">
             {captions.map((c) => (
               <button key={c.id} onClick={() => onSelectCaption(c.id)} className={`w-full text-left px-2 py-1 rounded border truncate ${selectedCaptionId === c.id ? 'border-accent bg-accent/10' : 'border-border-default bg-elevated'}`}>
@@ -258,7 +542,8 @@ function TextTab({ timeline, playheadMs, selectedCaptionId, onSelectCaption, onA
         )}
         {caption && (
           <div className="space-y-2 rounded border border-border-default bg-elevated p-2">
-            <textarea value={caption.text} onChange={(e) => onUpdateCaption(caption.id, { text: e.target.value })} rows={2} className="w-full bg-elevated border border-border-default rounded px-2 py-1" />
+            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-text-muted">Edit caption</div>
+            <textarea value={caption.text} onChange={(e) => onUpdateCaption(caption.id, { text: e.target.value })} rows={2} className="w-full bg-elevated border border-border-default rounded px-2 py-1" aria-label="Caption text" />
             <div className="grid grid-cols-2 gap-2">
               <NumberField label="Start (ms)" value={caption.startMs} min={0} onChange={(n) => onUpdateCaption(caption.id, { startMs: Math.max(0, Math.floor(n)) })} />
               <NumberField label="End (ms)" value={caption.endMs} min={0} onChange={(n) => onUpdateCaption(caption.id, { endMs: Math.max(0, Math.floor(n)) })} />
@@ -292,69 +577,6 @@ function TextTab({ timeline, playheadMs, selectedCaptionId, onSelectCaption, onA
       </div>
 
       <div className="pt-3 border-t border-border-default">
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-sm font-medium">Text overlays</div>
-          <button onClick={() => onAddOverlay()} className="px-2 py-1 rounded border border-border-default bg-elevated">+ Add text</button>
-        </div>
-        {overlays.length === 0 ? <div className="text-text-muted">No text overlays yet.</div> : (
-          <div className="space-y-1 max-h-32 overflow-auto mb-2">
-            {overlays.map((o) => (
-              <button key={o.id} onClick={() => onSelectOverlay(o.id)} className={`w-full text-left px-2 py-1 rounded border truncate ${selectedOverlayId === o.id ? 'border-accent bg-accent/10' : 'border-border-default bg-elevated'}`}>
-                {o.startMs / 1000}s — {o.text || '(empty)'}
-              </button>
-            ))}
-          </div>
-        )}
-        {overlay && (
-          <div className="space-y-2 rounded border border-border-default bg-elevated p-2">
-            <textarea value={overlay.text} onChange={(e) => onUpdateOverlay(overlay.id, { text: e.target.value })} rows={2} className="w-full bg-elevated border border-border-default rounded px-2 py-1" />
-            <div className="grid grid-cols-2 gap-2">
-              <NumberField label="Start (ms)" value={overlay.startMs} min={0} onChange={(n) => onUpdateOverlay(overlay.id, { startMs: Math.max(0, Math.floor(n)) })} />
-              <NumberField label="End (ms)" value={overlay.endMs} min={0} onChange={(n) => onUpdateOverlay(overlay.id, { endMs: Math.max(0, Math.floor(n)) })} />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <NumberField label="Font size" value={overlay.fontSize} min={10} max={160} onChange={(n) => onUpdateOverlay(overlay.id, { fontSize: clamp(Math.floor(n), 10, 160) })} />
-              <label className="block">
-                <div className="text-text-muted mb-1">Weight</div>
-                <select value={overlay.fontWeight} onChange={(e) => onUpdateOverlay(overlay.id, { fontWeight: e.target.value === 'bold' ? 'bold' : 'normal' })} className="w-full bg-elevated border border-border-default rounded px-2 py-1">
-                  <option value="normal">Normal</option>
-                  <option value="bold">Bold</option>
-                </select>
-              </label>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block">
-                <div className="text-text-muted mb-1">Color</div>
-                <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(overlay.color) ? overlay.color : '#ffffff'} onChange={(e) => onUpdateOverlay(overlay.id, { color: e.target.value })} className="w-full h-8 bg-elevated border border-border-default rounded" />
-              </label>
-              <label className="block">
-                <div className="text-text-muted mb-1">Align</div>
-                <select value={overlay.align} onChange={(e) => onUpdateOverlay(overlay.id, { align: e.target.value as 'left' | 'center' | 'right' })} className="w-full bg-elevated border border-border-default rounded px-2 py-1">
-                  <option value="left">Left</option>
-                  <option value="center">Center</option>
-                  <option value="right">Right</option>
-                </select>
-              </label>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block">
-                <div className="text-text-muted mb-1">X ({overlay.x.toFixed(2)})</div>
-                <input type="range" min={0} max={1} step={0.01} value={overlay.x} onChange={(e) => onUpdateOverlay(overlay.id, { x: Number(e.target.value) })} className="w-full" />
-              </label>
-              <label className="block">
-                <div className="text-text-muted mb-1">Y ({overlay.y.toFixed(2)})</div>
-                <input type="range" min={0} max={1} step={0.01} value={overlay.y} onChange={(e) => onUpdateOverlay(overlay.id, { y: Number(e.target.value) })} className="w-full" />
-              </label>
-            </div>
-            <div className="flex gap-2">
-              <button onClick={() => onDeleteOverlay(overlay.id)} className="px-2 py-1.5 rounded border border-error/30 text-error bg-error/10">Delete text</button>
-            </div>
-          </div>
-        )}
-        <div className="text-[11px] text-text-muted mt-2">Playhead: {(playheadMs / 1000).toFixed(1)}s — new items start at the playhead.</div>
-      </div>
-
-      <div className="pt-3 border-t border-border-default">
         <div className="text-sm font-medium mb-2">Caption styles</div>
         <div className="text-[11px] text-text-muted mb-2">Applies to the selected caption, or becomes the style for new captions.</div>
         <div className="flex gap-1 flex-wrap">
@@ -367,53 +589,47 @@ function TextTab({ timeline, playheadMs, selectedCaptionId, onSelectCaption, onA
   );
 }
 
-function FramingTab({ timeline, media, selectedClip, onDeleteClip, framingPadding, onSetBackground, onSetBackgroundMedia, onSetBackgroundFit, onSetPremiumVisual, onSetPadding, onSetTransform, onResetTransform }: InspectorTabsProps) {
-  const imageAssets = useMemo(() => media.filter((m) => m.type === 'image'), [media]);
-  const frameTransform = selectedClip?.clip.transform ?? { x: 0, y: 0, width: 1, height: 1, scale: 1, opacity: 1, fit: 'cover' as const };
+/** Design presets — the engine-backed "templates" the editor can really apply. */
+function TemplatesPanel({ timeline, onSetPremiumVisual }: InspectorTabsProps) {
   return (
     <div className="space-y-3">
-      {selectedClip && (
-        <div className="rounded-xl border border-border-default bg-elevated/50 p-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[11px] text-text-muted">Selected frame</div>
-              <div className="truncate text-xs font-medium">{selectedClip.clip.label || 'Video clip'}</div>
-            </div>
-            <button onClick={() => onDeleteClip(selectedClip.track.id, selectedClip.clip.id)} className="shrink-0 rounded border border-error/30 bg-error/10 px-2 py-1 text-[11px] text-error">Delete video</button>
-          </div>
-          <div className="mt-3 border-t border-border-default pt-3">
-            <div className="mb-2 flex items-center justify-between">
-              <div>
-                <div className="text-xs font-medium">Manual frame resize</div>
-                <div className="text-[11px] text-text-muted">Resize this frame without dragging its position.</div>
-              </div>
-              <button type="button" onClick={() => onResetTransform(selectedClip.track.id, selectedClip.clip.id)} className="rounded border border-border-default px-2 py-1 text-[11px] text-text-secondary hover:text-text-primary">Reset</button>
-            </div>
-            <label className="mb-2 block text-[11px] text-text-muted">
-              Width · {Math.round(frameTransform.width * 100)}%
-              <input type="range" min="0.1" max="1" step="0.01" value={frameTransform.width} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { width: Number(e.target.value) })} className="mt-1 w-full" />
-            </label>
-            <label className="block text-[11px] text-text-muted">
-              Height · {Math.round(frameTransform.height * 100)}%
-              <input type="range" min="0.1" max="1" step="0.01" value={frameTransform.height} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { height: Number(e.target.value) })} className="mt-1 w-full" />
-            </label>
-          </div>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-2">
-        <label className="block">
-          <div className="text-text-muted mb-1">Background type</div>
-          <select
-            value={timeline.backgroundMediaAssetId ? 'image' : 'color'}
-            onChange={(e) => { if (e.target.value === 'color') onSetBackgroundMedia(null); else onSetBackgroundMedia(imageAssets[0]?.id ?? null); }}
-            className="w-full bg-elevated border border-border-default rounded px-2 py-1"
-          >
-            <option value="color">Solid color</option>
-            <option value="image" disabled={imageAssets.length === 0}>Image</option>
-          </select>
-        </label>
+      <div>
+        <div className="text-sm font-medium">Templates</div>
+        <p className="mt-1 text-xs text-text-muted">Design presets applied to the whole composition. Your media and edits stay unchanged.</p>
       </div>
+      <div className="grid grid-cols-2 gap-2">
+        {PREMIUM_VISUAL_PRESETS.map((preset) => (
+          <button key={preset.id} type="button" onClick={() => onSetPremiumVisual({ ...preset.config })} aria-pressed={timeline.premiumVisual?.presetId === preset.id} className={`rounded-lg border px-2 py-2 text-left transition ${timeline.premiumVisual?.presetId === preset.id ? 'border-accent bg-accent/10' : 'border-border-default bg-elevated hover:border-accent/50'}`}>
+            <span className="block text-[11px] font-medium">{preset.label}</span>
+            <span className="mt-0.5 block text-[10px] text-text-muted">{preset.description}</span>
+          </button>
+        ))}
+      </div>
+      {timeline.premiumVisual && <button type="button" onClick={() => onSetPremiumVisual(undefined)} className="text-[11px] text-text-muted underline underline-offset-2 hover:text-text-primary">Remove template styling</button>}
+      <div className="rounded-xl border border-border-subtle bg-elevated/50 p-2 text-[11px] text-text-muted">
+        Frame layouts (Solo, Split, PiP, Trio, Centered) live under the canvas — they arrange frames, not styling.
+      </div>
+    </div>
+  );
+}
+
+/** Background surface: solid color or a project image, with fit control. */
+function BackgroundPanel({ timeline, media, onSetBackground, onSetBackgroundMedia, onSetBackgroundFit, onUploadFile }: InspectorTabsProps) {
+  const imageAssets = useMemo(() => media.filter((m) => m.type === 'image'), [media]);
+  return (
+    <div className="space-y-3">
+      <div className="text-sm font-medium">Background</div>
+      <label className="block">
+        <div className="text-text-muted mb-1">Background type</div>
+        <select
+          value={timeline.backgroundMediaAssetId ? 'image' : 'color'}
+          onChange={(e) => { if (e.target.value === 'color') onSetBackgroundMedia(null); else onSetBackgroundMedia(imageAssets[0]?.id ?? null); }}
+          className="w-full bg-elevated border border-border-default rounded px-2 py-1"
+        >
+          <option value="color">Solid color</option>
+          <option value="image" disabled={imageAssets.length === 0}>Image</option>
+        </select>
+      </label>
 
       {timeline.backgroundMediaAssetId ? (
         <div className="grid grid-cols-1 gap-3">
@@ -426,44 +642,43 @@ function FramingTab({ timeline, media, selectedClip, onDeleteClip, framingPaddin
           <label className="block">
             <div className="text-text-muted mb-1">Background fit</div>
             <select value={timeline.backgroundFit ?? 'cover'} onChange={(e) => onSetBackgroundFit(e.target.value === 'contain' ? 'contain' : 'cover')} className="w-full bg-elevated border border-border-default rounded px-2 py-1">
-              <option value="cover">Cover</option>
-              <option value="contain">Contain</option>
+              <option value="cover">Fill (cover)</option>
+              <option value="contain">Fit (contain)</option>
             </select>
           </label>
+          <div>
+            <div className="text-text-muted mb-1">Upload a custom background</div>
+            <label className={`inline-block px-2 py-1 rounded border border-border-default bg-elevated cursor-pointer ${imageAssets.length === 0 ? '' : ''}`}>
+              Upload image
+              <input type="file" accept="image/*" aria-label="Upload background image" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
+            </label>
+            <p className="mt-1 text-[11px] text-text-muted">After uploading, pick the image above to apply it.</p>
+          </div>
         </div>
       ) : (
-        <label className="block">
-          <div className="text-text-muted mb-1">Background color</div>
-          <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(timeline.background) ? timeline.background : '#000000'} onChange={(e) => onSetBackground(e.target.value)} className="w-full h-8 bg-elevated border border-border-default rounded" />
-        </label>
-      )}
-
-      <div className="space-y-2 border-t border-border-default pt-3">
-        <div>
-          <div className="text-xs font-medium">Premium visual preset</div>
-          <div className="text-[11px] text-text-muted">Editable starting points. Your recording stays unchanged.</div>
+        <div className="space-y-2">
+          <label className="block">
+            <div className="text-text-muted mb-1">Background color</div>
+            <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(timeline.background) ? timeline.background : '#000000'} onChange={(e) => onSetBackground(e.target.value)} className="w-full h-8 bg-elevated border border-border-default rounded" />
+          </label>
+          <div>
+            <div className="text-text-muted mb-1">Quick colors</div>
+            <div className="flex flex-wrap gap-1.5">
+              {['#000000', '#0F172A', '#111820', '#1C1917', '#F6F0E6', '#FFFFFF', '#C08552'].map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  onClick={() => onSetBackground(color)}
+                  aria-label={`Set background ${color}`}
+                  title={color}
+                  className={`h-6 w-6 rounded border transition ${timeline.background?.toLowerCase() === color.toLowerCase() ? 'border-accent ring-2 ring-accent/40' : 'border-border-default'}`}
+                  style={{ backgroundColor: color }}
+                />
+              ))}
+            </div>
+          </div>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          {PREMIUM_VISUAL_PRESETS.map((preset) => (
-            <button key={preset.id} type="button" onClick={() => onSetPremiumVisual({ ...preset.config })} className={`rounded-lg border px-2 py-2 text-left transition ${timeline.premiumVisual?.presetId === preset.id ? 'border-accent bg-accent/10' : 'border-border-default bg-elevated hover:border-accent/50'}`}>
-              <span className="block text-[11px] font-medium">{preset.label}</span>
-              <span className="mt-0.5 block text-[10px] text-text-muted">{preset.description}</span>
-            </button>
-          ))}
-        </div>
-        {timeline.premiumVisual && <button type="button" onClick={() => onSetPremiumVisual(undefined)} className="text-[11px] text-text-muted underline underline-offset-2 hover:text-text-primary">Remove premium styling</button>}
-      </div>
-
-      {timeline.framingLayout === 'centered' && (
-        <label className="block">
-          <div className="text-text-muted mb-1">Centered padding ({Math.round(framingPadding * 100)}%)</div>
-          <input type="range" min={0} max={0.3} step={0.01} value={framingPadding} onChange={(e) => onSetPadding(Number(e.target.value))} className="w-full" />
-        </label>
       )}
-
-      <div className="rounded-xl border border-border-subtle bg-elevated/50 p-2 text-[11px] text-text-muted">
-        Select an empty frame to assign media, or use the Media tab to replace and edit clip timing.
-      </div>
     </div>
   );
 }
