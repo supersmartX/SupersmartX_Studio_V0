@@ -37,7 +37,7 @@ const WASTE_ITEMS = [
 const METRICS = [
   { value: '1 Take', label: 'Target recording cycle' },
   { value: 'Zero', label: 'Timeline editing needed' },
-  { value: '3 Formats', label: 'Native 9:16, 16:9, 1:1 outputs' },
+  { value: '4 Ratios', label: 'Native 16:9, 9:16, 1:1, 4:5 outputs' },
 ];
 
 const FLOW_STEPS = [
@@ -54,6 +54,12 @@ const FLOW_STEPS = [
       'Capture direct 1080p video straight through your browser pipeline with zero latency, background noise filtering, and no desktop apps choking device memory.',
   },
   {
+    stage: 'Edit',
+    title: 'One-Canvas Browser Editor',
+    description:
+      'Import footage you already have or polish the take you just captured. Add text, captions, stickers, background and audio directly on the canvas - no timeline to learn.',
+  },
+  {
     stage: 'Publish',
     title: 'Multi-Platform Instant Export Pipeline',
     description:
@@ -64,7 +70,9 @@ const FLOW_STEPS = [
 const FREE_FEATURES = [
   'Unlimited teleprompter',
   'Unlimited recording duration',
-  'Standard 720p output preview',
+  'Video import & browser editing',
+  '720p exports with watermark',
+  'Unlimited local downloads',
 ];
 
 // First item is the economic anchor of the tier and is rendered highlighted.
@@ -92,7 +100,11 @@ const FAQ_ITEMS = [
   },
   {
     q: 'Do I need editing software or editing skills?',
-    a: 'No. There is no timeline to edit. Creator renders native, perfectly framed 9:16, 16:9 and 1:1 ratios without re-cropping footage or touching timeline software.',
+    a: 'No. There is no timeline to learn. The built-in editor lets you add text, captions, stickers, backgrounds and audio directly on the canvas, then renders native 9:16, 16:9, 1:1 and 4:5 ratios without re-cropping footage.',
+  },
+  {
+    q: 'Can I use videos I already recorded?',
+    a: 'Yes. Use Import Video on the Studio screen to bring footage in from your device, then edit and export it exactly like a take you recorded inside the app. On the free plan, imported projects are stored privately on your device.',
   },
   {
     q: 'What do I need to get started?',
@@ -100,7 +112,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How much does SupersmartX Studio cost?',
-    a: 'Free forever with an unlimited teleprompter, unlimited recording duration, YouTube 16:9, 720p, unlimited local downloads and watermark. Creator adds higher resolution, cloud storage, and expanded export formats. Creator is a monthly or yearly subscription that renews automatically until canceled. Canceling stops future renewals, and access continues through the paid period.',
+    a: 'Free forever with an unlimited teleprompter, unlimited recording duration, video import and browser editing, YouTube 16:9, 720p exports with a watermark, and unlimited local downloads. Creator adds higher resolution, cloud storage, and expanded export formats. Creator is a monthly or yearly subscription that renews automatically until canceled. Canceling stops future renewals, and access continues through the paid period.',
   },
   {
     q: 'Is there a watermark on the free plan?',
@@ -205,6 +217,25 @@ function FlowStepIcon({ index }: { index: number }) {
       </svg>
     );
   }
+  if (index === 2) {
+    return (
+      <svg
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M4 7V4h16v3" />
+        <path d="M9 20h6" />
+        <path d="M12 4v16" />
+      </svg>
+    );
+  }
   return (
     <svg
       width="20"
@@ -217,10 +248,10 @@ function FlowStepIcon({ index }: { index: number }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M4 12h8" />
-      <path d="M4 18V6" />
-      <path d="M12 18V6" />
-      <path d="m17 12 3-2v8l-3-2" />
+      <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
+      <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" />
+      <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
+      <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
     </svg>
   );
 }
@@ -299,7 +330,9 @@ export default function LandingPage() {
       setHasPendingPlan(true);
     } catch {}
     if (session?.user) {
-      router.push(`/studio?checkout=${plan}`);
+      // /studio/record owns checkout intent handling (?checkout= or the
+      // sxs-pending-plan fallback); /studio never reads it, so route there.
+      router.push(`/studio/record?checkout=${plan}`);
     } else {
       setAuthIntent('register');
       setIsAuthModalOpen(true);
@@ -669,7 +702,7 @@ export default function LandingPage() {
               >
                 <path d="M12 2.6C12.55 2.6 12.88 3.15 13.08 4.7c.62 4.7 1.52 5.6 6.22 6.22 1.55.2 2.1.53 2.1 1.08s-.55.88-2.1 1.08c-4.7.62-5.6 1.52-6.22 6.22-.2 1.55-.53 2.1-1.08 2.1s-.88-.55-1.08-2.1c-.62-4.7-1.52-5.6-6.22-6.22C3.15 12.88 2.6 12.55 2.6 12s.55-.88 2.1-1.08c4.7-.62 5.6-1.52 6.22-6.22C11.12 3.15 11.45 2.6 12 2.6Z" />
               </svg>
-              <span>SuperSmartX Studio</span>
+              <span>SupersmartX Studio</span>
             </div>
 
             <h1>
@@ -702,9 +735,10 @@ export default function LandingPage() {
                 } as React.CSSProperties
               }
             >
-              The browser-based studio that turns rough scripts into
-              platform-ready Reels, Shorts, and YouTube videos in one take-with
-              voice-paced prompting and zero manual timeline editing.
+              The browser-based studio that turns rough scripts — or videos you
+              already have — into platform-ready Reels, Shorts, and YouTube
+              videos in one take. Voice-paced prompting, one-canvas editing,
+              and zero manual timeline work.
             </p>
 
             <div className="lsx-hero-actions">
@@ -797,11 +831,11 @@ export default function LandingPage() {
             <div className="lsx-section-header">
               <span className="lsx-section-label">How it works</span>
               <h2 id="flow-title" className="lsx-section-title">
-                Script → Record → Publish
+                Script → Record → Edit → Publish
               </h2>
               <p className="lsx-section-subtitle">
-                Voice-paced prompting + precision capture + instant multi-format
-                export.
+                Voice-paced prompting or instant import, one-canvas editing,
+                then multi-format export.
               </p>
             </div>
             <ol className="lsx-flow-steps">
@@ -900,7 +934,7 @@ export default function LandingPage() {
                   ))}
                 </ul>
                 <p className="lsx-plan-note">
-                  Ideal for testing browser compatibility
+                  {PRICING_PLANS.free.forLabel}
                 </p>
                 <button
                   type="button"
