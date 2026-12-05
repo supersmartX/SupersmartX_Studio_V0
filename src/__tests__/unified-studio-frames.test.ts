@@ -23,7 +23,6 @@ import {
   appendClipToTrack,
   LAYOUT_SLOT_COUNTS,
 } from '@/lib/editor/timeline-ops';
-import { CREATE_MODES } from '@/components/create/create-modes';
 
 function makeClip(id: string, overrides: Partial<CompositionClip> = {}): CompositionClip {
   return {
@@ -211,24 +210,5 @@ describe('media assigned to an empty frame lands in that frame', () => {
     // geometry from the same deriveLayoutTransform call, so verify slots map.
     const slots = getFramingSlots(split, 0);
     expect(slots.map((s) => s.trackId)).toEqual(['v1', 'v2']);
-  });
-});
-
-describe('creation modes are configurations, not separate editors', () => {
-  it('every mode declares a starting canvas; Short Clips is portrait-first', () => {
-    for (const mode of CREATE_MODES) {
-      if (mode.slug === 'short-clips') {
-        expect(mode.defaultAspectRatio).toBe('9:16');
-      } else if (mode.slug === 'start-scratch') {
-        expect(mode.defaultAspectRatio).toBeNull(); // user chooses
-      } else {
-        expect(mode.defaultAspectRatio).toBe('16:9');
-      }
-    }
-  });
-
-  it('Start from Scratch accepts a blank project (no media required)', () => {
-    const scratch = CREATE_MODES.find((m) => m.slug === 'start-scratch');
-    expect(scratch?.canSkipMedia).toBe(true);
   });
 });

@@ -8,7 +8,6 @@ import { listLocalProjects } from '@/lib/local-projects-store';
 import { HomeWorkspaceHeader } from '@/components/home/HomeWorkspaceHeader';
 import {
   ArrowRightIcon,
-  CameraIcon,
   ExportsIcon,
   LibraryIcon,
   ProjectsIcon,
@@ -166,7 +165,6 @@ export default function HomePage() {
     { label: 'Studio', href: '/studio', icon: SparkleIcon, description: 'Record, import, and edit in one workspace' },
     { label: 'Projects', href: '/projects', icon: ProjectsIcon, description: 'Open an existing project' },
     { label: 'Import', href: '/library', icon: LibraryIcon, description: 'Upload media to your library' },
-    { label: 'Create', href: '/create', icon: CameraIcon, description: 'Start from a framed template' },
   ];
 
   const planLabel = stats?.plan ? stats.plan.charAt(0).toUpperCase() + stats.plan.slice(1) : null;
@@ -282,7 +280,7 @@ export default function HomePage() {
                       {isGuest
                         ? 'Nothing on this device yet. Start with '
                         : 'No projects yet. Start with '}
-                      <Link href="/create" className="text-accent hover:underline">
+                      <Link href="/studio" className="text-accent hover:underline">
                         New Project
                       </Link>{' '}
                       or record a take in the{' '}

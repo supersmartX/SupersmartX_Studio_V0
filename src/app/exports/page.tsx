@@ -363,7 +363,6 @@ export default function ExportsPage() {
               <p className="mt-2 text-sm text-text-muted max-w-md mx-auto">When you export a recording or editor timeline, the rendered output will appear here. Exports are saved to your account, so signing in restores your export history on any device.</p>
               <div className="mt-5 flex items-center justify-center gap-3">
                 <Link href="/studio" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-white shadow-sm shadow-accent/20 transition-all hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">Open Studio</Link>
-                <Link href="/create" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border-default bg-elevated px-4 text-sm font-medium text-text-primary transition-all hover:border-border-strong hover:bg-overlay focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">Open Create</Link>
               </div>
             </div>
           ) : loading ? (

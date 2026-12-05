@@ -53,7 +53,7 @@ export default async function StudioEditorPage({ params, searchParams }: { param
         {!project ? (
           <div className="p-6 text-text-muted">
             Project not found.{' '}
-            <Link href="/create" className="text-accent hover:underline">Back to Create</Link>
+            <Link href="/studio" className="text-accent hover:underline">Back to Studio</Link>
           </div>
         ) : (
           <VideoEditor projectId={projectId} projectTitle={project.name} initialConfig={projectInitialConfig} />

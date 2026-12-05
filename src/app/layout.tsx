@@ -46,6 +46,7 @@ export const metadata: Metadata = {
   },
   description: SEO_CONFIG.defaultDescription,
   metadataBase: new URL(SEO_CONFIG.siteUrl),
+  manifest: '/site.webmanifest',
   alternates: {
     canonical: SEO_CONFIG.siteUrl,
   },
