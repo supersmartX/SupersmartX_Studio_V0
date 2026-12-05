@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useShell } from './ShellContext';
 import { SHELL_NAV_ITEMS, isNavActive } from './nav';
 import { ArrowLeftIcon, ChevronRightIcon, MenuIcon, SearchIcon, SparkleIcon } from '@/components/icons';
@@ -70,6 +70,22 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
   const showBackButton = workspaceHeader?.showBackButton ?? Boolean(visibleBreadcrumbs?.length);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const isGuest = status === 'unauthenticated';
+  // The editable title is controlled by a value that round-trips through the
+  // workspace (input → onTitleChange → editor state → ShellContext → back).
+  // Driving the input directly off that value drops fast keystrokes and held
+  // Backspace repeats: they land between renders and get restored to the stale
+  // published title. A local draft applies every edit instantly; it is cleared
+  // on blur and re-synced whenever the published title changes while unfocused,
+  // so external renames still appear.
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  const titleInput = titleDraft ?? title;
+  // The draft ends when focus leaves the input, or when the published title
+  // has caught up with it (the round-trip completed). An external title change
+  // while the input is focused stays masked until blur — the user's in-progress
+  // edit wins.
+  useEffect(() => {
+    if (titleDraft !== null && title === titleDraft) setTitleDraft(null);
+  }, [title, titleDraft]);
 
   const handleBack = () => {
     if (workspaceHeader?.onBack) {
@@ -138,8 +154,12 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
             <div className="flex items-center gap-2 min-w-0">
               {title && (workspaceHeader?.onTitleChange ? (
                 <input
-                  value={title}
-                  onChange={(event) => workspaceHeader.onTitleChange?.(event.target.value)}
+                  value={titleInput}
+                  onChange={(event) => {
+                    setTitleDraft(event.target.value);
+                    workspaceHeader.onTitleChange?.(event.target.value);
+                  }}
+                  onBlur={() => setTitleDraft(null)}
                   maxLength={120}
                   spellCheck={false}
                   aria-label={workspaceHeader.titleEditLabel ?? 'Project name'}

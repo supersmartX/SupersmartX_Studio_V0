@@ -122,11 +122,11 @@ export interface InspectorTabsProps {
   // SRT caption import (parse + bulk-add is owned by the editor shell).
   onImportSrt: (file: File) => void;
   /**
-   * When the workspace's ContextualToolRail owns tool selection on desktop,
-   * the built-in tab strip renders only below lg so the same tools are never
-   * shown twice at one width.
+   * Hides the built-in tab strip. Set this whenever the host renders its own
+   * tool navigation (desktop ContextualToolRail, or the bottom sheet's rail
+   * row below lg) — otherwise the same tools appear twice at one width.
    */
-  hideTabBarOnDesktop?: boolean;
+  hideTabBar?: boolean;
 }
 
 export function InspectorTabs(props: InspectorTabsProps) {
@@ -145,7 +145,8 @@ export function InspectorTabs(props: InspectorTabsProps) {
 
   return (
     <div className="flex flex-col min-h-0">
-      <div className={`flex overflow-x-auto border-b border-border-default sticky top-0 bg-surface z-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${props.hideTabBarOnDesktop ? 'lg:hidden' : ''}`} role="tablist" aria-label="Inspector sections">
+      {!props.hideTabBar && (
+        <div className="flex overflow-x-auto border-b border-border-default sticky top-0 bg-surface z-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Inspector sections">
         {INSPECTOR_TABS.map((t) => (
           <button
             key={t}
@@ -163,7 +164,8 @@ export function InspectorTabs(props: InspectorTabsProps) {
             {t}
           </button>
         ))}
-      </div>
+        </div>
+      )}
       <div className="p-3 overflow-auto text-xs" id={tabPanelId} role="tabpanel" aria-labelledby={`inspector-tab-${tabListId}-${tab}`} tabIndex={0}>
         {tab === 'clip' && <ClipPanel {...props} />}
         {tab === 'media' && <MediaTab {...props} focus="media" />}

@@ -8,7 +8,6 @@ import {
   moveClipLayer,
   nextShotStart,
   setClipRotation,
-  setClipShotPath,
   setClipWebcam,
   setShotGroupDuration,
   toggleClipHidden,
@@ -69,7 +68,7 @@ describe('shot sequence operations', () => {
   });
 
   it('duplicates a shot directly after itself and pushes later shots back', () => {
-    const t = timeline([track('v1', 'video', 0, [clip('a', 0), clip('b', 1000, { shotPath: [{ tMs: 0, crop: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 } }] })])]);
+    const t = timeline([track('v1', 'video', 0, [clip('a', 0), clip('b', 1000, { sourceCrop: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 } })])]);
     const next = duplicateShotGroup(t, 0, ids());
     const clips = next.tracks[0].clips;
     expect(clips.map((c) => c.startMs)).toEqual([0, 1000, 2000]);
@@ -77,8 +76,8 @@ describe('shot sequence operations', () => {
     expect(clips[1].id).not.toBe('a');
     expect(clips[1].mediaAssetId).toBe('asset-a');
     expect(clips[2].id).toBe('b');
-    // The later shot was shifted, and its directed path survives untouched.
-    expect(clips[2].shotPath?.[0]?.crop.width).toBe(0.5);
+    // The later shot was shifted, and its source selection survives untouched.
+    expect(clips[2].sourceCrop?.width).toBe(0.5);
   });
 
   it('duplicates every frame of a split shot together', () => {
@@ -171,17 +170,6 @@ describe('element properties', () => {
     expect(styled.tracks[0].clips[0].webcam).toEqual({ shape: 'circle', mirrored: true });
     const cleared = setClipWebcam(styled, 'o1', 'cam', undefined);
     expect(cleared.tracks[0].clips[0].webcam).toBeUndefined();
-  });
-
-  it('stores and removes a directed shot path', () => {
-    const t = timeline([track('v1', 'video', 0, [clip('a', 0)])]);
-    const path = setClipShotPath(t, 'v1', 'a', [
-      { tMs: 0, crop: { x: 0.1, y: 0.1, width: 0.5, height: 0.5 } },
-      { tMs: 500, crop: { x: 0.4, y: 0.2, width: 0.5, height: 0.5 } },
-    ]);
-    expect(path.tracks[0].clips[0].shotPath).toHaveLength(2);
-    const cleared = setClipShotPath(path, 'v1', 'a', undefined);
-    expect(cleared.tracks[0].clips[0].shotPath).toBeUndefined();
   });
 });
 

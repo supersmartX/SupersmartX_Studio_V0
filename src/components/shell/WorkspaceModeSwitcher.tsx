@@ -14,6 +14,12 @@ interface WorkspaceModeSwitcherProps {
   editHref: string;
   /** True when there is no editable project yet (fresh record session). */
   editDisabled?: boolean;
+  /**
+   * Called instead of navigating when Edit is selected but no project is
+   * linked yet (e.g. create a project on demand). When provided, Edit is
+   * always clickable even without `editHref` pointing at a real editor.
+   */
+  onEditFallback?: () => void;
 }
 
 /**
@@ -27,6 +33,7 @@ export function WorkspaceModeSwitcher({
   recordHref,
   editHref,
   editDisabled = false,
+  onEditFallback,
 }: WorkspaceModeSwitcherProps) {
   const router = useRouter();
 
@@ -36,7 +43,19 @@ export function WorkspaceModeSwitcher({
       value={mode}
       onChange={(next) => {
         if (next === mode) return;
-        router.push(next === 'record' ? recordHref : editHref);
+        if (next === 'edit') {
+          // A fallback means Edit is clickable even with no linked project
+          // (the caller creates one on demand) — check it before the
+          // editDisabled bail-out or the click is silently swallowed.
+          if (editDisabled && !onEditFallback) return;
+          if (onEditFallback) {
+            onEditFallback();
+            return;
+          }
+          router.push(editHref);
+          return;
+        }
+        router.push(recordHref);
       }}
       options={[
         {
@@ -48,8 +67,11 @@ export function WorkspaceModeSwitcher({
           value: 'edit',
           label: 'Edit',
           icon: <FilmIcon className="h-3.5 w-3.5" />,
-          disabled: editDisabled,
-          ariaLabel: editDisabled ? 'Edit — no project linked yet' : 'Edit',
+          disabled: editDisabled && !onEditFallback,
+          ariaLabel:
+            editDisabled && !onEditFallback
+              ? 'Edit — no project linked yet'
+              : 'Edit',
         },
       ]}
     />

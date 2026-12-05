@@ -1,7 +1,7 @@
 import { getPrisma } from '@/lib/db/prisma';
 import { ensureMigrated } from '@/lib/db/index';
 import { COMPOSITION_ASPECTS, type PremiumVisualConfig, type PremiumVisualPresetId } from '@/config/composition-presets';
-import { normalizeShotPath, normalizeSourceCrop } from '@/lib/editor/framing';
+import { normalizeSourceCrop } from '@/lib/editor/framing';
 
 /**
  * Cross-environment UUID: this module runs on the server AND inside the
@@ -18,20 +18,12 @@ function randomUUID(): string {
 export const COMPOSITION_TRACK_KINDS = ['video', 'audio', 'overlay'] as const;
 export type CompositionTrackKind = (typeof COMPOSITION_TRACK_KINDS)[number];
 
-export const COMPOSITION_TRANSITIONS = ['cut', 'fade', 'crossfade'] as const;
-export type CompositionTransitionType = (typeof COMPOSITION_TRANSITIONS)[number];
-
 // Framing layouts (IA §3.3): an optional timeline-level hint for how video
 // clips are framed on the canvas. Layouts persist as explicit per-clip
 // transforms, so old timelines without this field render exactly as before
 // (missing => 'solo').
 export const FRAMING_LAYOUTS = ['solo', 'split', 'pip', 'trio', 'centered', 'clip16x9'] as const;
 export type FramingLayout = (typeof FRAMING_LAYOUTS)[number];
-
-export interface CompositionTransition {
-  type: CompositionTransitionType;
-  durationMs: number;
-}
 
 export interface ClipTransform {
   /** Normalized canvas position offset, -1..1. */
@@ -67,7 +59,6 @@ export interface CompositionClip {
   speed: number;
   volume: number;
   label?: string;
-  transitionIn?: CompositionTransition | null;
   metadata?: Record<string, unknown>;
   /** Optional visual transform for canvas rendering. Backward compatible. */
   transform?: ClipTransform;
@@ -76,11 +67,6 @@ export interface CompositionClip {
    * independent of the output box above. Absent => whole source.
    */
   sourceCrop?: { x: number; y: number; width: number; height: number };
-  /**
-   * Directed shot movement: manual framing keyframes over clip-local time.
-   * Preview and export resolve the same path (see lib/editor/framing.ts).
-   */
-  shotPath?: Array<{ tMs: number; crop: { x: number; y: number; width: number; height: number } }>;
   /** Layer visibility. Absent => visible (legacy timelines render unchanged). */
   hidden?: boolean;
   /**
@@ -232,14 +218,6 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
-function normalizeTransition(raw: unknown): CompositionTransition | null {
-  if (!isObj(raw)) return null;
-  const type = raw.type;
-  if (type !== 'cut' && type !== 'fade' && type !== 'crossfade') return null;
-  const durationMs = clamp(Math.floor(Number(raw.durationMs) || 0), 0, 5000);
-  return { type, durationMs };
-}
-
 function normalizeTransform(raw: unknown): ClipTransform | undefined {
   if (!isObj(raw)) return undefined;
   const fit = raw.fit === 'contain' ? 'contain' : raw.fit === 'blur' ? 'blur' : 'cover';
@@ -273,11 +251,9 @@ function normalizeClip(raw: unknown): CompositionClip | null {
   const speed = clamp(Number(raw.speed ?? 1), 0.25, 4);
   const volume = clamp(Number(raw.volume ?? 1), 0, 2);
   const label = typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim().slice(0, 120) : undefined;
-  const transitionIn = normalizeTransition(raw.transitionIn);
   const metadata = isObj(raw.metadata) ? (raw.metadata as Record<string, unknown>) : undefined;
   const transform = normalizeTransform(raw.transform);
   const sourceCrop = normalizeSourceCrop(raw.sourceCrop);
-  const shotPath = normalizeShotPath(raw.shotPath);
   const webcam = normalizeWebcam(raw.webcam);
   const hidden = raw.hidden === true;
   return {
@@ -290,11 +266,9 @@ function normalizeClip(raw: unknown): CompositionClip | null {
     speed,
     volume,
     ...(label ? { label } : {}),
-    ...(transitionIn ? { transitionIn } : {}),
     ...(metadata ? { metadata } : {}),
     ...(transform ? { transform } : {}),
     ...(sourceCrop ? { sourceCrop } : {}),
-    ...(shotPath ? { shotPath } : {}),
     ...(hidden ? { hidden } : {}),
     ...(webcam ? { webcam } : {}),
   };

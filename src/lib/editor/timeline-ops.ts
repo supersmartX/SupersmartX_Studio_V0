@@ -22,16 +22,13 @@ import {
   cropZoomFactor,
   isFullSourceCrop,
   normalizeSourceCrop,
-  normalizeShotPath,
   panSourceCrop,
-  resolveClipCrop,
   setCropCenter,
   zoomSourceCrop,
-  type ShotPathKeyframe,
   type SourceCrop,
 } from './framing';
 
-export type { SourceCrop, ShotPathKeyframe };
+export type { SourceCrop };
 
 export type { FramingLayout };
 
@@ -243,12 +240,11 @@ export function setClipSourceZoom(timeline: CompositionTimeline, trackId: string
   }));
 }
 
-/** Resets framing: whole source, default fit, no shot path. */
+/** Resets framing: whole source, default fit. */
 export function resetClipFraming(timeline: CompositionTimeline, trackId: string, clipId: string): CompositionTimeline {
   return mapClip(timeline, trackId, clipId, (c) => {
     const cleaned: CompositionClip = { ...c, transform: { ...DEFAULT_CLIP_TRANSFORM } };
     delete cleaned.sourceCrop;
-    delete cleaned.shotPath;
     return cleaned;
   });
 }
@@ -256,64 +252,6 @@ export function resetClipFraming(timeline: CompositionTimeline, trackId: string,
 /** Sets the display mode (Fill / Fit / Blurred Background). */
 export function setClipFit(timeline: CompositionTimeline, trackId: string, clipId: string, fit: ClipTransform['fit']): CompositionTimeline {
   return mapClip(timeline, trackId, clipId, (c) => ({ ...c, transform: normalizeTransform({ ...(c.transform ?? DEFAULT_CLIP_TRANSFORM), fit }) }));
-}
-
-// ---------------------------------------------------------------------------
-// SHOT PATH — directed framing movement over the clip's duration.
-// ---------------------------------------------------------------------------
-
-/**
- * Adds a framing keyframe at clip-local `tMs` capturing the clip's current
- * static source selection (Position/Zoom state). With two or more keyframes
- * the framing animates between them in preview AND export.
- */
-export function addShotPathKeyframe(timeline: CompositionTimeline, trackId: string, clipId: string, tMs: number): CompositionTimeline {
-  return mapClip(timeline, trackId, clipId, (c) => {
-    const crop = resolveClipCrop(c, clamp(Math.floor(tMs), 0, Math.max(0, c.durationMs)));
-    const existing: ShotPathKeyframe[] = c.shotPath ? [...c.shotPath] : [];
-    const frames: ShotPathKeyframe[] = [...existing.filter((k) => k.tMs !== Math.floor(tMs)), { tMs: Math.max(0, Math.floor(tMs)), crop }];
-    const normalized = normalizeShotPath(frames);
-    if (!normalized) return c;
-    return { ...c, shotPath: normalized };
-  });
-}
-
-export function removeShotPathKeyframe(timeline: CompositionTimeline, trackId: string, clipId: string, tMs: number): CompositionTimeline {
-  return mapClip(timeline, trackId, clipId, (c) => {
-    if (!c.shotPath) return c;
-    const frames = c.shotPath.filter((k) => k.tMs !== Math.floor(tMs));
-    const normalized = normalizeShotPath(frames);
-    if (!normalized) {
-      const cleaned: CompositionClip = { ...c };
-      delete cleaned.shotPath;
-      return cleaned;
-    }
-    return { ...c, shotPath: normalized };
-  });
-}
-
-export function clearShotPath(timeline: CompositionTimeline, trackId: string, clipId: string): CompositionTimeline {
-  return mapClip(timeline, trackId, clipId, (c) => {
-    if (!c.shotPath) return c;
-    const cleaned: CompositionClip = { ...c };
-    delete cleaned.shotPath;
-    return cleaned;
-  });
-}
-
-/**
- * Whole Frame: show the entire source with the frame's chosen display mode.
- * Clears the source-crop window and the directed shot path but KEEPS the
- * output box transform and fit — the opposite emphasis of resetClipFraming.
- */
-export function showWholeFrame(timeline: CompositionTimeline, trackId: string, clipId: string): CompositionTimeline {
-  return mapClip(timeline, trackId, clipId, (c) => {
-    if (!c.sourceCrop && !c.shotPath) return c;
-    const cleaned: CompositionClip = { ...c };
-    if (cleaned.sourceCrop) delete cleaned.sourceCrop;
-    if (cleaned.shotPath) delete cleaned.shotPath;
-    return cleaned;
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -777,25 +715,8 @@ export function applyFramingLayout(timeline: CompositionTimeline, layout: Framin
 }
 
 // ---------------------------------------------------------------------------
-// Canvas elements: directed shot path, rotation, visibility, webcam styling
+// Canvas elements: rotation, visibility, webcam styling
 // ---------------------------------------------------------------------------
-
-/** Replaces a clip's directed framing path (undefined clears it). */
-export function setClipShotPath(
-  timeline: CompositionTimeline,
-  trackId: string,
-  clipId: string,
-  path: ShotPathKeyframe[] | undefined,
-): CompositionTimeline {
-  const normalized = normalizeShotPath(path);
-  return mapClip(timeline, trackId, clipId, (c) => {
-    if (!normalized) {
-      const { shotPath: _dropped, ...rest } = c;
-      return rest;
-    }
-    return { ...c, shotPath: normalized };
-  });
-}
 
 /** Rotates an element about its frame-box centre. */
 export function setClipRotation(timeline: CompositionTimeline, trackId: string, clipId: string, rotation: number): CompositionTimeline {
@@ -935,7 +856,6 @@ export function duplicateShotGroup(
       startMs: insertAt,
       transform: source.transform ? { ...source.transform } : undefined,
       sourceCrop: source.sourceCrop ? { ...source.sourceCrop } : undefined,
-      shotPath: source.shotPath ? source.shotPath.map((k) => ({ tMs: k.tMs, crop: { ...k.crop } })) : undefined,
       webcam: source.webcam ? { ...source.webcam } : undefined,
     };
     next = mapTrackClips(next, member.trackId, (clips) => [...clips, copy].sort((a, b) => a.startMs - b.startMs));

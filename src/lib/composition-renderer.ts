@@ -262,7 +262,6 @@ export function drawClipSource(
   dstH: number,
   transform: CompositionClip['transform'],
   crop: SourceCrop | undefined,
-  alpha = 1,
   webcam?: CompositionClip['webcam'],
   premiumVisual?: PremiumVisualConfig,
 ) {
@@ -271,7 +270,7 @@ export function drawClipSource(
   const centerY = r.boxY + r.boxH / 2;
   const rotation = transform?.rotation ?? 0;
   ctx.save();
-  ctx.globalAlpha = r.opacity * alpha;
+  ctx.globalAlpha = r.opacity;
   // Element rotation about the frame box centre (shared by preview/export).
   if (rotation !== 0) {
     ctx.translate(centerX, centerY);
@@ -718,27 +717,17 @@ async function renderFrame(
     const sourceMs = clip.trimInMs + clipLocalMs * Math.max(0.1, clip.speed || 1);
     const sourceSec = sourceMs / 1000;
 
-    // Transition in
-    let transitionAlpha = 1;
-    const tIn = clip.transitionIn;
-    if (tIn && tIn.type !== 'cut' && tIn.durationMs > 0) {
-      const tProgress = clipLocalMs / tIn.durationMs;
-      if (tProgress >= 0 && tProgress < 1) {
-        transitionAlpha = tProgress;
-      }
-    }
-
     if (clip.hidden) continue;
     if (asset.kind === 'image') {
       // Shared framing path: the same drawClipSource the live preview uses —
       // source selection (crop/pan/zoom + fit) combined with the frame's
-      // output box, and directed shot paths resolved identically.
-      drawClipSource(ctx, asset.el, asset.width, asset.height, w, h, clip.transform, resolveClipCrop(clip, clipLocalMs), transitionAlpha, clip.webcam, timeline.premiumVisual);
+      // output box.
+      drawClipSource(ctx, asset.el, asset.width, asset.height, w, h, clip.transform, resolveClipCrop(clip), clip.webcam, timeline.premiumVisual);
     } else if (asset.kind === 'video') {
       await seekVideo(asset.el, sourceSec, signal);
       const vw = asset.el.videoWidth || w;
       const vh = asset.el.videoHeight || h;
-      drawClipSource(ctx, asset.el, vw, vh, w, h, clip.transform, resolveClipCrop(clip, clipLocalMs), transitionAlpha, clip.webcam, timeline.premiumVisual);
+      drawClipSource(ctx, asset.el, vw, vh, w, h, clip.transform, resolveClipCrop(clip), clip.webcam, timeline.premiumVisual);
     }
   }
 

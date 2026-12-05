@@ -36,6 +36,8 @@ import {
   setBackgroundFit,
   setBackgroundMedia,
   setClipTransform,
+  setClipRotation,
+  resetClipFraming,
   setFramingLayoutField,
   setTimelineBackground,
   splitClipAtTime,
@@ -54,6 +56,9 @@ import { EditorWorkspaceHeader } from '@/components/editor/EditorWorkspaceHeader
 import { FramingLayoutBar } from '@/components/editor/FramingLayoutBar';
 import { TransportBar } from '@/components/editor/TransportBar';
 import { CanvasAddMenu } from '@/components/editor/CanvasAddMenu';
+import { Tooltip } from '@/components/ui/Tooltip';
+import { SelectionFloatingToolbar, type FloatingSelection } from '@/components/editor/SelectionFloatingToolbar';
+import { QuickActions, type QuickAction } from '@/components/editor/QuickActions';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 /** Canvas selection: a clip (clipId) or an EMPTY frame (clipId null → trackId). */
 type CanvasSelection = { trackId: string; clipId: string | null };
@@ -185,6 +190,43 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   const [inspectorFocus, setInspectorFocus] = useState<InspectorFocus>('media');
   const [framingPadding, setFramingPadding] = useState(0.08);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  // Adjustable inspector width (desktop): the floating panel overlays the
+  // canvas, so its width is user-resizable via the left-edge handle and
+  // persisted across sessions. Applied through a CSS custom property so the
+  // below-lg bottom sheet (fixed, inset-x-0) is never affected by it.
+  const INSPECTOR_WIDTH_KEY = 'sxs-inspector-width';
+  const [inspectorWidth, setInspectorWidth] = useState(340);
+  // Minimized: desktop panel collapses to a slim edge rail so the canvas is
+  // completely unobstructed; any explicit "open inspector" action restores it.
+  const [inspectorMinimized, setInspectorMinimized] = useState(false);
+  const expandInspector = useCallback(() => {
+    setInspectorOpen(true);
+    setInspectorMinimized(false);
+  }, []);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const stored = Number(window.localStorage.getItem(INSPECTOR_WIDTH_KEY));
+    if (Number.isFinite(stored) && stored >= 280 && stored <= 560) setInspectorWidth(stored);
+  }, []);
+  const beginInspectorResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const panel = e.currentTarget.parentElement as HTMLElement;
+    const row = panel.offsetParent as HTMLElement | null;
+    const onMove = (ev: PointerEvent) => {
+      const refRight = (row ?? panel).getBoundingClientRect().right;
+      setInspectorWidth(Math.min(560, Math.max(280, refRight - 12 - ev.clientX)));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      setInspectorWidth((width) => {
+        try { window.localStorage.setItem(INSPECTOR_WIDTH_KEY, String(width)); } catch { /* ignore */ }
+        return width;
+      });
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, []);
   // Navigator sections: frames (composition frames) and layers (project
   // elements: audio, media, text, captions). Audio lives in Layers — the old
   // dedicated Audio section duplicated the Audio tool panel.
@@ -194,7 +236,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // every width; the inspector's built-in tab strip only appears below lg.
   // Each tool owns exactly one panel; `clip` is canvas-selection context.
   const openTool = useCallback((tool: EditorTool) => {
-    setInspectorOpen(true);
+    expandInspector();
     if (tool === 'media') { setInspectorTab('media'); setInspectorFocus('media'); return; }
     if (tool === 'audio') { setInspectorTab('audio'); setInspectorFocus('audio'); return; }
     if (tool === 'captions') { setInspectorTab('captions'); setInspectorFocus('captions'); return; }
@@ -202,7 +244,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     if (tool === 'stickers') { setInspectorTab('stickers'); setInspectorFocus('stickers'); return; }
     if (tool === 'templates') { setInspectorTab('templates'); setInspectorFocus('text'); return; }
     setInspectorTab('background');
-  }, []);
+  }, [expandInspector]);
   const activeTool: EditorTool | null = useMemo(() => {
     if (inspectorTab === 'media') return 'media';
     if (inspectorTab === 'audio') return 'audio';
@@ -808,7 +850,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     setSelectedCaptionId(null);
     setSelectedOverlayId(id);
     setInspectorTab('text');
-    setInspectorOpen(true);
   }, []);
 
   const selectCaptionOnCanvas = useCallback((id: string) => {
@@ -816,7 +857,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     setSelectedOverlayId(null);
     setSelectedCaptionId(id);
     setInspectorTab('text');
-    setInspectorOpen(true);
   }, []);
 
   const moveTextOverlayOnCanvas = useCallback((id: string, patch: { x?: number; y?: number; fontSize?: number }) => {
@@ -1166,6 +1206,300 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   const onUploadFile = useCallback((file: File) => { void handleUploadFile(file); }, [handleUploadFile]);
 
   // -----------------------------------------------------------------------
+  // Contextual floating toolbar (direct manipulation companion)
+  // -----------------------------------------------------------------------
+
+  const rotateClip = useCallback((trackId: string, clipId: string, deltaDeg: number) => {
+    commit((prev) => {
+      const clip = prev.tracks.find((t) => t.id === trackId)?.clips.find((c) => c.id === clipId);
+      const current = clip?.transform?.rotation ?? 0;
+      return setClipRotation(prev, trackId, clipId, current + deltaDeg);
+    });
+    markDirty();
+  }, [commit, markDirty]);
+
+  /** Descriptor for the floating toolbar; null when nothing movable is selected. */
+  const floatingSelection = useMemo<FloatingSelection | null>(() => {
+    if (selectedOverlayId) {
+      const overlay = (timeline.textOverlays ?? []).find((o) => o.id === selectedOverlayId);
+      if (!overlay) return null;
+      return {
+        kind: 'text',
+        overlayId: overlay.id,
+        fontSize: overlay.fontSize,
+        fontWeight: overlay.fontWeight,
+        color: overlay.color,
+        align: overlay.align,
+      };
+    }
+    if (selectedCaptionId) {
+      const caption = (timeline.captions ?? []).find((c) => c.id === selectedCaptionId);
+      if (!caption) return null;
+      return {
+        kind: 'caption',
+        captionId: caption.id,
+        fontSize: caption.style?.fontSize ?? 42,
+        color: caption.style?.color ?? '#FFFFFF',
+        align: caption.style?.align ?? 'center',
+      };
+    }
+    if (selected?.clipId) {
+      const track = timeline.tracks.find((t) => t.id === selected.trackId);
+      const clip = track?.clips.find((c) => c.id === selected.clipId);
+      if (!track || !clip) return null;
+      if (track.kind === 'audio') {
+        return { kind: 'audio', trackId: track.id, clipId: clip.id, volume: clip.volume };
+      }
+      const assetType = clip.mediaAssetId ? mediaById.get(clip.mediaAssetId)?.type : undefined;
+      const transform = clip.transform ?? { x: 0, y: 0, width: 1, height: 1, scale: 1, opacity: 1, fit: 'cover' as const };
+      return {
+        kind: 'clip',
+        trackId: track.id,
+        clipId: clip.id,
+        hasAudio: assetType !== 'image',
+        fit: transform.fit ?? 'cover',
+        rotation: transform.rotation ?? 0,
+        volume: clip.volume,
+      };
+    }
+    return null;
+  }, [selected, selectedOverlayId, selectedCaptionId, timeline, mediaById]);
+
+  const openAdvancedPanel = useCallback((tab: InspectorTab, focus?: InspectorFocus) => {
+    setInspectorTab(tab);
+    if (focus) setInspectorFocus(focus);
+    expandInspector();
+  }, [expandInspector]);
+
+  const onFloatingFitCycle = useCallback(() => {
+    if (floatingSelection?.kind !== 'clip') return;
+    const next = floatingSelection.fit === 'cover' ? 'contain' : floatingSelection.fit === 'contain' ? 'blur' : 'cover';
+    setTransform(floatingSelection.trackId, floatingSelection.clipId, { fit: next });
+    showNotice(next === 'cover' ? 'Fit: fill frame' : next === 'contain' ? 'Fit: fit inside frame' : 'Fit: blurred backdrop', 1800);
+  }, [floatingSelection, setTransform, showNotice]);
+
+  const onFloatingVolume = useCallback((volume: number) => {
+    if (!floatingSelection || (floatingSelection.kind !== 'clip' && floatingSelection.kind !== 'audio')) return;
+    patchClip(floatingSelection.trackId, floatingSelection.clipId, { volume });
+  }, [floatingSelection, patchClip]);
+
+  const onFloatingDelete = useCallback(() => {
+    if (!floatingSelection) return;
+    if (floatingSelection.kind === 'clip' || floatingSelection.kind === 'audio') deleteClip(floatingSelection.trackId, floatingSelection.clipId);
+    else if (floatingSelection.kind === 'text') removeOverlay(floatingSelection.overlayId);
+    else removeCaption(floatingSelection.captionId);
+  }, [floatingSelection, deleteClip, removeOverlay, removeCaption]);
+
+  const onFloatingFontDelta = useCallback((delta: number) => {
+    if (!floatingSelection) return;
+    if (floatingSelection.kind === 'text') {
+      const overlay = (timeline.textOverlays ?? []).find((o) => o.id === floatingSelection.overlayId);
+      if (overlay) updateOverlay(overlay.id, { fontSize: Math.max(8, Math.min(240, overlay.fontSize + delta)) });
+    } else if (floatingSelection.kind === 'caption') {
+      const caption = (timeline.captions ?? []).find((c) => c.id === floatingSelection.captionId);
+      if (caption) updateCaption(caption.id, { style: { fontSize: Math.max(10, Math.min(160, (caption.style?.fontSize ?? 42) + delta)) } });
+    }
+  }, [floatingSelection, timeline, updateOverlay, updateCaption]);
+
+  const onFloatingAlignCycle = useCallback(() => {
+    if (!floatingSelection) return;
+    const nextAlign = (align: string) => (align === 'left' ? 'center' : align === 'center' ? 'right' : 'left') as 'left' | 'center' | 'right';
+    if (floatingSelection.kind === 'text') {
+      const overlay = (timeline.textOverlays ?? []).find((o) => o.id === floatingSelection.overlayId);
+      if (overlay) updateOverlay(overlay.id, { align: nextAlign(overlay.align) });
+    } else if (floatingSelection.kind === 'caption') {
+      const caption = (timeline.captions ?? []).find((c) => c.id === floatingSelection.captionId);
+      if (caption) updateCaption(caption.id, { style: { align: nextAlign(caption.style?.align ?? 'center') } });
+    }
+  }, [floatingSelection, timeline, updateOverlay, updateCaption]);
+
+  const onFloatingColor = useCallback((color: string) => {
+    if (!floatingSelection) return;
+    if (floatingSelection.kind === 'text') updateOverlay(floatingSelection.overlayId, { color });
+    else if (floatingSelection.kind === 'caption') updateCaption(floatingSelection.captionId, { style: { color } });
+  }, [floatingSelection, updateOverlay, updateCaption]);
+
+  const onFloatingBoldToggle = useCallback(() => {
+    if (floatingSelection?.kind !== 'text') return;
+    const overlay = (timeline.textOverlays ?? []).find((o) => o.id === floatingSelection.overlayId);
+    if (overlay) updateOverlay(overlay.id, { fontWeight: overlay.fontWeight === 'bold' ? 'normal' : 'bold' });
+  }, [floatingSelection, timeline, updateOverlay]);
+
+  // -----------------------------------------------------------------------
+  // Quick actions: searchable launcher over existing engine operations
+  // -----------------------------------------------------------------------
+
+  type StyleClipboard =
+    | { kind: 'clip'; transform: ClipTransform; sourceCrop?: { x: number; y: number; width: number; height: number } }
+    | { kind: 'text'; style: Pick<TextOverlay, 'fontFamily' | 'fontSize' | 'fontWeight' | 'color' | 'align' | 'backgroundColor'> };
+
+  const styleClipboardRef = useRef<StyleClipboard | null>(null);
+
+  const selectedClipRef = useMemo(() => {
+    if (!selected?.clipId) return null;
+    const track = timeline.tracks.find((t) => t.id === selected.trackId);
+    const clip = track?.clips.find((c) => c.id === selected.clipId);
+    return track && clip ? { track, clip } : null;
+  }, [selected, timeline]);
+
+  const quickActions = useMemo<QuickAction[]>(() => {
+    const actions: QuickAction[] = [];
+    for (const ratio of COMPOSITION_ASPECTS) {
+      actions.push({
+        id: `aspect-${ratio}`,
+        label: `Canvas ${ratio}`,
+        hint: 'Resize the composition for a platform',
+        run: () => changeAspectRatio(ratio),
+      });
+    }
+    actions.push(
+      { id: 'add-caption', label: 'Add caption', hint: 'Caption track entry at the playhead', run: () => addCaption() },
+      { id: 'add-heading', label: 'Add heading', hint: 'Large bold text layer', run: () => addOverlay({ fontSize: 56, fontWeight: 'bold', y: 0.3, text: 'Heading' }) },
+      { id: 'add-subtitle', label: 'Add subtitle', hint: 'Smaller text layer near the bottom', run: () => addOverlay({ fontSize: 32, fontWeight: 'normal', y: 0.72, text: 'Subtitle' }) },
+      {
+        id: 'brand-midnight',
+        label: 'Apply Midnight & Copper style',
+        hint: 'Brand visual preset for the whole composition',
+        run: () => {
+          const preset = getPremiumVisualPreset('midnight-glow');
+          if (preset) {
+            commit((prev) => ({ ...prev, premiumVisual: preset.config }));
+            markDirty();
+            showNotice('Midnight & Copper style applied.', 2200);
+          }
+        },
+      },
+    );
+    if (selectedClipRef) {
+      const { track, clip } = selectedClipRef;
+      if (track.kind !== 'audio') {
+        actions.push({
+          id: 'center-clip',
+          label: 'Center selected frame',
+          hint: clip.label || 'Move the frame to the canvas centre',
+          run: () => {
+            setTransform(track.id, clip.id, { x: 0, y: 0 });
+            showNotice('Frame centered.', 1800);
+          },
+        });
+        actions.push({
+          id: 'duplicate-clip',
+          label: 'Duplicate selected clip',
+          hint: clip.label || 'Copies the clip after itself',
+          run: () => duplicateClipById(track.id, clip.id),
+        });
+        actions.push({
+          id: 'copy-style',
+          label: 'Copy style',
+          hint: 'Framing, fit, rotation and crop of the selected frame',
+          run: () => {
+            styleClipboardRef.current = {
+              kind: 'clip',
+              transform: clip.transform ?? { x: 0, y: 0, width: 1, height: 1, scale: 1, opacity: 1, fit: 'cover' },
+              sourceCrop: clip.sourceCrop,
+            };
+            showNotice('Frame style copied.', 1800);
+          },
+        });
+        actions.push({
+          id: 'reset-framing',
+          label: 'Reset framing of selected frame',
+          hint: 'Back to full-frame, centred, unrotated',
+          run: () => {
+            commit((prev) => resetClipFraming(prev, track.id, clip.id));
+            markDirty();
+            showNotice('Framing reset.', 1800);
+          },
+        });
+      } else {
+        actions.push({
+          id: 'normalize-audio',
+          label: 'Normalize selected audio volume',
+          hint: clip.label || 'Back to 100%',
+          run: () => {
+            patchClip(track.id, clip.id, { volume: 1 });
+            showNotice('Audio volume set to 100%.', 1800);
+          },
+        });
+      }
+    }
+    const selectedOverlay = selectedOverlayId ? (timeline.textOverlays ?? []).find((o) => o.id === selectedOverlayId) : null;
+    if (selectedOverlay) {
+      actions.push({
+        id: 'center-text',
+        label: 'Center selected text',
+        hint: selectedOverlay.text || 'Horizontally centre the text layer',
+        run: () => updateOverlay(selectedOverlay.id, { x: 0.5, align: 'center' }),
+      });
+      actions.push({
+        id: 'copy-text-style',
+        label: 'Copy style',
+        hint: 'Font, size, weight, color and alignment of the selected text',
+        run: () => {
+          styleClipboardRef.current = {
+            kind: 'text',
+            style: {
+              fontFamily: selectedOverlay.fontFamily,
+              fontSize: selectedOverlay.fontSize,
+              fontWeight: selectedOverlay.fontWeight,
+              color: selectedOverlay.color,
+              align: selectedOverlay.align,
+              backgroundColor: selectedOverlay.backgroundColor,
+            },
+          };
+          showNotice('Text style copied.', 1800);
+        },
+      });
+    }
+    // Paste style applies whenever a compatible style is on the clipboard.
+    const clipboard = styleClipboardRef.current;
+    if (clipboard?.kind === 'clip' && selectedClipRef && selectedClipRef.track.kind !== 'audio') {
+      actions.push({
+        id: 'paste-style',
+        label: 'Paste style to selected frame',
+        hint: 'Applies the copied framing, fit and crop',
+        run: () => {
+          const target = styleClipboardRef.current;
+          if (!target || target.kind !== 'clip') return;
+          patchClip(selectedClipRef.track.id, selectedClipRef.clip.id, { sourceCrop: target.sourceCrop });
+          setTransform(selectedClipRef.track.id, selectedClipRef.clip.id, target.transform);
+          showNotice('Frame style pasted.', 1800);
+        },
+      });
+    }
+    if (clipboard?.kind === 'text' && selectedOverlay) {
+      actions.push({
+        id: 'paste-text-style',
+        label: 'Paste style to selected text',
+        hint: 'Applies the copied font and color',
+        run: () => {
+          const target = styleClipboardRef.current;
+          if (!target || target.kind !== 'text') return;
+          updateOverlay(selectedOverlay.id, target.style);
+          showNotice('Text style pasted.', 1800);
+        },
+      });
+    }
+    actions.push({
+      id: 'normalize-all-audio',
+      label: 'Normalize all audio volume',
+      hint: 'Every audio clip back to 100%',
+      run: () => {
+        commit((prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((track) =>
+            track.kind === 'audio'
+              ? { ...track, clips: track.clips.map((clip) => ({ ...clip, volume: 1 })) }
+              : track,
+          ),
+        }));
+        markDirty();
+        showNotice('All audio clips set to 100% volume.', 2200);
+      },
+    });
+    return actions;
+  }, [COMPOSITION_ASPECTS, changeAspectRatio, addCaption, addOverlay, selectedClipRef, selectedOverlayId, timeline, commit, markDirty, showNotice, setTransform, duplicateClipById, patchClip, updateOverlay]);
+
   // Canvas direct manipulation (Framing mode)
   // -----------------------------------------------------------------------
 
@@ -1179,9 +1513,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     if (sel) {
       if (sel.clipId === null) setInspectorFocus('media');
       setInspectorTab(sel.clipId === null ? 'media' : 'clip');
-      // Selecting a frame opens its inspector context; adding media remains
-      // an explicit action through the Add media control or empty-canvas click.
-      setInspectorOpen(true);
+      // Selection no longer force-opens the inspector: direct canvas
+      // manipulation plus the floating toolbar are the primary tools. The
+      // Properties control (or Tools) opens the advanced panel on demand.
     }
   }, []);
   const onCanvasBeginTransform = useCallback(() => {
@@ -1401,7 +1735,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                   </button>
                 ))}
               </div>
-              <button type="button" onClick={() => { setSelected(null); setSelectedCaptionId(null); setSelectedOverlayId(null); setInspectorTab('media'); setInspectorOpen(true); setAddMenu(null); }} className="mt-3 flex w-full items-center gap-2 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-left text-sm font-medium text-text-primary">
+              <button type="button" onClick={() => { setSelected(null); setSelectedCaptionId(null); setSelectedOverlayId(null); setInspectorTab('media'); expandInspector(); setAddMenu(null); }} className="mt-3 flex w-full items-center gap-2 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-left text-sm font-medium text-text-primary">
                 <span className="text-accent-text">▦</span><span>Canvas</span>
               </button>
             </div>
@@ -1412,7 +1746,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                     const frameClip = track.clips.find((clip) => playheadMs >= clip.startMs && playheadMs < clip.startMs + clip.durationMs) ?? track.clips[0];
                     const asset = frameClip ? mediaById.get(frameClip.mediaAssetId) : null;
                     return <div key={track.id} className="space-y-0.5">
-                      <button type="button" onClick={() => { setSelected({ trackId: track.id, clipId: frameClip?.id ?? null }); setSelectedCaptionId(null); setSelectedOverlayId(null); setInspectorFocus('media'); setInspectorTab(frameClip ? 'clip' : 'media'); setInspectorOpen(true); setAddMenu(null); }} className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.trackId === track.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}>
+                      <button type="button" onClick={() => { setSelected({ trackId: track.id, clipId: frameClip?.id ?? null }); setSelectedCaptionId(null); setSelectedOverlayId(null); setInspectorFocus('media'); setInspectorTab(frameClip ? 'clip' : 'media'); expandInspector(); setAddMenu(null); }} className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.trackId === track.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}>
                         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border-subtle bg-hover text-[10px] text-accent-text">{index + 1}</span>
                         <span className="font-medium">Frame {index + 1}</span>
                         {!frameClip && <span className="ml-auto rounded bg-elevated px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-text-muted">Empty</span>}
@@ -1441,7 +1775,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                         setSelectedOverlayId(null);
                         setInspectorFocus('audio');
                         setInspectorTab('audio');
-                        setInspectorOpen(true);
+                        expandInspector();
                         setAddMenu(null);
                         seek(clip.startMs);
                       }}
@@ -1451,16 +1785,16 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                       <span className="truncate">{clip.label || mediaById.get(clip.mediaAssetId)?.name || track.label}</span>
                     </button>
                   ))}
-                  {(timeline.textOverlays ?? []).map((overlay) => <div key={overlay.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected(null); setSelectedOverlayId(overlay.id); setSelectedCaptionId(null); setInspectorFocus('text'); setInspectorTab('text'); setInspectorOpen(true); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selectedOverlayId === overlay.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">T</span><span className="truncate">{overlay.text || 'Text layer'}</span></button><button type="button" onClick={() => removeOverlay(overlay.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label={`Delete ${overlay.text || 'text'} layer`} title="Delete layer">×</button></div>)}
-                  {(timeline.captions ?? []).map((caption) => <div key={caption.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected(null); setSelectedCaptionId(caption.id); setSelectedOverlayId(null); setInspectorFocus('captions'); setInspectorTab('captions'); setInspectorOpen(true); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selectedCaptionId === caption.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">CC</span><span className="truncate">{caption.text || 'Caption layer'}</span></button><button type="button" onClick={() => removeCaption(caption.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label="Delete caption layer" title="Delete layer">×</button></div>)}
-                  {timeline.tracks.filter((track) => track.kind === 'overlay').flatMap((track) => track.clips.map((clip) => ({ track, clip }))).map(({ track, clip }) => <div key={clip.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected({ trackId: track.id, clipId: clip.id }); setInspectorTab('media'); setInspectorFocus('media'); setInspectorOpen(true); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.clipId === clip.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">▧</span><span className="truncate">{mediaById.get(clip.mediaAssetId)?.name || 'Media layer'}</span></button><button type="button" onClick={() => deleteClip(track.id, clip.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label="Delete media layer" title="Delete layer">×</button></div>)}
+                  {(timeline.textOverlays ?? []).map((overlay) => <div key={overlay.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected(null); setSelectedOverlayId(overlay.id); setSelectedCaptionId(null); setInspectorFocus('text'); setInspectorTab('text'); expandInspector(); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selectedOverlayId === overlay.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">T</span><span className="truncate">{overlay.text || 'Text layer'}</span></button><button type="button" onClick={() => removeOverlay(overlay.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label={`Delete ${overlay.text || 'text'} layer`} title="Delete layer">×</button></div>)}
+                  {(timeline.captions ?? []).map((caption) => <div key={caption.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected(null); setSelectedCaptionId(caption.id); setSelectedOverlayId(null); setInspectorFocus('captions'); setInspectorTab('captions'); expandInspector(); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selectedCaptionId === caption.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">CC</span><span className="truncate">{caption.text || 'Caption layer'}</span></button><button type="button" onClick={() => removeCaption(caption.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label="Delete caption layer" title="Delete layer">×</button></div>)}
+                  {timeline.tracks.filter((track) => track.kind === 'overlay').flatMap((track) => track.clips.map((clip) => ({ track, clip }))).map(({ track, clip }) => <div key={clip.id} className="group flex items-center gap-1"><button type="button" onClick={() => { setSelected({ trackId: track.id, clipId: clip.id }); setInspectorTab('media'); setInspectorFocus('media'); expandInspector(); setAddMenu(null); }} className={`min-w-0 flex-1 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.clipId === clip.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}><span className="mr-2 text-accent-text">▧</span><span className="truncate">{mediaById.get(clip.mediaAssetId)?.name || 'Media layer'}</span></button><button type="button" onClick={() => deleteClip(track.id, clip.id)} className="rounded px-2 py-1 text-xs text-text-muted opacity-0 transition hover:bg-red-500/10 hover:text-red-300 group-hover:opacity-100" aria-label="Delete media layer" title="Delete layer">×</button></div>)}
                   {audioLayerItems.length === 0 && (timeline.textOverlays?.length ?? 0) === 0 && (timeline.captions?.length ?? 0) === 0 && !timeline.tracks.some((track) => track.kind === 'overlay' && track.clips.length > 0) && <div className="px-2.5 py-2 text-xs text-text-muted">No layers yet — audio, text, captions, and image layers appear here.</div>}
                 </div>
               )}
             </div>
           </aside>
         <div className="editor-workspace flex-1 min-w-0 flex flex-col min-h-0 overflow-y-auto custom-scrollbar">
-          <div className="flex flex-1 min-h-0 gap-6 p-4 sm:p-5 border-b border-border-default items-stretch max-lg:flex-col">
+          <div className="relative flex flex-1 min-h-0 gap-6 p-4 sm:p-5 border-b border-border-default items-stretch max-lg:flex-col">
             <div ref={attachPreviewCol} className="flex-1 min-w-0 flex flex-col items-center justify-center">
               <div className="relative rounded-lg overflow-visible border border-border-default bg-canvas" style={{ width: previewW, height: previewH }}>
                 <PreviewCompositor
@@ -1504,6 +1838,32 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 )}
                 <div className="absolute inset-3 border border-accent/60 pointer-events-none rounded-sm" />
                 <div className="absolute bottom-2 left-2 text-[10px] bg-black/60 px-2 py-1 rounded text-white/80">{timeline.aspectRatio} · {fmtMs(playheadMs)}</div>
+                {floatingSelection && (
+                  <SelectionFloatingToolbar
+                    selection={floatingSelection}
+                    onFitCycle={onFloatingFitCycle}
+                    onRotate={(delta) => {
+                      if (floatingSelection.kind === 'clip') rotateClip(floatingSelection.trackId, floatingSelection.clipId, delta);
+                    }}
+                    onVolume={onFloatingVolume}
+                    onDuplicate={() => {
+                      if (floatingSelection.kind === 'clip') duplicateClipById(floatingSelection.trackId, floatingSelection.clipId);
+                    }}
+                    onSplit={splitClipAtPlayhead}
+                    onFontDelta={onFloatingFontDelta}
+                    onAlignCycle={onFloatingAlignCycle}
+                    onBoldToggle={onFloatingBoldToggle}
+                    onColor={onFloatingColor}
+                    onDelete={onFloatingDelete}
+                    onMore={() => {
+                      if (!floatingSelection) return;
+                      if (floatingSelection.kind === 'clip') openAdvancedPanel('clip');
+                      else if (floatingSelection.kind === 'audio') openAdvancedPanel('audio', 'audio');
+                      else if (floatingSelection.kind === 'text') openAdvancedPanel('text', 'text');
+                      else openAdvancedPanel('captions', 'captions');
+                    }}
+                  />
+                )}
               </div>
               <FramingLayoutBar
                 layout={timeline.framingLayout ?? 'solo'}
@@ -1513,8 +1873,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 onChangeAspectRatio={changeAspectRatio}
                 onSetPadding={setPadding}
                 onAddMedia={() => setAddMenu({ x: 0.5, y: 0.5 })}
-                onOpenInspector={() => setInspectorOpen(true)}
+                onOpenInspector={() => expandInspector()}
                 inspectorOpen={inspectorOpen}
+                extraActions={<QuickActions actions={quickActions} />}
               />
               <audio ref={audioRef} src={activeAudioAsset?.signedUrl || undefined} className="hidden" />
               <TransportBar
@@ -1526,17 +1887,46 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
               />
             </div>
 
-            {/* Inspector: docked column on lg+, collapsible bottom sheet below lg */}
+            {/* Inspector: on-demand floating panel — overlay sheet below lg,
+                floating card over the canvas column on lg+. Never docked, so
+                the canvas keeps full width and opens only when asked. */}
             {inspectorOpen && (
               <div className="fixed inset-0 z-30 bg-canvas/40 lg:hidden" onClick={() => setInspectorOpen(false)} aria-hidden />
             )}
             <div
-              className={`${inspectorOpen ? '' : 'max-lg:translate-y-full max-lg:pointer-events-none'} max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:h-[72vh] max-lg:rounded-t-xl max-lg:shadow-2xl max-lg:transition-transform lg:relative lg:w-[min(31vw,500px)] lg:h-full lg:min-h-[560px] lg:shrink-0 border border-border-default bg-surface flex flex-col overflow-hidden rounded-2xl`}
+              className={`${inspectorOpen ? '' : 'max-lg:translate-y-full max-lg:pointer-events-none lg:hidden'} max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:h-[72vh] max-lg:rounded-t-xl max-lg:shadow-2xl max-lg:transition-transform lg:absolute lg:right-3 lg:top-3 lg:bottom-3 lg:z-30 ${inspectorMinimized ? 'lg:w-12' : 'lg:w-[var(--inspector-w)]'} border border-border-default bg-surface flex flex-col overflow-hidden rounded-2xl shadow-2xl shadow-black/30`}
+              style={{ '--inspector-w': `${inspectorWidth}px` } as React.CSSProperties}
               data-testid="inspector"
               aria-hidden={isCompactViewport && !inspectorOpen}
               inert={isCompactViewport && !inspectorOpen}
               onPointerUp={endTransformBatch}
             >
+              <div
+                onPointerDown={beginInspectorResize}
+                onDoubleClick={() => {
+                  setInspectorWidth(340);
+                  try { window.localStorage.setItem(INSPECTOR_WIDTH_KEY, '340'); } catch { /* ignore */ }
+                }}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize inspector panel"
+                title="Drag to resize — double-click to reset"
+                className="absolute inset-y-0 left-0 z-10 hidden w-1.5 cursor-col-resize transition-colors hover:bg-accent/40 lg:block"
+              />
+              {inspectorMinimized ? (
+                <button
+                  type="button"
+                  onClick={() => setInspectorMinimized(false)}
+                  aria-label="Expand inspector"
+                  title="Expand inspector"
+                  data-testid="inspector-minimized"
+                  className="flex flex-1 flex-col items-center justify-center gap-3 text-text-secondary transition-colors hover:text-text-primary"
+                >
+                  <span aria-hidden className="text-sm">»</span>
+                  <span aria-hidden className="text-[11px] font-medium" style={{ writingMode: 'vertical-rl' }}>Inspector</span>
+                </button>
+              ) : (
+                <>
               <div className="flex items-center gap-1 border-b border-border-default lg:hidden">
                 <ContextualToolRail
                   orientation="horizontal"
@@ -1545,8 +1935,32 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 />
                 <button onClick={() => setInspectorOpen(false)} className="mr-2 shrink-0 px-2 py-1 rounded border border-border-default text-xs">Close</button>
               </div>
+              <div className="hidden shrink-0 items-center justify-end gap-1 border-b border-border-default px-2 py-1 lg:flex">
+                <Tooltip content="Minimize panel" side="bottom">
+                  <button
+                    type="button"
+                    onClick={() => setInspectorMinimized(true)}
+                    aria-label="Minimize inspector"
+                    title="Minimize inspector"
+                    className="grid h-6 w-6 place-items-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
+                  >
+                    <span aria-hidden className="text-xs leading-none">—</span>
+                  </button>
+                </Tooltip>
+                <Tooltip content="Close panel" side="bottom">
+                  <button
+                    type="button"
+                    onClick={() => setInspectorOpen(false)}
+                    aria-label="Close inspector"
+                    title="Close inspector"
+                    className="grid h-6 w-6 place-items-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
+                  >
+                    <span aria-hidden className="text-xs leading-none">×</span>
+                  </button>
+                </Tooltip>
+              </div>
               <InspectorTabs
-                hideTabBarOnDesktop
+                hideTabBar
                 tab={inspectorTab}
                 focus={inspectorFocus}
                 onTabChange={(tab) => {
@@ -1598,6 +2012,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 onDeleteOverlay={removeOverlay}
                 onImportSrt={importSrt}
               />
+                </>
+              )}
             </div>
           </div>
 

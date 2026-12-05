@@ -91,10 +91,19 @@ import { playInteractionSound } from '@/lib/interaction-sounds';
 import { PREMIUM_VISUAL_PRESETS, type PremiumVisualPresetId } from '@/config/composition-presets';
 import type { TabType, PlatformId, PlatformPreset, MasterRecording, CaptureSource } from '@/types';
 
-function StudioTopBarSetter({ right, linkedProject }: { right: ReactNode; linkedProject: { id: string; name: string } | null }) {
+function StudioTopBarSetter({
+  right,
+  linkedProject,
+  onEditNoProject,
+}: {
+  right: ReactNode;
+  linkedProject: { id: string; name: string } | null;
+  onEditNoProject: () => void;
+}) {
   const { setTopBarRight, setWorkspaceTitle, setWorkspaceHeader, setAuthCallbackUrl } = useShell();
   // Same project, two modes: the centred switcher jumps to the editor for
-  // THIS project; Edit is inert until a project is linked to the session.
+  // THIS project. With no project linked yet, Edit stays enabled and the
+  // page creates one on demand before opening the editor.
   const modeSwitcher = useMemo(
     () => (
       <WorkspaceModeSwitcher
@@ -102,9 +111,10 @@ function StudioTopBarSetter({ right, linkedProject }: { right: ReactNode; linked
         recordHref={linkedProject ? `/studio/record?project=${encodeURIComponent(linkedProject.id)}` : '/studio/record'}
         editHref={linkedProject ? `/studio/editor/${encodeURIComponent(linkedProject.id)}` : '/studio/record'}
         editDisabled={!linkedProject}
+        onEditFallback={linkedProject ? undefined : onEditNoProject}
       />
     ),
-    [linkedProject],
+    [linkedProject, onEditNoProject],
   );
   useLayoutEffect(() => {
     setWorkspaceTitle('Record');
@@ -313,8 +323,13 @@ function StudioWorkspace() {
       showToast('Your video is ready here, but we could not save it to your library. Keep this tab open to export it.'),
   });
 
-  const saveMasterToLinkedProject = useCallback(async () => {
-    if (!linkedProject || !masterRecordingData) return false;
+  // `target` lets a caller that just created the project on demand hand it
+  // in directly: the callback's own `linkedProject` closure is one render
+  // behind `setLinkedProject`, which previously made the save report "no
+  // project" and silently abort the Edit handoff on a fresh take.
+  const saveMasterToLinkedProject = useCallback(async (target?: { id: string; name: string }) => {
+    const project = target ?? linkedProject;
+    if (!project || !masterRecordingData) return false;
     setSavingToProject(true);
     try {
       // Cloud persistence: upload the actual take to R2 and register it as a
@@ -329,7 +344,7 @@ function StudioWorkspace() {
       // post-save "Retry upload" re-runs EXACTLY this code, not a drift copy.
       const upload = await uploadRecordingToProject(
         masterRecordingData.blob ?? null,
-        linkedProject,
+        project,
         {
           id: masterRecordingData.id || null,
           mimeType: masterRecordingData.mimeType,
@@ -337,7 +352,7 @@ function StudioWorkspace() {
         },
       );
 
-      const res = await fetch(`/api/projects/${linkedProject.id}/recordings`, {
+      const res = await fetch(`/api/projects/${project.id}/recordings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -356,7 +371,7 @@ function StudioWorkspace() {
       // Persistent post-save state replaces the success toast: the review tray
       // shows what actually happened (uploaded / device-only / failed) until
       // the take changes, with Retry upload / Open in Editor actions.
-      setProjectSaveStatus({ projectName: linkedProject.name, cloud: upload.cloud });
+      setProjectSaveStatus({ projectName: project.name, cloud: upload.cloud });
       return true;
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Failed to save recording to project');
@@ -1745,6 +1760,47 @@ function StudioWorkspace() {
 
   const previewPreset = PLATFORM_PRESETS.find((p) => p.id === previewPlatformId) ?? PLATFORM_PRESETS[0];
   const previewVisualPreset = PREMIUM_VISUAL_PRESETS.find((preset) => preset.id === previewVisualPresetId)?.config;
+
+  // Header Edit switch with no project linked yet: create one on demand —
+  // a device-local (IndexedDB) project for guests, a cloud project for
+  // signed-in users — then open the editor on it. Same project systems the
+  // review handoff below uses, so project identity is never fabricated.
+  const openEditorOnDemand = useCallback(async () => {
+    if (sessionStatus !== 'authenticated') {
+      try {
+        const localId = `local-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`}`;
+        await saveLocalProject({
+          id: localId,
+          name: 'Untitled project',
+          timeline: createDefaultTimeline(),
+          media: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+        router.push(`/studio/editor/${encodeURIComponent(localId)}`);
+      } catch {
+        showToast('Could not open the editor — storage is unavailable in this browser.');
+      }
+      return;
+    }
+    try {
+      const res = await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Untitled project', kind: 'recording' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.project?.id) {
+        setLinkedProject({ id: data.project.id, name: data.project.name || 'Project' });
+        router.push(`/studio/editor/${encodeURIComponent(data.project.id)}`);
+      } else {
+        showToast('Could not create a project for editing. Please try again.');
+      }
+    } catch {
+      showToast('Could not create a project for editing. Please try again.');
+    }
+  }, [recorder, sessionStatus, router, showToast]);
+
   const openCompositionFromReview = useCallback(async () => {
     // Guest handoff (Journey D): no account, no cloud project. Persist the
     // take as a device-local project (IndexedDB) and open the guest editor —
@@ -1795,7 +1851,9 @@ function StudioWorkspace() {
     }
     if (!project) return;
     if (!projectSaveStatus && masterRecordingData) {
-      const saved = await saveMasterToLinkedProject();
+      // Hand the just-created project in explicitly — see the note on
+      // saveMasterToLinkedProject about the stale linkedProject closure.
+      const saved = await saveMasterToLinkedProject(project);
       if (!saved) return;
     }
     // Persist the reviewed aspect ratio and visual preset onto the project so
@@ -1810,6 +1868,18 @@ function StudioWorkspace() {
     const params = new URLSearchParams({ handoff: 'instant-review', aspect: previewPreset.aspectRatio, visual: previewVisualPresetId });
     router.push(`/studio/editor/${encodeURIComponent(project.id)}?${params.toString()}`);
   }, [sessionStatus, linkedProject, projectSaveStatus, masterRecordingData, saveMasterToLinkedProject, router, previewPreset.aspectRatio, previewVisualPresetId, setLinkedProject, showToast]);
+
+  // Header Edit switch: a take in hand goes through the same review handoff
+  // (the recording is saved into the project before the editor opens); with
+  // no take, an empty project is created on demand. Switching is always
+  // allowed — recording is optional and the user's call takes precedence.
+  const handleEditSwitch = useCallback(() => {
+    if (masterRecordingData) {
+      void openCompositionFromReview();
+    } else {
+      void openEditorOnDemand();
+    }
+  }, [masterRecordingData, openCompositionFromReview, openEditorOnDemand]);
   // Review crop geometry from the SAME production math the export uses
   // (getDefaultCrop → cover). Shape (Canvas box) and crop move together.
   const reviewCropStyle = isReview && masterRecordingData
@@ -1996,7 +2066,7 @@ function StudioWorkspace() {
           focusable and clickable behind the backdrop. The sheet itself renders
           outside this shell, so it is unaffected. */}
       <AppShellFrame inert={ui.isDrawerVisible || !!pendingConfirm}>
-        <StudioTopBarSetter right={studioTopBarRight} linkedProject={linkedProject} />
+        <StudioTopBarSetter right={studioTopBarRight} linkedProject={linkedProject} onEditNoProject={handleEditSwitch} />
         {linkedProject && (
           <div className="shrink-0 border-b border-border bg-surface-1/95 px-4 py-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 text-xs text-text-secondary">

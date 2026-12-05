@@ -37,6 +37,8 @@ export interface FramingLayoutBarProps {
   onAddMedia: () => void;
   onOpenInspector: () => void;
   inspectorOpen: boolean;
+  /** Additional contextual controls rendered inline (e.g. Quick actions). */
+  extraActions?: React.ReactNode;
 }
 
 /**
@@ -44,7 +46,7 @@ export interface FramingLayoutBarProps {
  * preview. Layout and ratio are separate concepts with separate labelled
  * groups — never mixed in one selector.
  */
-export function FramingLayoutBar({ layout, aspectRatio, framingPadding, onApplyLayout, onChangeAspectRatio, onSetPadding, onAddMedia, onOpenInspector, inspectorOpen }: FramingLayoutBarProps) {
+export function FramingLayoutBar({ layout, aspectRatio, framingPadding, onApplyLayout, onChangeAspectRatio, onSetPadding, onAddMedia, onOpenInspector, inspectorOpen, extraActions }: FramingLayoutBarProps) {
   return (
     <div className="mt-4 w-full max-w-[720px] rounded-2xl border border-border-subtle bg-elevated/90 p-2.5 shadow-xl shadow-black/20">
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
@@ -94,12 +96,14 @@ export function FramingLayoutBar({ layout, aspectRatio, framingPadding, onApplyL
         >
           + Add media
         </button>
+        {extraActions}
         <button
           type="button"
           onClick={onOpenInspector}
           aria-label="Open editor inspector"
           aria-expanded={inspectorOpen}
-          className="rounded-lg border border-border-subtle bg-surface px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary lg:hidden"
+          title="Advanced properties"
+          className="rounded-lg border border-border-subtle bg-surface px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
         >
           Tools
         </button>

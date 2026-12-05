@@ -40,7 +40,7 @@ describe('project-compositions', () => {
           muted: false,
           clips: [
             { id: 'b', mediaAssetId: 'asset-2', startMs: 5000, durationMs: 2000, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 1 },
-            { id: 'a', mediaAssetId: 'asset-1', startMs: 0, durationMs: 4000, trimInMs: -10, trimOutMs: 0, speed: 99, volume: 5, transitionIn: { type: 'fade', durationMs: 300 } },
+            { id: 'a', mediaAssetId: 'asset-1', startMs: 0, durationMs: 4000, trimInMs: -10, trimOutMs: 0, speed: 99, volume: 5 },
             { id: 'bad', startMs: 0, durationMs: 1000 },
           ],
         },
@@ -54,7 +54,6 @@ describe('project-compositions', () => {
     expect(t.tracks[0].clips[0].trimInMs).toBe(0);
     expect(t.tracks[0].clips[0].speed).toBe(4);
     expect(t.tracks[0].clips[0].volume).toBe(2);
-    expect(t.tracks[0].clips[0].transitionIn?.type).toBe('fade');
     expect(t.tracks[0].clips[1].id).toBe('b');
   });
 

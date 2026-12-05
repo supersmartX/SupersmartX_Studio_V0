@@ -13,10 +13,8 @@
 // the canvas ratio re-derives output boxes while preserving every frame's
 // source selection, and a landscape source can be panned/zoomed into a
 // portrait frame without distortion (the renderer always applies a fit mode).
-//
-// A clip may also carry a SHOT PATH: manual crop keyframes over clip-local
-// time. Preview and export resolve the same path through resolveClipCrop, so
-// directed shot movement renders identically in both.
+// Framing is static per clip — no motion, no keyframes — so preview and
+// export render identical output at every timestamp.
 
 import type { CompositionClip } from '../project-compositions';
 
@@ -27,12 +25,6 @@ export interface SourceCrop {
   /** Crop-window size in normalized source coordinates, (0..1]. */
   width: number;
   height: number;
-}
-
-export interface ShotPathKeyframe {
-  /** Clip-local time in ms at which this framing applies. */
-  tMs: number;
-  crop: SourceCrop;
 }
 
 export const FULL_SOURCE_CROP: SourceCrop = { x: 0, y: 0, width: 1, height: 1 };
@@ -61,21 +53,6 @@ export function normalizeSourceCrop(raw: unknown): SourceCrop | undefined {
   const y = clamp(isFiniteNumber(r.y) ? r.y : 0, 0, 1 - height);
   if (width === 1 && height === 1 && x === 0 && y === 0) return undefined; // identity — don't persist noise
   return { x, y, width, height };
-}
-
-export function normalizeShotPath(raw: unknown): ShotPathKeyframe[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const frames: ShotPathKeyframe[] = [];
-  for (const entry of raw.slice(0, 60)) {
-    if (!entry || typeof entry !== 'object') continue;
-    const e = entry as Record<string, unknown>;
-    const tMs = clamp(Math.floor(isFiniteNumber(e.tMs) ? e.tMs : NaN), 0, 24 * 60 * 60 * 1000);
-    const crop = normalizeSourceCrop(e.crop);
-    if (!crop) continue;
-    frames.push({ tMs, crop });
-  }
-  if (frames.length === 0) return undefined;
-  return frames.sort((a, b) => a.tMs - b.tMs || a.crop.x - b.crop.x);
 }
 
 /**
@@ -136,38 +113,11 @@ export function setCropCenter(crop: SourceCrop | undefined, axis: 'x' | 'y', cen
     : { ...base, y: clamp(c - size / 2, 0, 1 - size) };
 }
 
-/** Linear interpolation between two crop windows (used by the shot path). */
-function lerpCrop(a: SourceCrop, b: SourceCrop, t: number): SourceCrop {
-  return {
-    x: a.x + (b.x - a.x) * t,
-    y: a.y + (b.y - a.y) * t,
-    width: a.width + (b.width - a.width) * t,
-    height: a.height + (b.height - a.height) * t,
-  };
-}
-
 /**
- * Resolves the framing of a clip at clip-local time `localMs`:
- * the crop window (from the shot path when present, else the static
- * `sourceCrop`, else the whole source). This is THE function both the live
- * preview and the MP4 export call, which is what keeps them in parity.
+ * Resolves a clip's framing: the static `sourceCrop` window, or the whole
+ * source when no crop is set. This is THE function both the live preview and
+ * the MP4 export call, which is what keeps them in parity.
  */
-export function resolveClipCrop(clip: Pick<CompositionClip, 'sourceCrop' | 'shotPath' | 'durationMs'>, localMs: number): SourceCrop {
-  const path = clip.shotPath;
-  if (path && path.length > 0) {
-    const t = clamp(localMs, 0, Math.max(0, clip.durationMs));
-    if (t <= path[0].tMs) return path[0].crop;
-    const last = path[path.length - 1];
-    if (t >= last.tMs) return last.crop;
-    for (let i = 1; i < path.length; i++) {
-      if (t <= path[i].tMs) {
-        const a = path[i - 1];
-        const b = path[i];
-        const span = Math.max(1, b.tMs - a.tMs);
-        return lerpCrop(a.crop, b.crop, (t - a.tMs) / span);
-      }
-    }
-    return last.crop;
-  }
+export function resolveClipCrop(clip: Pick<CompositionClip, 'sourceCrop'>): SourceCrop {
   return clip.sourceCrop ?? FULL_SOURCE_CROP;
 }

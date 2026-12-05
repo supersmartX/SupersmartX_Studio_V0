@@ -9,7 +9,7 @@ vi.mock('next-auth/jwt', () => ({
   getToken: mocks.getToken,
 }));
 
-import { middleware } from '@/middleware';
+import { proxy as middleware } from '@/proxy';
 
 beforeEach(() => {
   vi.clearAllMocks();

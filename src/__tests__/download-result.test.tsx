@@ -4,7 +4,7 @@ import { NextRequest } from 'next/server';
 import { classifyDownloadResponse } from '@/components/studio/LibraryPanel';
 import { RecordingsPanel } from '@/components/studio/LibraryPanel';
 import { LOCAL_EXPORTS_CHANGED_EVENT } from '@/lib/local-exports-store';
-import { middleware } from '@/middleware';
+import { proxy as middleware } from '@/proxy';
 
 vi.mock('@/lib/recording-store', () => ({
   getAllRecordings: vi.fn(async () => []),

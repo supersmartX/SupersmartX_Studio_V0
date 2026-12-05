@@ -2,10 +2,10 @@
  * SHOT FRAMING engine regression tests.
  *
  * The directing experience is built on one invariant: the SOURCE SELECTION
- * (which region of the original media a frame shows — pan, zoom, fit, shot
- * path) is independent of the frame's OUTPUT GEOMETRY (its box on the
- * canvas). Preview and export resolve both through the same helpers, so
- * these tests exercise those helpers directly.
+ * (which region of the original media a frame shows — pan, zoom, fit) is
+ * independent of the frame's OUTPUT GEOMETRY (its box on the canvas).
+ * Preview and export resolve both through the same helpers, so these tests
+ * exercise those helpers directly.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -18,21 +18,16 @@ import {
   resolveClipCrop,
   setCropCenter,
   zoomSourceCrop,
-  type ShotPathKeyframe,
 } from '@/lib/editor/framing';
 import {
-  addShotPathKeyframe,
-  clearShotPath,
   getShotGroups,
   panClipSource,
   reorderShotGroups,
-  removeShotPathKeyframe,
   resetClipFraming,
   setClipFit,
   setClipMedia,
   setClipSourceCenter,
   setClipSourceZoom,
-  showWholeFrame,
   zoomClipSource,
 } from '@/lib/editor/timeline-ops';
 import { computeSourceDrawRect } from '@/lib/composition-renderer';
@@ -110,24 +105,11 @@ describe('source-crop math', () => {
   });
 });
 
-describe('shot path — directed framing movement over time', () => {
-  it('resolves static framing when no path exists', () => {
+describe('static framing resolution', () => {
+  it('resolves the static crop, or the whole source when none is set', () => {
     const clip = makeClip('c', { sourceCrop: { x: 0.1, y: 0.2, width: 0.5, height: 0.5 } });
-    expect(resolveClipCrop(clip, 1234)).toEqual(clip.sourceCrop);
-    expect(resolveClipCrop(makeClip('c'), 999)).toEqual(FULL_SOURCE_CROP);
-  });
-
-  it('interpolates between keyframes and holds at the ends', () => {
-    const path: ShotPathKeyframe[] = [
-      { tMs: 0, crop: { x: 0, y: 0, width: 0.5, height: 0.5 } },
-      { tMs: 4000, crop: { x: 0.5, y: 0.5, width: 0.5, height: 0.5 } },
-    ];
-    const clip = makeClip('c', { durationMs: 5000, shotPath: path });
-    expect(resolveClipCrop(clip, 0)).toEqual(path[0].crop);
-    expect(resolveClipCrop(clip, 2000)).toEqual({ x: 0.25, y: 0.25, width: 0.5, height: 0.5 });
-    expect(resolveClipCrop(clip, 4000)).toEqual(path[1].crop);
-    expect(resolveClipCrop(clip, 4500)).toEqual(path[1].crop); // hold after last keyframe
-    expect(resolveClipCrop(clip, -100)).toEqual(path[0].crop);
+    expect(resolveClipCrop(clip)).toEqual(clip.sourceCrop);
+    expect(resolveClipCrop(makeClip('c'))).toEqual(FULL_SOURCE_CROP);
   });
 });
 
@@ -145,48 +127,10 @@ describe('timeline framing ops', () => {
     expect(cropZoomFactor(zoomedMore.tracks[0].clips[0].sourceCrop)).toBeCloseTo(4, 5);
     const fitted = setClipFit(zoomedMore, 'v1', 'c1', 'blur');
     expect(fitted.tracks[0].clips[0].transform?.fit).toBe('blur');
-    // Reset clears crop, path and box transforms together.
+    // Reset clears crop and box transforms together.
     const reset = resetClipFraming(fitted, 'v1', 'c1');
     expect(reset.tracks[0].clips[0].sourceCrop).toBeUndefined();
-    expect(reset.tracks[0].clips[0].shotPath).toBeUndefined();
     expect(reset.tracks[0].clips[0].transform?.fit).toBe('cover');
-  });
-
-  it('keyframes capture the CURRENT framing and can be removed/cleared', () => {
-    const t0 = makeTimeline([makeTrack('v1', 'video', 0, [makeClip('c1', { durationMs: 6000 })])]);
-    const zoomed = setClipSourceZoom(t0, 'v1', 'c1', 2);
-    const moved = panClipSource(zoomed, 'v1', 'c1', 0.2, 0);
-    const withKey = addShotPathKeyframe(moved, 'v1', 'c1', 1500);
-    const path = withKey.tracks[0].clips[0].shotPath;
-    expect(path).toHaveLength(1);
-    expect(path?.[0].tMs).toBe(1500);
-    expect(path?.[0].crop.width).toBeCloseTo(0.5, 12);
-    const removed = removeShotPathKeyframe(withKey, 'v1', 'c1', 1500);
-    expect(removed.tracks[0].clips[0].shotPath).toBeUndefined();
-    const twoKeys = addShotPathKeyframe(addShotPathKeyframe(moved, 'v1', 'c1', 0), 'v1', 'c1', 3000);
-    const cleared = clearShotPath(twoKeys, 'v1', 'c1');
-    expect(cleared.tracks[0].clips[0].shotPath).toBeUndefined();
-  });
-
-  it('Whole Frame clears crop and path but keeps the box transform and fit', () => {
-    const t = makeTimeline([makeTrack('v1', 'video', 0, [
-      makeClip('c1', {
-        sourceCrop: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
-        shotPath: [{ tMs: 0, crop: { x: 0, y: 0, width: 0.5, height: 0.5 } }],
-        transform: { x: 0.5, y: 0, width: 0.5, height: 1, scale: 1, opacity: 1, fit: 'blur' },
-      }),
-    ])]);
-    const whole = showWholeFrame(t, 'v1', 'c1');
-    const clip = whole.tracks[0].clips[0];
-    expect(clip.sourceCrop).toBeUndefined();
-    expect(clip.shotPath).toBeUndefined();
-    expect(clip.transform?.fit).toBe('blur');
-    expect(clip.transform?.x).toBe(0.5);
-    // Already-whole clips are untouched.
-    const plain = makeTimeline([makeTrack('v1', 'video', 0, [makeClip('c2')])]);
-    const untouched = showWholeFrame(plain, 'v1', 'c2');
-    expect(untouched.tracks[0].clips[0].sourceCrop).toBeUndefined();
-    expect(untouched.tracks[0].clips[0].shotPath).toBeUndefined();
   });
 
   it('replaces a frame\'s media in place, keeping timing and framing', () => {

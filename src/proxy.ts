@@ -29,7 +29,7 @@ function isPublicRoute(pathname: string): boolean {
     || PUBLIC_API_ROUTES.some((route) => pathname.startsWith(route));
 }
 
-export async function middleware(req: NextRequest) {
+export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const requestId = req.headers.get('x-request-id') || globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 

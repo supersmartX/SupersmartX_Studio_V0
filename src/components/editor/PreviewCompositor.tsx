@@ -104,7 +104,14 @@ function getClipAt(clips: CompositionClip[], timeMs: number): CompositionClip | 
   return null;
 }
 
-type DragMode = 'move' | 'resize';
+type DragMode = 'move' | 'resize' | 'rotate';
+
+/** Live snap-guide lines (canvas px) drawn while a move gesture is active. */
+interface SnapGuides {
+  v: number | null;
+  h: number | null;
+}
+const SNAP_THRESHOLD_PX = 9;
 
 interface ElementDragState {
   kind: 'text' | 'caption';
@@ -151,6 +158,10 @@ interface CanvasDragState {
   canvasW: number;
   canvasH: number;
   pushed: boolean;
+  /** Rotate gesture: pointer angle at gesture start and box centre (canvas px). */
+  angle0: number;
+  centerX: number;
+  centerY: number;
 }
 
 export function PreviewCompositor({
@@ -184,6 +195,7 @@ export function PreviewCompositor({
   const captionBoxesRef = useRef<ElementBoundsEntry[]>([]);
   const dragRef = useRef<CanvasDragState | null>(null);
   const elementDragRef = useRef<ElementDragState | null>(null);
+  const snapGuidesRef = useRef<SnapGuides>({ v: null, h: null });
   const drawRef = useRef<() => void>(() => {});
   const lastMediaNudgeRef = useRef(0);
   const [mediaRevision, setMediaRevision] = useState(0);
@@ -367,13 +379,6 @@ export function PreviewCompositor({
         const clipLocalMs = timeMs - clip.startMs;
         const sourceSec = (clip.trimInMs + clipLocalMs * Math.max(0.1, clip.speed || 1)) / 1000;
 
-        let transitionAlpha = 1;
-        const tIn = clip.transitionIn;
-        if (tIn && tIn.type !== 'cut' && tIn.durationMs > 0) {
-          const tProgress = clipLocalMs / tIn.durationMs;
-          if (tProgress >= 0 && tProgress < 1) transitionAlpha = tProgress;
-        }
-
         let srcW = 1;
         let srcH = 1;
         let el: CanvasImageSource;
@@ -430,8 +435,7 @@ export function PreviewCompositor({
           w,
           h,
           clip.transform,
-          resolveClipCrop(clip, clipLocalMs),
-          transitionAlpha,
+          resolveClipCrop(clip),
           clip.webcam,
           tl.premiumVisual,
         );
@@ -445,6 +449,19 @@ export function PreviewCompositor({
           const hs = Math.max(10, w * 0.016);
           ctx.fillStyle = 'rgba(192,133,82,0.95)';
           ctx.fillRect(r.boxX + r.boxW - hs, r.boxY + r.boxH - hs, hs, hs);
+          // Rotation handle: a stem + knob above the top-centre. Hit-testing
+          // mirrors this geometry in onCanvasPointerDown.
+          const knob = Math.max(7, w * 0.011);
+          const knobX = r.boxX + r.boxW / 2;
+          const knobY = r.boxY - Math.max(18, h * 0.045);
+          ctx.beginPath();
+          ctx.moveTo(knobX, r.boxY);
+          ctx.lineTo(knobX, knobY + knob);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(knobX, knobY, knob, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(192,133,82,0.95)';
+          ctx.fill();
           ctx.restore();
         }
         const frameIndex = isOverlay
@@ -535,6 +552,28 @@ export function PreviewCompositor({
       }
       captionBoxesRef.current = captionEntries;
 
+      // Move-snapping guides, visible only during an active move gesture.
+      const guides = snapGuidesRef.current;
+      if (framingEnabled && (guides.v != null || guides.h != null)) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(192,133,82,0.9)';
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 1;
+        if (guides.v != null) {
+          ctx.beginPath();
+          ctx.moveTo(guides.v, 0);
+          ctx.lineTo(guides.v, h);
+          ctx.stroke();
+        }
+        if (guides.h != null) {
+          ctx.beginPath();
+          ctx.moveTo(0, guides.h);
+          ctx.lineTo(w, guides.h);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       ctx.restore();
     };
     drawRef.current = draw;
@@ -577,6 +616,40 @@ export function PreviewCompositor({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const handle = Math.max(14, canvas.width * 0.022);
+
+    // 0) Rotation handle of the selected clip (knob above the top-centre).
+    //    Checked first so the knob is grabbable even where it overlaps
+    //    another box.
+    if (selectedClipId) {
+      const selBox = boxesRef.current.find((b) => b.clipId === selectedClipId && !b.empty);
+      if (selBox) {
+        const knob = Math.max(14, canvas.width * 0.03);
+        const knobX = selBox.boxX + selBox.boxW / 2;
+        const knobY = selBox.boxY - Math.max(18, canvas.height * 0.045);
+        if (Math.hypot(p.x - knobX, p.y - knobY) <= knob) {
+          const clip = timeline.tracks.find((t) => t.id === selBox.trackId)?.clips.find((c) => c.id === selBox.clipId);
+          const centerX = knobX;
+          const centerY = selBox.boxY + selBox.boxH / 2;
+          dragRef.current = {
+            trackId: selBox.trackId,
+            clipId: selBox.clipId,
+            mode: 'rotate',
+            startPx: p.x,
+            startPy: p.y,
+            base: clip?.transform ?? { ...DEFAULT_CLIP_TRANSFORM },
+            baseBox: { x: selBox.boxX, y: selBox.boxY, w: selBox.boxW, h: selBox.boxH },
+            canvasW: canvas.width,
+            canvasH: canvas.height,
+            pushed: false,
+            angle0: Math.atan2(p.y - centerY, p.x - centerX),
+            centerX,
+            centerY,
+          };
+          try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+          return;
+        }
+      }
+    }
 
     // 1) Text and caption layers are the topmost canvas elements: clicking
     //    one selects it and starts a direct move/resize gesture.
@@ -672,6 +745,9 @@ export function PreviewCompositor({
       canvasW: canvas.width,
       canvasH: canvas.height,
       pushed: false,
+      angle0: 0,
+      centerX: hit.box.boxX + hit.box.boxW / 2,
+      centerY: hit.box.boxY + hit.box.boxH / 2,
     };
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
   };
@@ -726,9 +802,60 @@ export function PreviewCompositor({
     }
     const halfW = drag.canvasW / 2;
     const halfH = drag.canvasH / 2;
+    if (drag.mode === 'rotate') {
+      const angle = Math.atan2(p.y - drag.centerY, p.x - drag.centerX);
+      const rawDeg = (drag.base.rotation ?? 0) + ((angle - drag.angle0) * 180) / Math.PI;
+      let deg = ((rawDeg + 540) % 360) - 180;
+      // Angle snapping: settle onto 0 / ±90 / 180 within 4 degrees.
+      for (const target of [-180, -90, 0, 90, 180]) {
+        if (Math.abs(deg - target) < 4) {
+          deg = target;
+          break;
+        }
+      }
+      onTransform(drag.trackId, drag.clipId, { ...drag.base, rotation: deg });
+      return;
+    }
     if (drag.mode === 'move') {
-      const cx = drag.baseBox.x + drag.baseBox.w / 2 + dx;
-      const cy = drag.baseBox.y + drag.baseBox.h / 2 + dy;
+      const dxRaw = dx;
+      const dyRaw = dy;
+      // Snap candidates: box centre to canvas centre, box edges to canvas
+      // edges. First hit within the threshold wins; guides record the line.
+      let adjX = 0;
+      let adjY = 0;
+      let guideV: number | null = null;
+      let guideH: number | null = null;
+      const cxRaw = drag.baseBox.x + drag.baseBox.w / 2 + dxRaw;
+      const cyRaw = drag.baseBox.y + drag.baseBox.h / 2 + dyRaw;
+      const left = drag.baseBox.x + dxRaw;
+      const right = left + drag.baseBox.w;
+      const top = drag.baseBox.y + dyRaw;
+      const bottom = top + drag.baseBox.h;
+      for (const [target, value] of [
+        [drag.canvasW / 2, cxRaw],
+        [0, left],
+        [drag.canvasW, right],
+      ] as const) {
+        if (Math.abs(value - target) < SNAP_THRESHOLD_PX) {
+          adjX = target - value;
+          guideV = target;
+          break;
+        }
+      }
+      for (const [target, value] of [
+        [drag.canvasH / 2, cyRaw],
+        [0, top],
+        [drag.canvasH, bottom],
+      ] as const) {
+        if (Math.abs(value - target) < SNAP_THRESHOLD_PX) {
+          adjY = target - value;
+          guideH = target;
+          break;
+        }
+      }
+      snapGuidesRef.current = { v: guideV, h: guideH };
+      const cx = cxRaw + adjX;
+      const cy = cyRaw + adjY;
       onTransform(drag.trackId, drag.clipId, {
         ...drag.base,
         x: Math.max(-1, Math.min(1, (cx - halfW) / halfW)),
@@ -755,6 +882,12 @@ export function PreviewCompositor({
     if (dragRef.current || elementDragRef.current) {
       dragRef.current = null;
       elementDragRef.current = null;
+      // Guides are gesture-scoped: clear and repaint so no stale line is
+      // frozen on the last drawn frame.
+      if (snapGuidesRef.current.v != null || snapGuidesRef.current.h != null) {
+        snapGuidesRef.current = { v: null, h: null };
+        drawRef.current();
+      }
       try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     }
   };
