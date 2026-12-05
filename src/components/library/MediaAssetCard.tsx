@@ -174,7 +174,7 @@ export function MediaAssetCard({ asset, attachedProjects, onOpen, onDelete, onAd
         maxWidth="max-w-md"
       >
         <form onSubmit={(event) => void handleUseInEditor(event)} className="space-y-4">
-          <p className="text-sm text-text-secondary">The asset will be attached to a new project and opened in the editor.</p>
+          <p className="text-sm text-text-secondary">We'll create a new project with this video and open it in the editor.</p>
           <div>
             <label htmlFor={`project-name-${asset.id}`} className="mb-1.5 block text-sm font-medium text-text-primary">Project name</label>
             <input

@@ -11,6 +11,7 @@ import { ProjectsWorkspaceHeader } from '@/components/projects/ProjectsWorkspace
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Modal } from '@/components/ui/Modal';
+import { ViewToggle, type ViewMode } from '@/components/ui/ViewToggle';
 import { deleteLocalProject, listLocalProjects } from '@/lib/local-projects-store';
 
 type ProjectStatus = 'draft' | 'active' | 'archived';
@@ -63,6 +64,18 @@ export default function ProjectsPage() {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  // Grid/list density for both project surfaces (on-device + account).
+  // Persisted so the choice survives navigation.
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const stored = window.localStorage.getItem('sxs-projects-view');
+    if (stored === 'grid' || stored === 'list') setViewMode(stored);
+  }, []);
+  const changeViewMode = useCallback((mode: ViewMode) => {
+    setViewMode(mode);
+    try { window.localStorage.setItem('sxs-projects-view', mode); } catch { /* ignore */ }
+  }, []);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deviceProjects, setDeviceProjects] = useState<DeviceProjectRecord[]>([]);
   const [deviceLoading, setDeviceLoading] = useState(true);
@@ -129,6 +142,14 @@ export default function ProjectsPage() {
       : []),
     [deviceProjects, filter, query],
   );
+  // Shared arrangement for both project surfaces so on-device and account
+  // rows always switch density together.
+  const projectListClass = viewMode === 'list'
+    ? 'divide-y divide-border-subtle'
+    : 'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 p-4 sm:p-5';
+  const projectArticleClass = viewMode === 'list'
+    ? 'p-4 sm:p-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between'
+    : 'p-4 sm:p-5 flex flex-col gap-3 rounded-xl border border-border-subtle bg-elevated/40';
 
   const createProject = async () => {
     const trimmed = name.trim();
@@ -254,6 +275,9 @@ export default function ProjectsPage() {
                   <option value="archived">Archived</option>
                 </select>
               </div>
+              <div className="md:w-auto md:self-end">
+                <ViewToggle value={viewMode} onChange={changeViewMode} label="Projects" />
+              </div>
             </div>
             {error && <div className="mt-3 rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error" role="alert">{error}</div>}
             {deviceError && (
@@ -285,11 +309,11 @@ export default function ProjectsPage() {
                 <p className="px-4 sm:px-5 py-5 text-sm text-text-muted">
                   {query ? 'No on-device projects match your search.' : 'No on-device projects match this filter.'}
                 </p>
-              ) : <div className="divide-y divide-border-subtle">
+              ) : <div className={projectListClass}>
                 {visibleDeviceProjects.map((project) => {
                   const busy = busyId === project.id;
                   return (
-                    <article key={project.id} className="p-4 sm:p-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                    <article key={project.id} className={projectArticleClass}>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <Link href={`/studio/editor/${project.id}`} className="text-base font-semibold text-text-primary hover:text-accent transition-colors truncate">
@@ -376,11 +400,11 @@ export default function ProjectsPage() {
                 </p>
               </div>
             ) : (
-              <div className="divide-y divide-border-subtle">
+              <div className={projectListClass}>
                 {visible.map((project) => {
                   const busy = busyId === project.id;
                   return (
-                    <article key={project.id} className="p-4 sm:p-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                    <article key={project.id} className={projectArticleClass}>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <Link href={`/studio/editor/${project.id}`} className="text-base font-semibold text-text-primary hover:text-accent transition-colors truncate">

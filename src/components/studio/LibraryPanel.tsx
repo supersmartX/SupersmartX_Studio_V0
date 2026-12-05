@@ -15,6 +15,7 @@ import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
 import type { PlanType } from '@/types/db';
 import type { PlatformId } from '@/types';
 import { ArrowLeftIcon, CameraIcon, DownloadIcon, PlayIcon, SettingsIcon } from '@/components/icons';
+import type { ViewMode } from '@/components/ui/ViewToggle';
 
 interface RecordingsPanelProps {
   onExportRecording?: (recording: StoredRecording) => void;
@@ -45,6 +46,9 @@ interface RecordingsPanelProps {
    * 'all' renders both groups (recordings first, then exports).
    */
   sectionOnly?: 'recordings' | 'exports' | 'all';
+  /** Grid vs list arrangement of the flat (Library page) asset surfaces.
+   *  The dashboard layout ignores it — it is already a stacked list. */
+  viewMode?: ViewMode;
 }
 
 export type DownloadOutcome =
@@ -500,6 +504,7 @@ export function RecordingsPanel({
   onLockedPlatformClick,
   onBack,
   sectionOnly,
+  viewMode = 'grid',
 }: RecordingsPanelProps) {
   // Cloud library is a Creator entitlement — Free is local-first.
   const canUseCloudLibrary = isCreatorPlan(userPlan);
@@ -676,10 +681,14 @@ export function RecordingsPanel({
   // Recordings sit in the same responsive grid as media assets in the flat
   // layout; the dashboard keeps its stacked list inside its box.
   const recordingsGridClass = sectionOnly
-    ? 'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4'
+    ? viewMode === 'list'
+      ? 'flex flex-col gap-3'
+      : 'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4'
     : 'flex flex-col gap-2';
   const exportRowsClass = sectionOnly
-    ? 'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3'
+    ? viewMode === 'list'
+      ? 'flex flex-col gap-3'
+      : 'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3'
     : 'flex flex-col gap-3';
 
   const recordingsBody = !isLoaded ? (

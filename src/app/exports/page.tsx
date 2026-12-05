@@ -10,6 +10,7 @@ import { isActiveJobStatus, isTerminalJobStatus } from '@/lib/export/job-transit
 import type { ExportJobStatus } from '@/types/db';
 import { ExportsWorkspaceHeader } from '@/components/exports/ExportsWorkspaceHeader';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { ViewToggle, type ViewMode } from '@/components/ui/ViewToggle';
 
 export const dynamic = 'force-dynamic';
 
@@ -122,6 +123,20 @@ export default function ExportsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<{ id: string; kind: 'download' | 'delete' | 'cancel' } | null>(null);
   const [tab, setTab] = useState<FilterTab>('all');
+  // Grid/list density for the stored exports surface. Persisted so the choice
+  // survives navigation. Defaults to list — the table was the only view here
+  // before the toggle existed. Processing jobs stay tabular — they are
+  // transient progress states, not stored assets.
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const stored = window.localStorage.getItem('sxs-exports-view');
+    if (stored === 'grid' || stored === 'list') setViewMode(stored);
+  }, []);
+  const changeViewMode = useCallback((mode: ViewMode) => {
+    setViewMode(mode);
+    try { window.localStorage.setItem('sxs-exports-view', mode); } catch { /* ignore */ }
+  }, []);
   const [now, setNow] = useState(() => Date.now());
   const [pendingAction, setPendingAction] = useState<PendingExportAction | null>(null);
 
@@ -336,7 +351,8 @@ export default function ExportsPage() {
           {error && <div role="alert" aria-live="assertive" className="rounded-button border border-red-500/20 bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</div>}
 
           {status === 'authenticated' && !loading && (
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Filter exports">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Filter exports">
               {FILTER_TABS.map((t) => (
                 <button
                   key={t.id}
@@ -353,6 +369,8 @@ export default function ExportsPage() {
                   <span className="ml-1.5 text-[11px] text-text-muted">{counts[t.id]}</span>
                 </button>
               ))}
+              </div>
+              <ViewToggle value={viewMode} onChange={changeViewMode} label="Exports" />
             </div>
           )}
 
@@ -498,6 +516,7 @@ export default function ExportsPage() {
                     <div className="px-4 py-3 border-b border-border-subtle bg-hover">
                       <h2 className="text-sm font-semibold text-text-primary">Completed</h2>
                     </div>
+                    {viewMode === 'list' ? (
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm" aria-label="Completed exports">
                         <thead className="bg-hover text-text-muted">
@@ -552,6 +571,43 @@ export default function ExportsPage() {
                         </tbody>
                       </table>
                     </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 xl:grid-cols-3">
+                        {exportsList.map((exp) => (
+                          <article key={exp.id} className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-surface-base p-4">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-medium text-text-primary truncate">{platformLabel(exp.platform)}</div>
+                                <div className="text-[11px] text-text-muted font-mono truncate">{exp.id}</div>
+                              </div>
+                              <span className={`inline-flex shrink-0 items-center px-2 py-0.5 rounded border text-[11px] font-medium ${statusClass(exp.status)}`}>{statusLabel(exp.status)}</span>
+                            </div>
+                            {exp.projectRefs && exp.projectRefs.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {exp.projectRefs.map((ref) => (
+                                  <Link
+                                    key={ref.projectId}
+                                    href={`/projects/${encodeURIComponent(ref.projectId)}`}
+                                    className="text-xs text-accent hover:text-accent-hover hover:underline truncate max-w-[200px]"
+                                  >
+                                    {ref.projectName}
+                                  </Link>
+                                ))}
+                              </div>
+                            )}
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
+                              <span>{exp.outputWidth && exp.outputHeight ? `${exp.outputWidth}×${exp.outputHeight}` : '—'}{exp.mimeType ? ` · ${exp.mimeType.replace('video/', '').toUpperCase()}` : ''}</span>
+                              <span>{formatBytes(exp.fileSize)}</span>
+                              <span>{formatDate(exp.createdAt)}</span>
+                            </div>
+                            <div className="mt-auto flex items-center gap-2 pt-1">
+                              <button type="button" onClick={() => void download(exp.id)} disabled={busyId !== null} aria-busy={busyAction?.id === exp.id && busyAction.kind === 'download'} className="px-2.5 py-1.5 rounded-button border border-border-default bg-surface-raised text-xs hover:bg-surface-overlay disabled:opacity-50">{busyAction?.id === exp.id && busyAction.kind === 'download' ? 'Preparing…' : 'Download'}</button>
+                              <button type="button" onClick={() => setPendingAction({ kind: 'delete', id: exp.id })} disabled={busyId !== null} aria-busy={busyAction?.id === exp.id && busyAction.kind === 'delete'} className="px-2.5 py-1.5 rounded-button border border-red-500/20 text-red-300 text-xs hover:bg-red-500/10 disabled:opacity-50">{busyAction?.id === exp.id && busyAction.kind === 'delete' ? 'Deleting…' : 'Delete'}</button>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )
               )}

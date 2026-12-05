@@ -20,7 +20,6 @@ import {
   LibraryIcon,
   ProjectsIcon,
   SettingsIcon,
-  SparkleIcon,
 } from '@/components/icons';
 
 const RAIL_COLLAPSED_KEY = 'supersmartx-shell-rail-collapsed';
@@ -131,7 +130,29 @@ function RailAccountMenu({ expanded }: { expanded: boolean }) {
 function NavIcon({ icon, className = 'w-[18px] h-[18px]' }: { icon: ShellNavItem['icon']; className?: string }) {
   switch (icon) {
     case 'home': return <HomeIcon className={className} />;
-    case 'studio': return <SparkleIcon className={className} />;
+    // The Studio destination carries the brand mark itself. Rendered as a CSS
+    // mask (not an <img>) so it inherits the nav item's text color: muted by
+    // default, white on hover like the label, copper when active. The raw SVG
+    // has fixed copper fills and could not recolor on hover.
+    case 'studio': return (
+      <span
+        aria-hidden="true"
+        style={{
+          WebkitMaskImage: 'url(/supersmartx_studio_mark_nav.svg)',
+          maskImage: 'url(/supersmartx_studio_mark_nav.svg)',
+          WebkitMaskSize: 'contain',
+          maskSize: 'contain',
+          WebkitMaskRepeat: 'no-repeat',
+          maskRepeat: 'no-repeat',
+          WebkitMaskPosition: 'center',
+          maskPosition: 'center',
+        }}
+        // One step larger than the line-icon defaults: the brand mark's
+        // film-strip detail needs the extra pixels to stay legible, and the
+        // cropped viewBox already removes the dead padding the full logo has.
+        className="block w-5 h-5 bg-current"
+      />
+    );
     case 'projects': return <ProjectsIcon className={className} />;
     case 'library': return <LibraryIcon className={className} />;
     case 'exports': return <ExportsIcon className={className} />;

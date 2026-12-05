@@ -116,6 +116,14 @@
      overflowed into the centred Record button. 3xl is where labels return. */
   --breakpoint-3xl: 110rem;
 
+  /* ── Radius: semantic aliases ─────────────────────────────────────────────
+     `rounded-card` (16px) and `rounded-button` (8px) are the design-rule
+     radii for surfaces and controls; without these tokens Tailwind generates
+     no utility at all and every `rounded-card` element renders square. They
+     reference the theme-scoped `--radius-*` vars so they follow the tokens. */
+  --radius-card:   var(--radius-2xl);
+  --radius-button: var(--radius-lg);
+
   /* ── Color: Canvas ───────────────────────────────────────────────────────
      Colors reference the runtime theme variables above so utilities such as
      `bg-canvas` follow the active `[data-theme]` attribute. */

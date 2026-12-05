@@ -7,8 +7,10 @@ import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
 import { LibraryIcon, PlayIcon, PlusIcon } from '@/components/icons';
 import { MediaAssetCard } from '@/components/library/MediaAssetCard';
+import { MediaAssetListRow } from '@/components/library/MediaAssetListRow';
 import { ProjectPickerModal } from '@/components/library/ProjectPickerModal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { ViewToggle, type ViewMode } from '@/components/ui/ViewToggle';
 import { RecordingsPanel } from '@/components/studio/LibraryPanel';
 import { getNextRovingTabValue } from '@/lib/ui/roving-tabs';
 import {
@@ -55,6 +57,18 @@ export default function LibraryPage() {
   const router = useRouter();
   const [tab, setTab] = useState<LibraryTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  // Grid/list density for every asset surface on the page (media assets,
+  // recordings, exports). Persisted so the choice survives navigation.
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const stored = window.localStorage.getItem('sxs-library-view');
+    if (stored === 'grid' || stored === 'list') setViewMode(stored);
+  }, []);
+  const changeViewMode = useCallback((mode: ViewMode) => {
+    setViewMode(mode);
+    try { window.localStorage.setItem('sxs-library-view', mode); } catch { /* ignore */ }
+  }, []);
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -278,6 +292,7 @@ export default function LibraryPage() {
               ))}
             </div>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <ViewToggle value={viewMode} onChange={changeViewMode} label="Library" />
               {showMediaAssets && status === 'authenticated' && (
                 <label className="w-full sm:w-56">
                   <span className="sr-only">Search media assets</span>
@@ -315,6 +330,7 @@ export default function LibraryPage() {
           {showRecordingsExports && (
             <RecordingsPanel
               sectionOnly={tab === 'all' ? 'all' : tab === 'recordings' ? 'recordings' : 'exports'}
+              viewMode={viewMode}
               isAuthenticated={status === 'authenticated'}
               userPlan={userPlan}
               // Export lives in the Studio (one canonical export flow). The
@@ -355,8 +371,24 @@ export default function LibraryPage() {
                   <div className="text-lg font-medium text-text-primary">
                     {tab === 'all' ? 'No media assets yet' : `No ${activeTabLabel.toLowerCase()} assets yet`}
                   </div>
-                  <p className="text-sm text-text-muted mt-2 max-w-md mx-auto">Upload videos, images, or audio once. They stay in R2-backed storage and can be reused across projects without duplicating files.</p>
-                  <button onClick={handleUploadClick} className="inline-flex mt-4 items-center gap-2 px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-sm font-medium"><PlusIcon className="w-4 h-4" />Upload your first asset</button>
+                  <p className="text-sm text-text-muted mt-2 max-w-md mx-auto">Upload videos, images, or audio once — reuse them in any project without re-uploading.</p>
+                  <button onClick={handleUploadClick} className="inline-flex mt-4 items-center gap-2 px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-sm font-medium"><PlusIcon className="w-4 h-4" />Upload your first file</button>
+                </div>
+              ) : viewMode === 'list' ? (
+                <div className="flex flex-col gap-2" role="list" aria-label="Media assets">
+                  {filtered.map(asset => (
+                    <MediaAssetListRow
+                      key={asset.id}
+                      asset={asset}
+                      attachedProjects={attachedProjects[asset.id] ?? []}
+                      onOpen={openAsset}
+                      onDelete={setPendingDeleteAssetId}
+                      deleteDisabled={deletingAssetId !== null}
+                      isDeleting={deletingAssetId === asset.id}
+                      onAddToProject={setPickerAsset}
+                      onError={setError}
+                    />
+                  ))}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
@@ -380,8 +412,8 @@ export default function LibraryPage() {
           )}
 
           <div className="rounded-2xl border border-border-subtle bg-surface/60 p-4 text-xs text-text-muted">
-            <div className="font-medium text-text-secondary mb-1">Storage model</div>
-            Assets are stored once in Cloudflare R2 under <code className="text-text-secondary">media/{'{userId}'}/...</code> and referenced by projects. Deleting an asset removes the R2 object only after all project links are detached — deletion is refused while links exist.
+            <div className="font-medium text-text-secondary mb-1">How your files are stored</div>
+            Your files are saved once and shared across projects — using the same video in several projects never creates duplicate copies or uses extra storage. To delete a file, first remove it from every project that uses it. Once nothing uses it, you can delete it permanently.
           </div>
           </div>
         </div>
@@ -391,7 +423,7 @@ export default function LibraryPage() {
         isOpen={pendingDeleteAsset !== null}
         title="Delete media asset?"
         message={pendingDeleteAsset
-          ? `Delete “${pendingDeleteAsset.name}” from storage? Assets attached to projects must be detached first; deletion is refused while links exist.`
+          ? `Delete “${pendingDeleteAsset.name}” permanently? Files still used by a project can't be deleted — remove them from those projects first.`
           : ''}
         confirmLabel="Delete asset"
         onConfirm={() => {

@@ -199,23 +199,50 @@ function ClipPanel({ selectedClip, onSetTransform, onResetTransform, onDeleteCli
             <div className="text-[11px] text-text-muted">Selected frame</div>
             <div className="truncate text-xs font-medium">{selectedClip.clip.label || 'Video clip'}</div>
           </div>
-          <button onClick={() => onDeleteClip(selectedClip.track.id, selectedClip.clip.id)} className="shrink-0 rounded border border-error/30 bg-error/10 px-2 py-1 text-[11px] text-error">Delete video</button>
+          <button onClick={() => onDeleteClip(selectedClip.track.id, selectedClip.clip.id)} className="shrink-0 rounded border border-error/30 bg-error/10 px-2 py-1 text-[11px] text-error">Delete clip</button>
         </div>
         <div className="mt-3 border-t border-border-default pt-3">
           <div className="mb-2 flex items-center justify-between">
             <div>
               <div className="text-xs font-medium">Manual frame resize</div>
-              <div className="text-[11px] text-text-muted">Resize this frame without dragging its position.</div>
+              <div className="text-[11px] text-text-muted">Exact values for the frame you can also drag on the canvas.</div>
             </div>
             <button type="button" onClick={() => onResetTransform(selectedClip.track.id, selectedClip.clip.id)} className="rounded border border-border-default px-2 py-1 text-[11px] text-text-secondary hover:text-text-primary">Reset</button>
           </div>
-          <label className="mb-2 block text-[11px] text-text-muted">
-            Width · {Math.round(frameTransform.width * 100)}%
-            <input type="range" min="0.1" max="1" step="0.01" value={frameTransform.width} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { width: Number(e.target.value) })} className="mt-1 w-full" />
-          </label>
-          <label className="block text-[11px] text-text-muted">
-            Height · {Math.round(frameTransform.height * 100)}%
-            <input type="range" min="0.1" max="1" step="0.01" value={frameTransform.height} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { height: Number(e.target.value) })} className="mt-1 w-full" />
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-[11px] text-text-muted">
+              Width · {Math.round(frameTransform.width * 100)}%
+              <input type="range" min="0.05" max="2" step="0.01" value={frameTransform.width} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { width: Number(e.target.value) })} className="mt-1 w-full" />
+            </label>
+            <label className="block text-[11px] text-text-muted">
+              Height · {Math.round(frameTransform.height * 100)}%
+              <input type="range" min="0.05" max="2" step="0.01" value={frameTransform.height} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { height: Number(e.target.value) })} className="mt-1 w-full" />
+            </label>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <label className="block text-[11px] text-text-muted">
+              Offset X · {Math.round(frameTransform.x * 100)}%
+              <input type="range" min="-1" max="1" step="0.01" value={frameTransform.x} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { x: Number(e.target.value) })} className="mt-1 w-full" />
+            </label>
+            <label className="block text-[11px] text-text-muted">
+              Offset Y · {Math.round(frameTransform.y * 100)}%
+              <input type="range" min="-1" max="1" step="0.01" value={frameTransform.y} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { y: Number(e.target.value) })} className="mt-1 w-full" />
+            </label>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <label className="block">
+              <div className="text-text-muted mb-1">Fit</div>
+              <select value={frameTransform.fit ?? 'cover'} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { fit: e.target.value as 'cover' | 'contain' | 'blur' })} className="w-full bg-elevated border border-border-default rounded px-2 py-1">
+                <option value="cover">Fill (cover)</option>
+                <option value="contain">Fit (contain)</option>
+                <option value="blur">Blur backdrop</option>
+              </select>
+            </label>
+            <NumberField label="Rotation (°)" value={Math.round(frameTransform.rotation ?? 0)} min={-180} max={180} onChange={(n) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { rotation: clamp(Math.round(n) || 0, -180, 180) })} />
+          </div>
+          <label className="mt-2 block text-[11px] text-text-muted">
+            Opacity · {Math.round((frameTransform.opacity ?? 1) * 100)}%
+            <input type="range" min="0" max="1" step="0.01" value={frameTransform.opacity ?? 1} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { opacity: Number(e.target.value) })} className="mt-1 w-full" />
           </label>
         </div>
       </div>
@@ -550,6 +577,14 @@ function CaptionsPanel({ timeline, selectedCaptionId, onSelectCaption, onAddCapt
               <NumberField label="Start (ms)" value={caption.startMs} min={0} onChange={(n) => onUpdateCaption(caption.id, { startMs: Math.max(0, Math.floor(n)) })} />
               <NumberField label="End (ms)" value={caption.endMs} min={0} onChange={(n) => onUpdateCaption(caption.id, { endMs: Math.max(0, Math.floor(n)) })} />
             </div>
+            <label className="block">
+              <div className="text-text-muted mb-1">Font</div>
+              <select value={caption.style?.fontFamily || FONT_FAMILY_OPTIONS[0].value} onChange={(e) => onUpdateCaption(caption.id, { style: { fontFamily: e.target.value } })} className="w-full bg-elevated border border-border-default rounded px-2 py-1">
+                {FONT_FAMILY_OPTIONS.map((font) => (
+                  <option key={font.value} value={font.value}>{font.label}</option>
+                ))}
+              </select>
+            </label>
             <div className="grid grid-cols-2 gap-2">
               <NumberField label="Font size" value={caption.style?.fontSize ?? 28} min={12} max={96} onChange={(n) => onUpdateCaption(caption.id, { style: { fontSize: clamp(Math.floor(n), 12, 96) } })} />
               <label className="block">
@@ -650,7 +685,7 @@ function BackgroundPanel({ timeline, media, onSetBackground, onSetBackgroundMedi
           </label>
           <div>
             <div className="text-text-muted mb-1">Upload a custom background</div>
-            <label className={`inline-block px-2 py-1 rounded border border-border-default bg-elevated cursor-pointer ${imageAssets.length === 0 ? '' : ''}`}>
+            <label className={`inline-block px-2 py-1 rounded border border-border-default bg-elevated cursor-pointer`}>
               Upload image
               <input type="file" accept="image/*" aria-label="Upload background image" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
             </label>
