@@ -279,7 +279,9 @@ export default function LibraryPage() {
   return (
     <AppShell>
       <LibraryWorkspaceHeader />
-      <div className="p-4 sm:p-6 lg:p-8">
+      {/* The shell's <main> is overflow-hidden; own the page scroll like the
+          projects and billing pages do, or content below the fold is clipped. */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 lg:p-8">
         <div className="max-w-[1600px] mx-auto space-y-5">
           {/* ONE library: original recordings, saved exports and reusable media
               assets on a single page under a single nav entry and ONE tab row. */}
