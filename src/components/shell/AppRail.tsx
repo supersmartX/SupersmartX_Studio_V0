@@ -89,7 +89,10 @@ function RailAccountMenu({ expanded }: { expanded: boolean }) {
           role="menu"
           aria-label="Account"
           className={['absolute bottom-full mb-2 w-60 rounded-xl border border-border-default bg-elevated shadow-xl py-1 z-drawer animate-popover-in',
-            expanded ? 'left-2' : 'left-1/2 -translate-x-1/2'].join(' ')}
+            // Expanded: aligned inside the rail. Collapsed: the rail is only
+            // 64px wide, so centering a 240px menu would clip it off-screen —
+            // anchor it to the rail's right edge and open outward instead.
+            expanded ? 'left-2' : 'left-full ml-2'].join(' ')}
         >
           <div className="px-3 py-2 border-b border-border-subtle">
             <p className="text-[12px] font-medium text-text-primary truncate">{user.name || 'User'}</p>
