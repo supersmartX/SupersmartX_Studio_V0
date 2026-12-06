@@ -951,7 +951,7 @@ function StudioWorkspace() {
   // Preview as — separate from export platform. Declared up here because
   // "New Video" resets it as part of ending the creation session.
   const [previewPlatformId, setPreviewPlatformId] = useState<PlatformId>(DEFAULT_PLATFORM_ID);
-  const [previewVisualPresetId, setPreviewVisualPresetId] = useState<PremiumVisualPresetId>('clean-studio');
+  const [previewVisualPresetId] = useState<PremiumVisualPresetId>('clean-studio');
 
   useEffect(() => {
     if (isCompactLayout) setIsInspectorOpen(false);
@@ -2512,19 +2512,6 @@ function StudioWorkspace() {
                           handlePlatformUpgradeRequired(id);
                         }}
                       />
-                      <div className="space-y-2 border-t border-border-subtle pt-3">
-                        <div>
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">Visual preset</div>
-                          <div className="text-[11px] text-text-muted">Preview styling only — your original take stays untouched.</div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          {PREMIUM_VISUAL_PRESETS.map((preset) => (
-                            <button key={preset.id} type="button" onClick={() => setPreviewVisualPresetId(preset.id)} aria-pressed={previewVisualPresetId === preset.id} className={`rounded-lg border px-2 py-2 text-left text-[11px] transition-colors ${previewVisualPresetId === preset.id ? 'border-accent bg-accent/10 text-text-primary' : 'border-border-subtle bg-elevated text-text-secondary hover:border-accent/50'}`}>
-                              {preset.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
                     </div>
                   </div>
                 </div>
