@@ -27,9 +27,15 @@ export async function GET(_request: NextRequest, context: RouteContext) {
     const composition = await getProjectComposition(session.user.id, id);
     if (!composition) return NextResponse.json({ ok: false, reason: 'not_found' }, { status: 404 });
     return NextResponse.json({ ok: true, composition });
-  } catch (error) {
-    console.error('Get project composition failed:', error instanceof Error ? error.message : 'unknown');
-    return NextResponse.json({ error: 'Failed to get composition' }, { status: 500 });
+  } catch (error: any) {
+    // A missing or unowned project (deleted project, stale tab, local-only id)
+    // is a normal 404 for the client, not a server failure — only genuine
+    // faults are logged.
+    const status = typeof error?.status === 'number' ? error.status : 500;
+    if (status >= 500) {
+      console.error('Get project composition failed:', error instanceof Error ? error.message : 'unknown');
+    }
+    return NextResponse.json({ error: error instanceof Error ? error.message : 'Failed to get composition' }, { status });
   }
 }
 
@@ -83,8 +89,11 @@ export async function DELETE(_request: NextRequest, context: RouteContext) {
     const ok = await deleteProjectComposition(session.user.id, id);
     if (!ok) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     return NextResponse.json({ ok: true });
-  } catch (error) {
-    console.error('Delete project composition failed:', error);
-    return NextResponse.json({ error: 'Failed to delete composition' }, { status: 500 });
+  } catch (error: any) {
+    const status = typeof error?.status === 'number' ? error.status : 500;
+    if (status >= 500) {
+      console.error('Delete project composition failed:', error);
+    }
+    return NextResponse.json({ error: error instanceof Error ? error.message : 'Failed to delete composition' }, { status });
   }
 }

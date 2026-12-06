@@ -397,7 +397,15 @@ function mapRow(row: any): ProjectCompositionRecord {
 
 async function assertProjectOwnership(prisma: any, userId: string, projectId: string) {
   const project = await prisma.project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
-  if (!project) throw new Error('Project not found');
+  if (!project) {
+    // A missing or unowned project is a client-visible 404 condition (deleted
+    // project, stale tab, local-only id), not a server failure. Carrying the
+    // status on the error lets every compositions route answer 404 instead of
+    // logging a noisy 500.
+    const err: Error & { status?: number } = new Error('Project not found');
+    err.status = 404;
+    throw err;
+  }
 }
 
 async function assertMediaOwnership(prisma: any, userId: string, mediaAssetIds: string[]) {
