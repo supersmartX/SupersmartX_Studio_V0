@@ -1,12 +1,15 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import { Inter, Instrument_Serif } from 'next/font/google';
 import { AuthProvider } from '@/components/auth/AuthProvider';
+import { CspNonceProvider } from '@/components/seo/CspNonce';
 import { ShellProvider } from '@/components/shell/ShellContext';
 import { CookieConsent } from '@/components/consent/CookieConsent';
 import { ThemeProvider } from '@/components/theme/ThemeProvider';
 import { THEME_BOOT_SCRIPT } from '@/components/theme/theme';
 import { SEO_CONFIG } from '@/lib/seo/config';
-import { JsonLd, organizationSchema, websiteSchema, softwareApplicationSchema } from '@/components/seo/JsonLd';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { organizationSchema, websiteSchema, softwareApplicationSchema } from '@/components/seo/schema';
 import './globals.css';
 
 const inter = Inter({
@@ -87,22 +90,32 @@ export const metadata: Metadata = {
   robots: SEO_CONFIG.defaultRobots,
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  // The proxy (src/proxy.ts) sets a per-request nonce on every production
+  // document, but Next.js stamps it only on its own runtime scripts — inline
+  // scripts rendered here must carry it explicitly. Reading headers() also
+  // opts every route out of static rendering, which the nonce-based CSP
+  // requires: prerendered HTML is built at build time with no nonce, so a
+  // nonce-bearing CSP would block every inline script on it and kill
+  // hydration app-wide.
+  const nonce = (await headers()).get('x-csp-nonce') ?? undefined;
   return (
     <html lang="en" data-theme="dark" suppressHydrationWarning>
       <head>
         <script
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: `try{document.querySelectorAll('[fdprocessedid]').forEach(function(e){e.removeAttribute('fdprocessedid')})}catch(e){}`,
           }}
         />
         {/* Resolve and apply the theme before first paint: no light/dark flash. */}
-        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
         <JsonLd
+          nonce={nonce}
           data={[organizationSchema(), websiteSchema(), softwareApplicationSchema()]}
         />
       </head>
@@ -111,12 +124,14 @@ export default function RootLayout({
         style={{ background: 'var(--color-canvas)', color: 'var(--color-text-primary)' }}
         suppressHydrationWarning
       >
-        <AuthProvider>
-          <ShellProvider>
-            <ThemeProvider>{children}</ThemeProvider>
-            <CookieConsent />
-          </ShellProvider>
-        </AuthProvider>
+        <CspNonceProvider nonce={nonce}>
+          <AuthProvider>
+            <ShellProvider>
+              <ThemeProvider>{children}</ThemeProvider>
+              <CookieConsent />
+            </ShellProvider>
+          </AuthProvider>
+        </CspNonceProvider>
       </body>
     </html>
   );

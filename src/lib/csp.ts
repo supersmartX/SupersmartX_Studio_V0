@@ -7,10 +7,14 @@
  * scripts with the nonce automatically) and on the response. Both entry
  * points build the policy through this module so they can never drift.
  *
- * `'unsafe-inline'` is retained alongside the nonce deliberately: the nonce is
- * defence in depth. Removing it is only safe once every inline script on
- * every page is verified nonce-stamped — dropping it prematurely breaks
- * hydration app-wide instead of hardening it.
+ * The `'unsafe-inline'` entry is NOT a fallback for the nonce: per the CSP
+ * spec the browser ignores `'unsafe-inline'` entirely when a nonce is
+ * present, so on production documents every inline script must carry the
+ * nonce. That has a hard consequence — nonce-stamping happens at request
+ * time, so every document route must be dynamically rendered. The root
+ * layout guarantees this by reading `headers()`; a prerendered page would
+ * carry no nonce and every inline script on it would be blocked (broken
+ * hydration app-wide).
  */
 
 export interface CspOptions {
@@ -35,10 +39,11 @@ export function buildContentSecurityPolicy({ nonce, allowPaddle }: CspOptions): 
 
   const scriptSrc = [
     "'self'",
-    // 'unsafe-inline' is retained deliberately: Next.js emits inline
-    // bootstrap/runtime scripts for hydration. The per-request nonce (set by
-    // src/proxy.ts) is defence in depth; drop 'unsafe-inline' only after
-    // verifying every page hydrates with the nonce alone.
+    // 'unsafe-inline' is ignored by the browser while the nonce is present;
+    // it only takes effect if the nonce is ever omitted. Next.js stamps its
+    // own runtime scripts and any nonce passed to <Script> automatically;
+    // inline scripts rendered by the app must carry the nonce explicitly
+    // (root layout + CspNonceProvider) on dynamically rendered documents.
     "'unsafe-inline'",
     nonce ? `'nonce-${nonce}'` : '',
     allowPaddle ? 'https://cdn.paddle.com' : '',
