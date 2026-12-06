@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { LAUNCH_PLATFORM_PRESETS, DEFAULT_PLATFORM_ID } from '@/constants';
 import { isCreatorPlan } from '@/lib/entitlements';
 import type { PlatformId } from '@/types';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
 
 interface RecordingFormatPickerProps {
   recordingPlatformId: PlatformId;
@@ -18,7 +18,8 @@ interface RecordingFormatPickerProps {
  * the two controls never fight over the same state.
  *
  * Free records YouTube 16:9 widescreen only; every other option opens the
- * upgrade path instead of changing capture. Creator picks any launch format.
+ * upgrade path instead of changing capture. Creator picks from three core
+ * formats: Wide (16:9), Square (1:1), Vertical (9:16).
  */
 export function RecordingFormatPicker({
   recordingPlatformId,
@@ -29,14 +30,25 @@ export function RecordingFormatPicker({
   // The shared entitlement check — pro_* legacy plans were paying customers
   // the picker wrongly presented as Free (it only matched creator_*).
   const isCreator = isCreatorPlan(userPlan);
-  const selected = LAUNCH_PLATFORM_PRESETS.find((p) => p.id === recordingPlatformId)
-    ?? LAUNCH_PLATFORM_PRESETS.find((p) => p.id === DEFAULT_PLATFORM_ID)!;
+
+  // Three core format presets mapped to their platform IDs
+  const formatOptions: ReadonlyArray<{
+    value: PlatformId;
+    label: string;
+    sublabel: string;
+  }> = [
+    { value: 'youtube-landscape', label: 'Wide', sublabel: '16:9' },
+    { value: 'instagram-post', label: 'Square', sublabel: '1:1' },
+    { value: 'youtube-shorts', label: 'Vertical', sublabel: '9:16' },
+  ];
+
+  const selectedFormat = formatOptions.find((f) => f.value === recordingPlatformId) ?? formatOptions[0];
 
   if (!isCreator) {
     return (
       <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-1">
         <span className="text-[12px] text-text-secondary">
-          Recording in <span className="font-semibold text-text-primary">YouTube · 16:9 widescreen</span>
+          Recording in <span className="font-semibold text-text-primary">Wide · 16:9</span>
         </span>
         <button
           type="button"
@@ -51,21 +63,20 @@ export function RecordingFormatPicker({
 
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-1">
-      <label htmlFor="recording-format" className="text-[12px] text-text-secondary">
+      <label className="text-[12px] text-text-secondary">
         Recording format
       </label>
-      <select
-        id="recording-format"
-        value={selected.id}
-        onChange={(e) => onSelect(e.target.value as PlatformId)}
-        className="min-w-0 max-w-full rounded-md border border-border-subtle bg-elevated px-2 py-1.5 text-[12px] font-medium text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-      >
-        {LAUNCH_PLATFORM_PRESETS.map((preset) => (
-          <option key={preset.id} value={preset.id}>
-            {preset.label} · {preset.sublabel}
-          </option>
-        ))}
-      </select>
+      <SegmentedControl<PlatformId>
+        options={formatOptions.map((f) => ({
+          value: f.value,
+          label: `${f.label} · ${f.sublabel}`,
+          ariaLabel: `${f.label} ${f.sublabel}`,
+        }))}
+        value={selectedFormat.value}
+        onChange={onSelect}
+        ariaLabel="Recording format"
+        size="sm"
+      />
     </div>
   );
 }

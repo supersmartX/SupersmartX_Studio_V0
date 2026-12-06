@@ -194,7 +194,6 @@ function ExistingRecordingModal({
         {isSelectable && isChoosingPlatform && (
           <div className="-mx-4">
             <PlatformPreviewSwitcher
-              label="Preview as"
               selectedPlatformId={previewPlatformId ?? 'youtube-landscape'}
               onSelect={(id) => {
                 onPreviewPlatformChange?.(id);
