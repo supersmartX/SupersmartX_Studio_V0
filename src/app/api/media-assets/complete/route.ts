@@ -67,11 +67,16 @@ export async function POST(request: NextRequest) {
       try {
         const parts = await listMultipartParts(r2Key, uploadId);
         if (parts.length === 0) {
-          return NextResponse.json({ error: 'Uploaded file not found in storage' }, { status: 400 });
+          // Upload ID consumed/expired — fall through to HEAD to find
+          // already-assembled object (retry path or prior completion).
+        } else {
+          await completeMultipartUpload(r2Key, uploadId, parts);
         }
-        await completeMultipartUpload(r2Key, uploadId, parts);
-      } catch {
-        return NextResponse.json({ error: 'Uploaded parts could not be assembled' }, { status: 400 });
+      } catch (err) {
+        // NoSuchUpload or other: fall through to HEAD to find already-assembled object
+        if (!(err instanceof Error && (err.name === 'NoSuchUpload' || err.message.includes('NoSuchUpload')))) {
+          throw err;
+        }
       }
     }
 
