@@ -387,6 +387,11 @@ export function AppRail() {
         className={[
           'hidden md:flex flex-col shrink-0 border-r border-border-faint bg-canvas/80 backdrop-blur-sm',
           'transition-[width] duration-200 ease-out',
+          // Stacked above the page content: the rail's own backdrop-blur forms
+          // a stacking context, so without an explicit z-index here the
+          // account popover (z-drawer) would only compete inside the rail and
+          // page content would paint over it.
+          'relative z-drawer',
           expanded ? 'w-[232px]' : 'w-[64px]',
         ].join(' ')}
       >
