@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useDismiss } from './editor-ui';
 
 export interface QuickAction {
   id: string;
@@ -17,24 +18,13 @@ export interface QuickAction {
 export function QuickActions({ actions }: { actions: QuickAction[] }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const rootRef = useRef<HTMLDivElement | null>(null);
+  // Shared dismissal hook (outside pointer-down + Escape) — the same behavior
+  // as every other editor popover, instead of a private reimplementation.
+  const rootRef = useDismiss<HTMLDivElement>(open, useCallback(() => setOpen(false), []));
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    inputRef.current?.focus();
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
+    if (open) inputRef.current?.focus();
   }, [open]);
 
   const filtered = useMemo(() => {

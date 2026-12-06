@@ -161,8 +161,12 @@ export function ScreenWebcamPreview({
         moveOverlay(drag.originX + dx, drag.originY + dy);
       } else {
         // Bottom-right grip: dragging away from the top-left grows the frame.
-        // Vertical movement dominates (the overlay height drives the scale).
-        const growth = (dy * displayHeight) / displayHeight + (dx * displayWidth) / displayHeight / 2;
+        // dx/dy arrive as fractions of the fitted canvas (dx of width, dy of
+        // height); scale IS the overlay height as a fraction of canvas height,
+        // so dy converts 1:1 and dx converts through the canvas aspect at
+        // half weight. (fitContainRect preserves the canvas aspect, so
+        // displayWidth/displayHeight === canvasAspect.)
+        const growth = dy + (dx * displayWidth) / displayHeight / 2;
         onOverlayChange({ scale: clampScale(drag.originScale + growth) });
       }
     },
@@ -203,7 +207,13 @@ export function ScreenWebcamPreview({
         default:
           handled = false;
       }
-      if (handled) event.preventDefault();
+      if (handled) {
+        event.preventDefault();
+        // Claimed keys must not bubble into the studio's recording shortcuts
+        // — the same contract the players' seek bars use. Unhandled keys
+        // (e.g. plain Escape) keep bubbling as before.
+        event.stopPropagation();
+      }
     },
     [moveOverlay, onOverlayChange, overlay.x, overlay.y, overlay.scale],
   );

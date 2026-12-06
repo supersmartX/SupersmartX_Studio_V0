@@ -42,7 +42,13 @@ function NumberField({ label, value, min, max, step, onChange }: { label: string
     if (draft === null) return;
     const parsed = Number(draft);
     setDraft(null);
-    if (draft.trim() !== '' && Number.isFinite(parsed)) onChange(parsed);
+    // Skip when the draft equals the canonical value — onChange already fired
+    // live per keystroke, so re-firing here dispatched the parent update
+    // (and a history entry) twice for every committed edit.
+    if (draft.trim() === '' || !Number.isFinite(parsed) || parsed === value) return;
+    // min/max are advisory in the DOM (typing is not clamped by the input);
+    // enforce them on the committed value.
+    onChange(Math.min(max ?? Infinity, Math.max(min ?? -Infinity, parsed)));
   };
   return (
     <label className="block">
@@ -304,7 +310,7 @@ function MediaTab({ selectedClip, media, mediaById, focus, playheadMs, onPatchCl
           <div className="text-sm font-medium">{focus === 'audio' ? 'Project audio' : 'Project media'}</div>
           <label className={`px-2 py-1 rounded border border-border-default bg-elevated cursor-pointer focus-within:outline-none focus-within:ring-2 focus-within:ring-accent/50 ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
             {uploading ? 'Uploading…' : 'Upload'}
-            <input type="file" accept="video/*,audio/*,image/*" aria-label="Upload project media" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
+            <input type="file" accept="video/*,audio/*,image/*" aria-label="Upload project media" className="sr-only" disabled={uploading} onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
           </label>
         </div>
         <label className="mb-2 block">
@@ -651,7 +657,7 @@ function TemplatesPanel({ timeline, onSetPremiumVisual }: InspectorTabsProps) {
 }
 
 /** Background surface: solid color or a project image, with fit control. */
-function BackgroundPanel({ timeline, media, onSetBackground, onSetBackgroundMedia, onSetBackgroundFit, onUploadFile }: InspectorTabsProps) {
+function BackgroundPanel({ timeline, media, onSetBackground, onSetBackgroundMedia, onSetBackgroundFit, onUploadFile, uploading }: InspectorTabsProps) {
   const imageAssets = useMemo(() => media.filter((m) => m.type === 'image'), [media]);
   return (
     <div className="space-y-3">
@@ -685,9 +691,9 @@ function BackgroundPanel({ timeline, media, onSetBackground, onSetBackgroundMedi
           </label>
           <div>
             <div className="text-text-muted mb-1">Upload a custom background</div>
-            <label className={`inline-block px-2 py-1 rounded border border-border-default bg-elevated cursor-pointer`}>
+            <label className={`inline-block px-2 py-1 rounded border border-border-default bg-elevated cursor-pointer ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
               Upload image
-              <input type="file" accept="image/*" aria-label="Upload background image" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
+              <input type="file" accept="image/*" aria-label="Upload background image" className="sr-only" disabled={uploading} onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
             </label>
             <p className="mt-1 text-[11px] text-text-muted">After uploading, pick the image above to apply it.</p>
           </div>

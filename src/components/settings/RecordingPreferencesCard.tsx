@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { SELECT_CLASS } from '@/components/ui/styles';
 
 /**
  * Recording preferences: default camera/microphone pickers and the
@@ -41,16 +42,16 @@ export function RecordingPreferencesCard({ settings }: RecordingPreferencesCardP
   const [microphones, setMicrophones] = useState<MediaDeviceOption[]>([]);
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const [devicesLoading, setDevicesLoading] = useState(true);
-  const probeStarted = useRef(false);
 
   useEffect(() => {
-    if (probeStarted.current) return;
-    probeStarted.current = true;
+    let cancelled = false;
 
     const readDevices = async () => {
       if (!navigator.mediaDevices?.enumerateDevices) {
-        setDevicesLoading(false);
-        setPermissionError('This browser does not expose a device list.');
+        if (!cancelled) {
+          setDevicesLoading(false);
+          setPermissionError('This browser does not expose a device list.');
+        }
         return;
       }
       try {
@@ -64,26 +65,46 @@ export function RecordingPreferencesCard({ settings }: RecordingPreferencesCardP
             const probe = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
             probe.getTracks().forEach((track) => track.stop());
           } catch {
-            setPermissionError(
-              'Device names appear after camera and microphone access is granted. Allow access in your browser, or pick a device the next time the Studio asks for permission.',
-            );
+            if (!cancelled) {
+              setPermissionError(
+                'Device names appear after camera and microphone access is granted. Allow access in your browser, or pick a device the next time the Studio asks for permission.',
+              );
+            }
           }
           devices = await navigator.mediaDevices.enumerateDevices();
         }
+        if (cancelled) return;
         setCameras(toOptions(devices, 'videoinput'));
         setMicrophones(toOptions(devices, 'audioinput'));
       } catch {
-        setPermissionError('Could not enumerate recording devices.');
+        if (!cancelled) setPermissionError('Could not enumerate recording devices.');
       } finally {
-        setDevicesLoading(false);
+        if (!cancelled) setDevicesLoading(false);
       }
     };
 
     void readDevices();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const selectClass =
-    'mt-1 w-full rounded-lg border border-border-default bg-surface px-3 py-2 text-sm text-text-primary focus:outline-none focus:ring-1 focus:ring-accent';
+  // Track device hot-plug (e.g. plugging in a webcam) so the pickers stay
+  // current without a remount.
+  useEffect(() => {
+    if (!navigator.mediaDevices?.addEventListener) return;
+    const refresh = () => {
+      navigator.mediaDevices
+        .enumerateDevices()
+        .then((devices) => {
+          setCameras(toOptions(devices, 'videoinput'));
+          setMicrophones(toOptions(devices, 'audioinput'));
+        })
+        .catch(() => undefined);
+    };
+    navigator.mediaDevices.addEventListener('devicechange', refresh);
+    return () => navigator.mediaDevices.removeEventListener('devicechange', refresh);
+  }, []);
 
   return (
     <section className="rounded-xl border border-border-default bg-surface p-5">
@@ -101,7 +122,7 @@ export function RecordingPreferencesCard({ settings }: RecordingPreferencesCardP
             <select
               value={settings.defaultCameraDeviceId}
               onChange={(e) => settings.setDefaultCameraDeviceId(e.target.value)}
-              className={selectClass}
+              className={SELECT_CLASS}
             >
               <option value="">System default</option>
               {cameras.map((camera) => (
@@ -116,7 +137,7 @@ export function RecordingPreferencesCard({ settings }: RecordingPreferencesCardP
             <select
               value={settings.defaultMicrophoneDeviceId}
               onChange={(e) => settings.setDefaultMicrophoneDeviceId(e.target.value)}
-              className={selectClass}
+              className={SELECT_CLASS}
             >
               <option value="">System default</option>
               {microphones.map((mic) => (

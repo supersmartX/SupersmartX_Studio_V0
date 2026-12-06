@@ -10,9 +10,9 @@ import { renderCompositionToMp4 } from '@/lib/composition-renderer';
 import { createExportConfig } from '@/lib/export/export-config';
 import { getEntitlements, isPlatformLockedForUser } from '@/lib/entitlements';
 import { saveLocalExport } from '@/lib/local-exports-store';
-import { getLocalProject, saveLocalProject } from '@/lib/local-projects-store';
+import { getLocalProject, saveLocalProject, type LocalProjectMedia } from '@/lib/local-projects-store';
 import { uploadCreatorExportToR2, ExportUploadError, describeUploadError } from '@/lib/export/export-upload';
-import { verifyExportArtifact, describeArtifactFailureForClient } from '@/lib/export/artifact-verification';
+import { collectMp4Metadata, verifyExportArtifact, describeArtifactFailureForClient } from '@/lib/export/artifact-verification';
 import { assertExportSupported } from '@/lib/export/browser-support';
 import type { PlatformId } from '@/types';
 import type { PlanType } from '@/types/db';
@@ -91,7 +91,14 @@ function clientSignInHref(callbackUrl: string): string {
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) } });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as { error?: string })?.error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    // Carry the HTTP status on the thrown error (the same err.status
+    // convention the server's project-compositions.ts already uses) so
+    // callers can branch on status codes, not error message text.
+    const err = new Error((data as { error?: string })?.error || `Request failed (${res.status})`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
   return data as T;
 }
 
@@ -103,6 +110,58 @@ function ensureTracks(t: CompositionTimeline): CompositionTimeline {
   if (!hasVideo) tracks.unshift({ id: uid(), kind: 'video', label: 'Video 1', order: 0, muted: false, clips: [] });
   if (!hasAudio) tracks.push({ id: uid(), kind: 'audio', label: 'Audio 1', order: tracks.length, muted: false, clips: [] });
   return { ...t, tracks: tracks.map((tr, i) => ({ ...tr, order: i })) };
+}
+
+/** Guest media → playable asset. One shared mapping for both refresh paths
+ *  (refreshMedia and the guest branch of refresh) so the object-literal
+ *  contract cannot drift between them. */
+function guestMediaToAssets(
+  local: LocalProjectMedia[] | undefined,
+  blobs: Map<string, Blob>,
+  makeObjectUrl: (blob: Blob) => string,
+): MediaAssetWithUrl[] {
+  return (local ?? []).map((item) => {
+    blobs.set(item.id, item.blob);
+    return {
+      id: item.id,
+      userId: 'guest',
+      r2Key: '',
+      type: item.type,
+      name: item.name,
+      durationSeconds: item.durationSeconds,
+      width: null,
+      height: null,
+      mimeType: item.mimeType,
+      sizeBytes: item.sizeBytes,
+      metadata: { source: 'guest' },
+      createdAt: new Date().toISOString(),
+      signedUrl: makeObjectUrl(item.blob),
+    } satisfies MediaAssetWithUrl;
+  });
+}
+
+/** Lay visual/audio items sequentially onto the (empty) first video and audio
+ *  tracks. Shared by the guest-load and fresh-cloud-project auto-populate
+ *  paths; mutates the tracks of `t` in place. */
+function autoPopulateTracksFromMedia(
+  t: CompositionTimeline,
+  items: ReadonlyArray<{ id: string; type: string; name: string; durationSeconds?: number | null }>,
+): void {
+  const videoTrack = t.tracks.find((track) => track.kind === 'video');
+  const audioTrack = t.tracks.find((track) => track.kind === 'audio');
+  let videoCursor = 0;
+  let audioCursor = 0;
+  for (const item of items) {
+    const dur = Math.max(500, Math.floor((item.durationSeconds ?? 5) * 1000));
+    if (videoTrack && (item.type === 'video' || item.type === 'image')) {
+      videoTrack.clips.push({ id: uid(), mediaAssetId: item.id, startMs: videoCursor, durationMs: dur, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 1, label: item.name });
+      videoCursor += dur;
+    }
+    if (audioTrack && (item.type === 'audio' || item.type === 'video')) {
+      audioTrack.clips.push({ id: uid(), mediaAssetId: item.id, startMs: audioCursor, durationMs: dur, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 1, label: item.name });
+      audioCursor += dur;
+    }
+  }
 }
 
 function findClipAt(t: CompositionTimeline, trackKind: 'video' | 'audio' | 'overlay', ms: number): { clip: CompositionClip; track: CompositionTimeline['tracks'][number] } | null {
@@ -219,6 +278,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       setInspectorWidth((width) => {
         try { window.localStorage.setItem(INSPECTOR_WIDTH_KEY, String(width)); } catch { /* ignore */ }
         return width;
@@ -226,6 +286,10 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    // A cancelled pointer (e.g. pen lifted out of range, touch interrupted)
+    // must also end the drag — otherwise the listeners stay on window until
+    // the next pointerup somewhere else.
+    window.addEventListener('pointercancel', onUp);
   }, []);
   // Navigator sections: frames (composition frames) and layers (project
   // elements: audio, media, text, captions). Audio lives in Layers — the old
@@ -260,6 +324,16 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
   const [defaultCaptionStyle, setDefaultCaptionStyle] = useState<Partial<CaptionStyle>>({});
   const exportAbortRef = useRef<AbortController | null>(null);
+  // Consecutive failed autosave count, backing the autosave effect's
+  // exponential delay off; reset to 0 by every successful save.
+  const saveRetryRef = useRef(0);
+  // Leaving the editor must stop an in-flight export: the abort signal is
+  // threaded through every fetch/upload in renderExport, so aborting here
+  // ends the network work instead of letting it run to completion (and call
+  // back into state setters) after this component is gone.
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => { uploadAbortRef.current?.abort(); }, []);
+  useEffect(() => () => { exportAbortRef.current?.abort(); }, []);
   // Read-only plan hint for export pre-flight checks; the server re-derives
   // entitlements from the DB on every export route.
   const { data: session } = useSession();
@@ -323,24 +397,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   const refreshMedia = useCallback(async () => {
     if (guestMode) {
       const local = await getLocalProject(projectId);
-      const assets = (local?.media ?? []).map((item) => {
-        localBlobsRef.current.set(item.id, item.blob);
-        return {
-          id: item.id,
-          userId: 'guest',
-          r2Key: '',
-          type: item.type,
-          name: item.name,
-          durationSeconds: item.durationSeconds,
-          width: null,
-          height: null,
-          mimeType: item.mimeType,
-          sizeBytes: item.sizeBytes,
-          metadata: { source: 'guest' },
-          createdAt: new Date().toISOString(),
-          signedUrl: makeObjectUrl(item.blob),
-        } satisfies MediaAssetWithUrl;
-      });
+      const assets = guestMediaToAssets(local?.media, localBlobsRef.current, makeObjectUrl);
       setMedia(assets);
       return assets;
     }
@@ -367,43 +424,12 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         // visual asset visible immediately instead of leaving the canvas empty.
         const hasVideoClips = t.tracks.some((track) => track.kind === 'video' && track.clips.length > 0);
         if (local && !hasVideoClips && local.media.length > 0) {
-          const videoTrack = t.tracks.find((track) => track.kind === 'video');
-          const audioTrack = t.tracks.find((track) => track.kind === 'audio');
-          let videoCursor = 0;
-          let audioCursor = 0;
-          for (const item of local.media) {
-            const durationMs = Math.max(500, Math.floor((item.durationSeconds ?? 5) * 1000));
-            if (videoTrack && (item.type === 'video' || item.type === 'image')) {
-              videoTrack.clips.push({ id: uid(), mediaAssetId: item.id, startMs: videoCursor, durationMs, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 1, label: item.name });
-              videoCursor += durationMs;
-            }
-            if (audioTrack && (item.type === 'audio' || item.type === 'video')) {
-              audioTrack.clips.push({ id: uid(), mediaAssetId: item.id, startMs: audioCursor, durationMs, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 1, label: item.name });
-              audioCursor += durationMs;
-            }
-          }
+          autoPopulateTracksFromMedia(t, local.media);
         }
-        const assets = (local?.media ?? []).map((item) => {
-          localBlobsRef.current.set(item.id, item.blob);
-          return {
-            id: item.id,
-            userId: 'guest',
-            r2Key: '',
-            type: item.type,
-            name: item.name,
-            durationSeconds: item.durationSeconds,
-            width: null,
-            height: null,
-            mimeType: item.mimeType,
-            sizeBytes: item.sizeBytes,
-            metadata: { source: 'guest' },
-            createdAt: new Date().toISOString(),
-            signedUrl: makeObjectUrl(item.blob),
-          } satisfies MediaAssetWithUrl;
-        });
+        const assets = guestMediaToAssets(local?.media, localBlobsRef.current, makeObjectUrl);
         setMedia(assets);
-        suppressDirtyRef.current = true;
-        replace(() => t);
+        // Loading the device project is not a user edit — no dirty/autosave.
+        replace(() => t, { changed: false });
         suppressDirtyRef.current = false;
         setCompVersion(null);
         setDirty(Boolean(local && local.media.length > 0 && !hasVideoClips));
@@ -431,21 +457,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         const aspect = configuredAspect ?? modeAspect;
         if (aspect && aspect !== t.aspectRatio) t = setAspectRatioOp(t, aspect);
         // Auto-populate from project video/audio assets so the editor opens with actual media.
-        const videoTrack = t.tracks.find((tr) => tr.kind === 'video');
-        const audioTrack = t.tracks.find((tr) => tr.kind === 'audio');
-        let vCursor = 0;
-        let aCursor = 0;
-        for (const asset of assets) {
-          const dur = Math.max(500, Math.floor((asset.durationSeconds ?? 5) * 1000));
-          if (videoTrack && (asset.type === 'video' || asset.type === 'image')) {
-            videoTrack.clips.push({ id: uid(), mediaAssetId: asset.id, startMs: vCursor, durationMs: dur, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 1, label: asset.name });
-            vCursor += dur;
-          }
-          if (audioTrack && (asset.type === 'audio' || asset.type === 'video')) {
-            audioTrack.clips.push({ id: uid(), mediaAssetId: asset.id, startMs: aCursor, durationMs: dur, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 1, label: asset.name });
-            aCursor += dur;
-          }
-        }
+        autoPopulateTracksFromMedia(t, assets);
         if (assets.length > 0) setDirty(true);
       }
       // Instant review handoff is an explicit, user-selected composition
@@ -461,10 +473,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
           : undefined;
         if (visualPreset) t = { ...t, premiumVisual: { ...visualPreset.config } };
       }
-      // Loading a saved timeline is not a user edit: replace without history.
-      suppressDirtyRef.current = true;
-      replace(() => t as CompositionTimeline);
-      suppressDirtyRef.current = false;
+      // Loading a saved timeline is not a user edit: replace without history
+      // and without triggering the dirty/autosave cycle.
+      replace(() => t as CompositionTimeline, { changed: false });
       setCompVersion(saved?.version ?? null);
       if (saved && initialConfig?.handoff !== 'instant-review') setDirty(false);
       if (initialConfig?.handoff === 'instant-review') setDirty(true);
@@ -524,6 +535,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     setError(null);
     setConflict(false);
     const markSaved = (message: string) => {
+      saveRetryRef.current = 0;
       setSaveFailed(false);
       if (revisionAtStart === editRevisionRef.current) {
         setDirty(false);
@@ -580,12 +592,14 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       markSaved('Saved');
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Failed to save';
-      if (message.includes('version conflict')) {
+      const status = (e as { status?: number })?.status;
+      if (status === 409 || message.includes('version conflict')) {
         // A newer save exists server-side. Refuse to overwrite silently and
         // keep the local edits on screen until the user reloads.
         setConflict(true);
         setError('This composition was saved from another session. Reload to load the latest version — your unsaved edits are still on screen.');
       } else {
+        saveRetryRef.current += 1;
         setSaveFailed(true);
         setError(message);
       }
@@ -598,9 +612,12 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // close or crash cannot silently lose timeline work. `save`'s identity
   // changes with every timeline edit, which resets this timer — that IS the
   // debounce. Conflicts must be resolved by the user, not raced by autosave.
+  // Consecutive failed autosaves back off exponentially; a successful save
+  // resets the ladder.
   useEffect(() => {
     if (!dirty || saving || exporting || conflict) return;
-    const t = setTimeout(() => { void save(); }, 2000);
+    const delay = Math.min(2000 * 2 ** saveRetryRef.current, 60_000);
+    const t = setTimeout(() => { void save(); }, delay);
     return () => clearTimeout(t);
   }, [dirty, saving, exporting, conflict, save]);
 
@@ -612,6 +629,10 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         setError('No caption cues found in this SRT file.');
         return;
       }
+      // beginBatch snapshots the present onto the history stack, so the bulk
+      // caption upserts below — applied through silent replace() — collapse
+      // into ONE undoable step instead of bypassing undo entirely.
+      beginBatch();
       replace((prev) => cues.reduce(
         (t, cue) => upsertCaption(t, { id: uid(), startMs: cue.startMs, endMs: cue.endMs, text: cue.text, style: {} }),
         prev,
@@ -621,7 +642,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     } catch {
       setError('Could not read this SRT file.');
     }
-  }, [replace, showNotice]);
+  }, [replace, beginBatch, showNotice]);
 
   const selectedClip = useMemo(() => {
     if (!selected || selected.clipId === null) return null;
@@ -657,22 +678,38 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     else { a?.pause(); }
   }, [playing, activeAudio?.clip?.id]);
 
+  // Playback clock state for the rAF loop: the live playhead and the
+  // composition end, both mirrored in refs. The end MUST be read through a
+  // ref — putting `timeline` in this effect's deps tore down and restarted
+  // the loop on every edit mid-playback.
+  const playheadRef = useRef(0);
+  useEffect(() => { playheadRef.current = playheadMs; }, [playheadMs]);
+  const playEndRef = useRef(durationMs);
+  playEndRef.current = Math.max(durationMs, getCompositionDurationMs(timeline));
+
   useEffect(() => {
     if (!playing) { if (playRaf.current) cancelAnimationFrame(playRaf.current); playRaf.current = null; lastTick.current = null; return; }
     const tick = (ts: number) => {
       if (lastTick.current == null) lastTick.current = ts;
       const dt = ts - lastTick.current; lastTick.current = ts;
-      setPlayheadMs((prev) => {
-        const next = prev + dt;
-        const end = Math.max(durationMs, getCompositionDurationMs(timeline));
-        if (next >= end) { setPlaying(false); return end; }
-        return next;
-      });
+      // Pure updater only — side effects (setPlaying) live outside, state
+      // updaters must stay pure (they can be double-invoked under StrictMode).
+      const next = playheadRef.current + dt;
+      const end = playEndRef.current;
+      if (next >= end) {
+        playheadRef.current = end;
+        setPlayheadMs(end);
+        setPlaying(false);
+        lastTick.current = null;
+        return;
+      }
+      playheadRef.current = next;
+      setPlayheadMs(next);
       playRaf.current = requestAnimationFrame(tick);
     };
     playRaf.current = requestAnimationFrame(tick);
     return () => { if (playRaf.current) cancelAnimationFrame(playRaf.current); };
-  }, [playing, durationMs, timeline]);
+  }, [playing, durationMs]);
 
   /** Seeking (transport, ruler, shot cards) always pauses playback first. */
   const seek = useCallback((ms: number) => {
@@ -1111,12 +1148,23 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   const handleUploadFile = useCallback(async (file: File) => {
     setUploading(true);
     setError(null);
+    // Abortable like the export pipeline: a hung request must not pin
+    // `uploading` true and disable every upload control, and leaving the
+    // editor must end the network work.
+    uploadAbortRef.current?.abort();
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    const { signal } = controller;
     try {
       const type = mediaTypeOfFile(file);
       if (!type) throw new Error(`Unsupported media file: ${file.name}`);
       // Read the source metadata before registration so clips use the real
       // duration instead of the five-second fallback.
       const durationSeconds = await probeMediaDuration(file, type);
+      // probeMediaDuration is not abortable: a newer upload may have taken
+      // ownership of the abort controller while we probed. This call must not
+      // insert media (or clear `uploading`) on behalf of a superseded upload.
+      if (signal.aborted) return;
       if (guestMode) {
         const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `local-media-${Date.now()}`;
         localBlobsRef.current.set(id, file);
@@ -1150,6 +1198,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fileName: file.name, contentType, sizeBytes: file.size }),
+        signal,
       });
       const presign = await presignRes.json().catch(() => ({}));
       if (!presignRes.ok || !presign?.uploadUrl) {
@@ -1160,7 +1209,10 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         }
         return;
       }
-      const putRes = await fetch(presign.uploadUrl, { method: 'PUT', headers: { 'Content-Type': contentType }, body: file });
+      // The presign route pins the content type; the PUT must match the
+      // signed constraint exactly.
+      const putContentType = presign.contentType || contentType;
+      const putRes = await fetch(presign.uploadUrl, { method: 'PUT', headers: { 'Content-Type': putContentType }, body: file, signal });
       if (!putRes.ok || !presign.r2Key) throw new Error('Upload to storage failed');
       const completeRes = await fetch('/api/media-assets/complete', {
         method: 'POST',
@@ -1168,12 +1220,13 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         body: JSON.stringify({
           r2Key: String(presign.r2Key),
           name: file.name,
-          mimeType: contentType,
-          type: contentType.startsWith('video/') ? 'video' : contentType.startsWith('audio/') ? 'audio' : contentType.startsWith('image/') ? 'image' : 'video',
+          mimeType: putContentType,
+          type: putContentType.startsWith('video/') ? 'video' : putContentType.startsWith('audio/') ? 'audio' : putContentType.startsWith('image/') ? 'image' : 'video',
           sizeBytes: file.size,
           durationSeconds,
           metadata: { source: 'editor' },
         }),
+        signal,
       });
       const completeData = await completeRes.json().catch(() => ({}));
       if (!completeRes.ok || !completeData?.asset?.id) throw new Error(completeData?.error || 'Failed to register uploaded media');
@@ -1181,6 +1234,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mediaAssetId: completeData.asset.id }),
+        signal,
       });
       const attachData = await attachRes.json().catch(() => ({}));
       if (!attachRes.ok) {
@@ -1197,9 +1251,16 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       if (selected || selectedEmptyTrackId || selectedOverlayId || selectedCaptionId) addMediaFromCanvas(uploadedAsset);
       showNotice('Upload complete — media added to this project.', 3000);
     } catch (e) {
+      if (controller.signal.aborted) return; // deliberate cancel/unmount, not an error
       setError(e instanceof Error ? e.message : 'Upload failed');
     } finally {
-      setUploading(false);
+      // Only the upload that still owns the abort controller may clear the
+      // shared `uploading` flag — a superseded upload's cleanup must not
+      // re-enable the upload controls while its successor is in flight.
+      if (uploadAbortRef.current === controller) {
+        uploadAbortRef.current = null;
+        setUploading(false);
+      }
     }
   }, [addMediaFromCanvas, guestMode, makeObjectUrl, markDirty, projectId, refreshMedia, selected, selectedCaptionId, selectedEmptyTrackId, selectedOverlayId, showNotice]);
 
@@ -1335,12 +1396,20 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
 
   const styleClipboardRef = useRef<StyleClipboard | null>(null);
 
-  const selectedClipRef = useMemo(() => {
-    if (!selected?.clipId) return null;
-    const track = timeline.tracks.find((t) => t.id === selected.trackId);
-    const clip = track?.clips.find((c) => c.id === selected.clipId);
-    return track && clip ? { track, clip } : null;
-  }, [selected, timeline]);
+  // Mirrors the selectedClip memo for callbacks that read the selection
+  // without adding it to their dependency arrays. Kept as a mirror — a second
+  // useMemo here was a drift-prone duplicate of the same lookup.
+  const selectedClipRef = useRef(selectedClip);
+  selectedClipRef.current = selectedClip;
+
+  // Clipboard payload lives in a ref (read at run() time, no dep churn), but
+  // its KIND is mirrored in state so the quick-actions memo recomputes the
+  // moment a style is copied — a ref mutation alone triggers no re-render.
+  const [styleClipboardKind, setStyleClipboardKind] = useState<StyleClipboard['kind'] | null>(null);
+  const saveStyleClipboard = useCallback((entry: StyleClipboard | null) => {
+    styleClipboardRef.current = entry;
+    setStyleClipboardKind(entry?.kind ?? null);
+  }, []);
 
   const quickActions = useMemo<QuickAction[]>(() => {
     const actions: QuickAction[] = [];
@@ -1370,8 +1439,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         },
       },
     );
-    if (selectedClipRef) {
-      const { track, clip } = selectedClipRef;
+    const selectedClipNow = selectedClipRef.current;
+    if (selectedClipNow) {
+      const { track, clip } = selectedClipNow;
       if (track.kind !== 'audio') {
         actions.push({
           id: 'center-clip',
@@ -1393,11 +1463,11 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
           label: 'Copy style',
           hint: 'Framing, fit, rotation and crop of the selected frame',
           run: () => {
-            styleClipboardRef.current = {
+            saveStyleClipboard({
               kind: 'clip',
               transform: clip.transform ?? { x: 0, y: 0, width: 1, height: 1, scale: 1, opacity: 1, fit: 'cover' },
               sourceCrop: clip.sourceCrop,
-            };
+            });
             showNotice('Frame style copied.', 1800);
           },
         });
@@ -1436,7 +1506,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         label: 'Copy style',
         hint: 'Font, size, weight, color and alignment of the selected text',
         run: () => {
-          styleClipboardRef.current = {
+          saveStyleClipboard({
             kind: 'text',
             style: {
               fontFamily: selectedOverlay.fontFamily,
@@ -1446,14 +1516,16 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
               align: selectedOverlay.align,
               backgroundColor: selectedOverlay.backgroundColor,
             },
-          };
+          });
           showNotice('Text style copied.', 1800);
         },
       });
     }
     // Paste style applies whenever a compatible style is on the clipboard.
-    const clipboard = styleClipboardRef.current;
-    if (clipboard?.kind === 'clip' && selectedClipRef && selectedClipRef.track.kind !== 'audio') {
+    // Keyed on styleClipboardKind (state) — not the ref — so a fresh copy
+    // immediately makes the paste actions appear.
+    const clipboard = styleClipboardKind ? styleClipboardRef.current : null;
+    if (clipboard?.kind === 'clip' && selectedClipNow && selectedClipNow.track.kind !== 'audio') {
       actions.push({
         id: 'paste-style',
         label: 'Paste style to selected frame',
@@ -1461,8 +1533,10 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         run: () => {
           const target = styleClipboardRef.current;
           if (!target || target.kind !== 'clip') return;
-          patchClip(selectedClipRef.track.id, selectedClipRef.clip.id, { sourceCrop: target.sourceCrop });
-          setTransform(selectedClipRef.track.id, selectedClipRef.clip.id, target.transform);
+          const current = selectedClipRef.current;
+          if (!current) return;
+          patchClip(current.track.id, current.clip.id, { sourceCrop: target.sourceCrop });
+          setTransform(current.track.id, current.clip.id, target.transform);
           showNotice('Frame style pasted.', 1800);
         },
       });
@@ -1498,7 +1572,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       },
     });
     return actions;
-  }, [COMPOSITION_ASPECTS, changeAspectRatio, addCaption, addOverlay, selectedClipRef, selectedOverlayId, timeline, commit, markDirty, showNotice, setTransform, duplicateClipById, patchClip, updateOverlay]);
+  }, [COMPOSITION_ASPECTS, changeAspectRatio, addCaption, addOverlay, selectedClip, selectedClipRef, selectedOverlayId, timeline, commit, markDirty, showNotice, setTransform, duplicateClipById, patchClip, updateOverlay, styleClipboardKind, saveStyleClipboard]);
 
   // Canvas direct manipulation (Framing mode)
   // -----------------------------------------------------------------------
@@ -1581,22 +1655,37 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       });
 
       // Verify the actual bytes before anything is saved or uploaded — the
-      // artifact must match the requested geometry and duration.
-      const buffer = await result.blob.arrayBuffer();
-      const verification = verifyExportArtifact(buffer, {
-        width,
-        height,
-        durationSeconds: durationSec,
-        hasAudio: result.hasAudio,
-        sizeBytes: result.blob.size,
-      });
+      // artifact must match the requested geometry and duration. Bounded
+      // verification: reads ftyp+moov box bytes only (never the up-to-2 GiB
+      // mdat payload), same as the server's /api/exports/complete — a full
+      // arrayBuffer() would duplicate the whole export in memory.
+      const collected = await collectMp4Metadata(
+        async (offset, length) => new Uint8Array(await result.blob.slice(offset, offset + length).arrayBuffer()),
+        result.blob.size,
+      );
+      const verification = verifyExportArtifact(
+        collected ? collected.combined : null,
+        {
+          width,
+          height,
+          durationSeconds: durationSec,
+          hasAudio: result.hasAudio,
+          sizeBytes: result.blob.size,
+        },
+        collected ? { ftypSeen: collected.ftypSeen, mdatSeen: collected.mdatSeen } : undefined,
+      );
       if (!verification.ok) throw new Error(describeArtifactFailureForClient(verification.code));
 
       const safeName = `${(editorTitle || 'composition').replace(/[^\w.-]+/g, '_')}`;
       const download = () => {
         const url = URL.createObjectURL(result.blob);
         const a = document.createElement('a'); a.href = url; a.download = `${safeName}.mp4`; a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        // Revoke when the browser has actually taken the file (window regains
+        // focus after the save dialog), with a generous fallback — a fixed 1s
+        // timer could revoke before a large download was picked up.
+        const revoke = () => URL.revokeObjectURL(url);
+        window.addEventListener('focus', revoke, { once: true });
+        setTimeout(revoke, 60_000);
       };
 
       if (entitlements.watermarkRequired) {

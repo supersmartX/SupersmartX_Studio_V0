@@ -9,7 +9,9 @@ import { useShell } from '@/components/shell/ShellContext';
 import { listLocalProjects, saveLocalProject } from '@/lib/local-projects-store';
 import { getAllRecordings } from '@/lib/recording-store';
 import { mediaTypeOfFile, probeMediaDuration } from '@/lib/media-import';
+import { validateUploadFile } from '@/lib/upload-validation';
 import { createDefaultTimeline } from '@/lib/project-compositions';
+import { formatTime, formatDate } from '@/utils/format';
 import { CameraIcon, FilmIcon, LibraryIcon, ProjectsIcon, SparkleIcon } from '@/components/icons';
 
 interface ProjectSummary {
@@ -32,15 +34,9 @@ interface AssetSummary {
   createdAt: string;
 }
 
-function formatDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
-
-function formatDuration(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds));
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+/** Newest-first by updatedAt; copies the input, never mutates the source rows. */
+function sortProjectsByUpdatedDesc<T extends { updatedAt: string }>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 }
 
 /**
@@ -76,9 +72,8 @@ export function StudioLanding() {
       // for guests and signed-in creators alike. Cloud lists load only when a
       // session exists; a 401 just means "nothing to show here".
       const localProjects = listLocalProjects()
-        .then((rows) => rows
-          .map(({ id, name, updatedAt }) => ({ id, name, updatedAt: updatedAt || '' }))
-          .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+        .then((rows) => sortProjectsByUpdatedDesc(rows
+          .map(({ id, name, updatedAt }) => ({ id, name, updatedAt: updatedAt || '' })))
           .slice(0, 4))
         .catch(() => []);
       const localRecordings = getAllRecordings()
@@ -117,9 +112,7 @@ export function StudioLanding() {
       ...cloudProjects.map((project) => ({ ...project, source: 'cloud' as const })),
       ...deviceProjects.map((project) => ({ ...project, source: 'device' as const })),
     ];
-    return merged
-      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-      .slice(0, 4);
+    return sortProjectsByUpdatedDesc(merged).slice(0, 4);
   }, [cloudProjects, deviceProjects]);
 
   const openRecording = useCallback(() => { window.location.href = '/studio/record'; }, []);
@@ -132,6 +125,16 @@ export function StudioLanding() {
   // device project — the editor opens it in guest mode regardless of session.
   const router = useRouter();
   const importInputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
+  // Set true in the effect body, not only cleared in cleanup: React Strict
+  // Mode's dev double-invoke runs setup-cleanup-setup, and a ref initialized
+  // to true but never re-set would stay false after the first cleanup,
+  // disabling the navigation guards below for the component's remaining
+  // lifetime (both import paths).
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
 
@@ -154,7 +157,7 @@ export function StudioLanding() {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });
-    router.push(`/studio/editor/${encodeURIComponent(localId)}`);
+    if (mountedRef.current) router.push(`/studio/editor/${encodeURIComponent(localId)}`);
   }, [router]);
 
   const handleImportFile = useCallback(async (file: File) => {
@@ -164,6 +167,11 @@ export function StudioLanding() {
       setImportError(`Unsupported file: ${file.name}`);
       return;
     }
+    const validationError = validateUploadFile(file);
+    if (validationError) {
+      setImportError(validationError);
+      return;
+    }
     setImporting(true);
     try {
       const durationSeconds = await probeMediaDuration(file, type);
@@ -171,51 +179,63 @@ export function StudioLanding() {
       // Signed-in creators: a cloud project keeps the media with the project
       // everywhere they sign in. Free plan presigns 403 → device project.
       if (isAuthenticated) {
-        setImporting(true);
         try {
-          const createRes = await fetch('/api/projects', {
+          // Upload BEFORE creating the project: presign → PUT → complete.
+          // A failed upload then leaves no empty cloud project behind (there
+          // is no project-delete endpoint to clean one up afterwards), and
+          // free-plan 403s surface at presign, before anything is created.
+          const presignRes = await fetch('/api/media-assets/presign', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: file.name.replace(/\.[^.]+$/, '') || 'Imported video', kind: 'import', metadata: {} }),
+            body: JSON.stringify({ fileName: file.name, contentType: file.type || 'application/octet-stream', sizeBytes: file.size }),
           });
-          const created = await createRes.json().catch(() => ({}));
-          const projectId: string | null = createRes.ok ? created?.project?.id ?? null : null;
-          if (projectId) {
-            const presignRes = await fetch('/api/media-assets/presign', {
+          const presign = await presignRes.json().catch(() => ({}));
+          if (presignRes.ok && presign?.uploadUrl) {
+            // The presign route pins the content type; the PUT must match
+            // the signed constraint exactly.
+            const putRes = await fetch(presign.uploadUrl, {
+              method: 'PUT',
+              headers: { 'Content-Type': presign.contentType || file.type || 'application/octet-stream' },
+              body: file,
+            });
+            if (!putRes.ok) throw new Error('Upload to storage failed');
+            const completeRes = await fetch('/api/media-assets/complete', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ fileName: file.name, contentType: file.type || 'application/octet-stream', sizeBytes: file.size }),
+              body: JSON.stringify({
+                r2Key: String(presign.r2Key),
+                name: file.name,
+                // The presign response's content type is authoritative — some
+                // browsers send an empty file.type for valid files, and
+                // registering them as application/octet-stream would break
+                // later MIME checks against the stored object.
+                mimeType: presign.contentType || file.type || 'application/octet-stream',
+                type,
+                sizeBytes: file.size,
+                durationSeconds,
+                metadata: { source: 'studio-import' },
+              }),
             });
-            const presign = await presignRes.json().catch(() => ({}));
-            if (presignRes.ok && presign?.uploadUrl) {
-              const putRes = await fetch(presign.uploadUrl, {
-                method: 'PUT',
-                headers: { 'Content-Type': file.type || 'application/octet-stream' },
-                body: file,
-              });
-              if (!putRes.ok) throw new Error('Upload to storage failed');
-              const completeRes = await fetch('/api/media-assets/complete', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  r2Key: String(presign.r2Key),
-                  name: file.name,
-                  mimeType: file.type || 'application/octet-stream',
-                  type,
-                  sizeBytes: file.size,
-                  durationSeconds,
-                  metadata: { source: 'studio-import' },
-                }),
-              });
-              const completed = await completeRes.json().catch(() => ({}));
-              if (!completeRes.ok || !completed?.asset?.id) throw new Error(completed?.error || 'Failed to register the uploaded file');
+            const completed = await completeRes.json().catch(() => ({}));
+            if (!completeRes.ok || !completed?.asset?.id) throw new Error(completed?.error || 'Failed to register the uploaded file');
+
+            // File is safely in storage — only now create the project and
+            // attach the asset to it.
+            const createRes = await fetch('/api/projects', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: file.name.replace(/\.[^.]+$/, '') || 'Imported video', kind: 'import', metadata: {} }),
+            });
+            const created = await createRes.json().catch(() => ({}));
+            const projectId: string | null = createRes.ok ? created?.project?.id ?? null : null;
+            if (projectId) {
               const attachRes = await fetch(`/api/projects/${encodeURIComponent(projectId)}/media-assets`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ mediaAssetId: completed.asset.id }),
               });
               if (!attachRes.ok) throw new Error('Upload finished, but the file could not be attached to the project');
-              router.push(`/studio/editor/${encodeURIComponent(projectId)}`);
+              if (mountedRef.current) router.push(`/studio/editor/${encodeURIComponent(projectId)}`);
               return;
             }
             // Presign refused (e.g. free plan) or failed — fall back to a
@@ -354,7 +374,7 @@ export function StudioLanding() {
                       >
                         <CameraIcon className="w-4 h-4 shrink-0 text-text-muted" />
                         <span className="min-w-0 flex-1 truncate">{take.name || 'Untitled take'}</span>
-                        <span className="shrink-0 text-[11px] tabular-nums text-text-muted">{formatDuration(take.duration)}</span>
+                        <span className="shrink-0 text-[11px] tabular-nums text-text-muted">{formatTime(take.duration)}</span>
                       </button>
                     </li>
                   ))}

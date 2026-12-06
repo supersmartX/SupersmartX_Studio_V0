@@ -8,7 +8,7 @@ import { encodeExport } from '@/lib/export/export-engine';
 import { uploadCreatorExportToR2, ExportUploadError, describeUploadError } from '@/lib/export/export-upload';
 import { generateExportThumbnail } from '@/lib/export/export-thumbnail';
 import { assertEncodedFrame } from '@/lib/export/mp4-metadata';
-import { describeArtifactFailureForClient, verifyExportArtifact } from '@/lib/export/artifact-verification';
+import { collectMp4Metadata, describeArtifactFailureForClient, verifyExportArtifact } from '@/lib/export/artifact-verification';
 import { assertExportSupported, UnsupportedBrowserError } from '@/lib/export/browser-support';
 
 export { drawWatermark } from '@/lib/export/export-watermark';
@@ -26,14 +26,25 @@ async function verifyEncodedArtifact(
   blob: Blob,
   expected: { width: number; height: number; durationSeconds?: number | null; hasAudio?: boolean | null },
 ): Promise<void> {
-  const buffer = await blob.arrayBuffer();
-  const result = verifyExportArtifact(buffer, {
-    width: expected.width,
-    height: expected.height,
-    durationSeconds: expected.durationSeconds,
-    hasAudio: expected.hasAudio,
-    sizeBytes: blob.size,
-  });
+  // Bounded verification: reads ftyp+moov box bytes only (never the potentially
+  // multi-hundred-MB mdat payload) — same as the editor path and the server's
+  // /api/exports/complete. A full arrayBuffer() would duplicate the whole
+  // export in memory on a device already holding the encode alive.
+  const collected = await collectMp4Metadata(
+    async (offset, length) => new Uint8Array(await blob.slice(offset, offset + length).arrayBuffer()),
+    blob.size,
+  );
+  const result = verifyExportArtifact(
+    collected ? collected.combined : null,
+    {
+      width: expected.width,
+      height: expected.height,
+      durationSeconds: expected.durationSeconds,
+      hasAudio: expected.hasAudio,
+      sizeBytes: blob.size,
+    },
+    collected ? { ftypSeen: collected.ftypSeen, mdatSeen: collected.mdatSeen } : undefined,
+  );
   if (!result.ok) throw new Error(describeArtifactFailureForClient(result.code));
 }
 
@@ -58,6 +69,11 @@ function reportServerJob(serverJobId: string | undefined, body: { status: 'faile
     }).catch(() => {}).finally(() => clearTimeout(timeout));
   } catch {}
 }
+
+// Jobs that already reached a terminal state must not be PATCHed to 'failed'
+// (the unmount cleanup reports every in-flight job; done/error jobs have a
+// settled server row that a stray 'failed' would only contradict).
+const TERMINAL_EXPORT_STATUSES: ReadonlySet<ExportJob['status']> = new Set(['done', 'error']);
 
 // fetch() network failures reject with TypeError (Chromium 'Failed to fetch',
 // Safari 'Load failed', Firefox 'NetworkError...'). Map only that signature to
@@ -100,7 +116,7 @@ export function useExportPipeline(): UseExportPipelineReturn {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      jobsRef.current.forEach((job) => { if (job.serverJobId) reportServerJob(job.serverJobId, { status: 'failed', errorMessage: 'Export interrupted' }); });
+      jobsRef.current.forEach((job) => { if (job.serverJobId && !TERMINAL_EXPORT_STATUSES.has(job.status)) reportServerJob(job.serverJobId, { status: 'failed', errorMessage: 'Export interrupted' }); });
       abortControllerRef.current.forEach((controller) => controller.abort());
       abortControllerRef.current.clear();
       jobsRef.current.forEach((job) => { if (job.previewUrl) URL.revokeObjectURL(job.previewUrl); });

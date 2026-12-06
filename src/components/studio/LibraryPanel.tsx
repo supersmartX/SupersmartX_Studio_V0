@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, memo } from 'react';
 import { getAllRecordings, deleteRecording, renameRecording, type StoredRecording } from '@/lib/recording-store';
 import { getAllLocalExports, deleteLocalExport, LOCAL_EXPORTS_CHANGED_EVENT, type LocalExport } from '@/lib/local-exports-store';
 import { formatTime, formatRelativeTime, formatDate, formatFileSize, formatQualityLabel, formatRecordingFormat, exportStatusLabel, platformDisplayName } from '@/utils/format';
@@ -70,6 +70,20 @@ export function classifyDownloadResponse(status: number, body: { url?: unknown; 
   }
   const message = typeof body.error === 'string' && body.error.length > 0 ? body.error : GENERIC_DOWNLOAD_ERROR;
   return { kind: 'error', message };
+}
+
+/** Accept only http(s) absolute or same-origin relative URLs from the server.
+ *  Rejects data:, blob:, javascript:, protocol-relative, etc. before anything
+ *  is assigned to an href or a video src. */
+function validateMediaUrl(url: string): string | null {
+  if (typeof url !== 'string' || url.length === 0) return null;
+  try {
+    const parsed = new URL(url, window.location.href);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 function RecordingThumbnail({ recording }: { recording: StoredRecording }) {
@@ -224,12 +238,48 @@ function CloudPreviewModal({ url, title, meta, onClose }: { url: string; title: 
   );
 }
 
+/** Shared chrome for local + cloud export rows — identical header, meta row
+ *  and action slot; the variants only fill title, extra meta and buttons. */
+function ExportRowShell({
+  title,
+  outputWidth,
+  outputHeight,
+  fileSize,
+  createdAt,
+  extraMeta,
+  actions,
+}: {
+  title: React.ReactNode;
+  outputWidth: number;
+  outputHeight: number;
+  fileSize: number;
+  createdAt: string;
+  extraMeta?: React.ReactNode;
+  actions: React.ReactNode;
+}) {
+  return (
+    <div className="p-2.5 rounded-lg bg-elevated border border-border-subtle flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <span className="text-caption font-medium text-text-primary truncate">{title}</span>
+        <span className="text-overline text-text-secondary">{outputWidth}×{outputHeight}</span>
+      </div>
+      <div className="flex items-center gap-2 text-overline text-text-secondary">
+        <span>{formatFileSize(fileSize)}</span>
+        <span>·</span>
+        <span>{formatRelativeTime(createdAt)}</span>
+        {extraMeta}
+      </div>
+      <div className="flex gap-1.5 mt-1 items-center">{actions}</div>
+    </div>
+  );
+}
+
 /**
  * A locally stored export row. One definition for the Creator and Free
  * branches below — the two were verbatim duplicates that drifted apart the
  * moment one of them changed.
  */
-function LocalExportRow({
+const LocalExportRow = memo(function LocalExportRow({
   exp,
   onDownload,
   onAskDelete,
@@ -239,23 +289,21 @@ function LocalExportRow({
   onAskDelete: (id: string) => void;
 }) {
   return (
-    <div className="p-2.5 rounded-lg bg-elevated border border-border-subtle flex flex-col gap-1.5">
-      <div className="flex items-center justify-between">
-        <span className="text-caption font-medium text-text-primary truncate">{exp.platform} (local)</span>
-        <span className="text-overline text-text-secondary">{exp.outputWidth}×{exp.outputHeight}</span>
-      </div>
-      <div className="flex items-center gap-2 text-overline text-text-secondary">
-        <span>{formatFileSize(exp.fileSize)}</span>
-        <span>·</span>
-        <span>{formatRelativeTime(exp.createdAt)}</span>
-      </div>
-      <div className="flex gap-1.5 mt-1 items-center">
-        <Button size="sm" variant="primary" onClick={() => onDownload(exp)}>Download</Button>
-        <Button size="sm" variant="destructive" className="ml-auto" onClick={() => onAskDelete(exp.id)}>Delete</Button>
-      </div>
-    </div>
+    <ExportRowShell
+      title={`${exp.platform} (local)`}
+      outputWidth={exp.outputWidth}
+      outputHeight={exp.outputHeight}
+      fileSize={exp.fileSize}
+      createdAt={exp.createdAt}
+      actions={
+        <>
+          <Button size="sm" variant="primary" onClick={() => onDownload(exp)}>Download</Button>
+          <Button size="sm" variant="destructive" className="ml-auto" onClick={() => onAskDelete(exp.id)}>Delete</Button>
+        </>
+      }
+    />
   );
-}
+});
 
 /**
  * A cloud (Creator library) export row. Same shape as the local row so the
@@ -276,24 +324,26 @@ function CloudExportRow({
 }) {
   const quality = formatQualityLabel(exp.outputHeight);
   return (
-    <div className="p-2.5 rounded-lg bg-elevated border border-border-subtle flex flex-col gap-1.5">
-      <div className="flex items-center justify-between">
-        <span className="text-caption font-medium text-text-primary truncate">{platformDisplayName(exp.platform)}{quality ? ` · ${quality}` : ''}</span>
-        <span className="text-overline text-text-secondary">{exp.outputWidth}×{exp.outputHeight}</span>
-      </div>
-      <div className="flex items-center gap-2 text-overline text-text-secondary">
-        <span>{formatFileSize(exp.fileSize)}</span>
-        <span>·</span>
-        <span>{formatRelativeTime(exp.createdAt)}</span>
-        <span>·</span>
-        <span>{exportStatusLabel(exp.status)}</span>
-      </div>
-      <div className="flex gap-1.5 mt-1 items-center">
-        <Button size="sm" variant="secondary" onClick={() => onPreview(exp.id)} disabled={previewLoading}>Preview</Button>
-        <Button size="sm" variant="primary" onClick={() => onDownload(exp.id)}>Download</Button>
-        <Button size="sm" variant="destructive" className="ml-auto" onClick={() => onAskDelete(exp.id)}>Delete</Button>
-      </div>
-    </div>
+    <ExportRowShell
+      title={<>{platformDisplayName(exp.platform)}{quality ? ` · ${quality}` : ''}</>}
+      outputWidth={exp.outputWidth}
+      outputHeight={exp.outputHeight}
+      fileSize={exp.fileSize}
+      createdAt={exp.createdAt}
+      extraMeta={
+        <>
+          <span>·</span>
+          <span>{exportStatusLabel(exp.status)}</span>
+        </>
+      }
+      actions={
+        <>
+          <Button size="sm" variant="secondary" onClick={() => onPreview(exp.id)} disabled={previewLoading}>Preview</Button>
+          <Button size="sm" variant="primary" onClick={() => onDownload(exp.id)}>Download</Button>
+          <Button size="sm" variant="destructive" className="ml-auto" onClick={() => onAskDelete(exp.id)}>Delete</Button>
+        </>
+      }
+    />
   );
 }
 
@@ -303,7 +353,7 @@ function CloudExportRow({
  * Studio dashboard and in the Library's tabbed grid. Deletion still asks
  * through the panel-level ConfirmDialog — the card never deletes directly.
  */
-function RecordingCard({
+const RecordingCard = memo(function RecordingCard({
   recording,
   onPreview,
   onExport,
@@ -339,20 +389,41 @@ function RecordingCard({
 
   const startRename = (event: React.MouseEvent) => {
     event.stopPropagation();
+    editSessionRef.current += 1;
     setEditing(true);
     setEditName(recording.name || `${recording.extension.toUpperCase()} Recording`);
   };
 
   const cancelRename = () => {
+    editSessionRef.current += 1;
     setEditing(false);
     setEditName('');
   };
 
+  const saveRenameInFlightRef = useRef(false);
+  // Each open of the editor gets an id; a save's completion only closes the
+  // session it was started from. Without this, Escape-during-save followed by
+  // a new rename let the first save's `setEditing(false)` close the newer
+  // session and clear the text the user had already typed into it.
+  const editSessionRef = useRef(0);
   const saveRename = async () => {
+    // onBlur and Enter can both fire while the first save is still in flight;
+    // the guard keeps renameRecording to exactly one call per edit session.
+    if (saveRenameInFlightRef.current) return;
     const trimmed = editName.trim();
-    if (trimmed) await onRename(recording.id, trimmed);
-    setEditing(false);
-    setEditName('');
+    if (!trimmed) { setEditing(false); setEditName(''); return; }
+    saveRenameInFlightRef.current = true;
+    const session = editSessionRef.current;
+    try {
+      await onRename(recording.id, trimmed);
+      if (editSessionRef.current !== session) return; // a newer session owns the editor now
+      setEditing(false);
+      setEditName('');
+    } catch {
+      // Keep the editor open so the user can retry or press Escape to cancel.
+    } finally {
+      saveRenameInFlightRef.current = false;
+    }
   };
 
   return (
@@ -426,7 +497,7 @@ function RecordingCard({
       </div>
     </div>
   );
-}
+});
 
 /**
  * One column of the recordings dashboard. Both halves render their header and
@@ -511,12 +582,19 @@ export function RecordingsPanel({
   const [recordings, setRecordings] = useState<StoredRecording[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState('');
 
   // Cloud + local exports
   const [cloudExports, setCloudExports] = useState<Array<{ id: string; r2Key: string; platform: string; outputWidth: number; outputHeight: number; fileSize: number; createdAt: string; status: string }>>([]);
   const [localExports, setLocalExports] = useState<LocalExport[]>([]);
   const [cloudLoading, setCloudLoading] = useState(false);
-  const [cloudError, setCloudError] = useState('');
+  // Keyed per operation: a delete failure must not wipe the list the way the
+  // old single-string error did (`error ? <error> : rows` hid everything).
+  type CloudErrorKey = 'load' | 'delete' | 'preview' | 'download';
+  const [cloudErrors, setCloudErrors] = useState<Partial<Record<CloudErrorKey, string>>>({});
+  const setCloudError = useCallback((key: CloudErrorKey, message: string) => {
+    setCloudErrors((prev) => ({ ...prev, [key]: message || undefined }));
+  }, []);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewCloudMeta, setPreviewCloudMeta] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -525,8 +603,17 @@ export function RecordingsPanel({
   // the first stray click while recordings got a confirm step.
   const [confirmDeleteExportKey, setConfirmDeleteExportKey] = useState<string | null>(null);
 
+  // Monotonic sequence guards: overlapping loads (mount + recordingsKey /
+  // refreshKey races, fast reopen) must never let a stale response overwrite
+  // a newer one.
+  const recordingsLoadSeqRef = useRef(0);
+  const cloudLoadSeqRef = useRef(0);
+  const localLoadSeqRef = useRef(0);
+
   const loadRecordings = useCallback(async () => {
+    const seq = ++recordingsLoadSeqRef.current;
     const all = await getAllRecordings();
+    if (seq !== recordingsLoadSeqRef.current) return;
     setRecordings(all);
     setIsLoaded(true);
   }, []);
@@ -540,9 +627,14 @@ export function RecordingsPanel({
   }, [loadRecordings, recordingsKey]);
 
   const handleDelete = useCallback(async (id: string) => {
-    await deleteRecording(id);
-    setRecordings((prev) => prev.filter((r) => r.id !== id));
-    setConfirmDeleteId(null);
+    try {
+      await deleteRecording(id);
+      setRecordings((prev) => prev.filter((r) => r.id !== id));
+    } catch {
+      setDeleteError('Could not delete this recording. Please try again.');
+    } finally {
+      setConfirmDeleteId(null);
+    }
   }, []);
 
   const handleRename = useCallback(async (id: string, name: string) => {
@@ -552,19 +644,29 @@ export function RecordingsPanel({
 
   const loadCloudExports = useCallback(async () => {
     if (!isAuthenticated) { setCloudExports([]); return; }
-    setCloudLoading(true); setCloudError('');
+    const seq = ++cloudLoadSeqRef.current;
+    setCloudLoading(true); setCloudError('load', '');
     try {
       const res = await fetch('/api/exports');
       if (!res.ok) throw new Error('Failed');
       const data = await res.json();
-      setCloudExports(data.exports || []);
+      if (seq !== cloudLoadSeqRef.current) return;
+      // The route normally returns { exports: [...] }; a proxy or error page
+      // can answer 200 with HTML/JSON of a different shape, and rendering that
+      // as a list crashes the whole panel.
+      setCloudExports(Array.isArray(data?.exports) ? data.exports : []);
     } catch {
-      setCloudError('Could not load cloud exports');
-    } finally { setCloudLoading(false); }
-  }, [isAuthenticated]);
+      if (seq !== cloudLoadSeqRef.current) return;
+      setCloudError('load', 'Could not load cloud exports');
+    } finally {
+      if (seq === cloudLoadSeqRef.current) setCloudLoading(false);
+    }
+  }, [isAuthenticated, setCloudError]);
 
   const loadLocalExports = useCallback(async () => {
+    const seq = ++localLoadSeqRef.current;
     const locals = await getAllLocalExports();
+    if (seq !== localLoadSeqRef.current) return;
     setLocalExports(locals);
   }, []);
 
@@ -589,20 +691,25 @@ export function RecordingsPanel({
         setCloudExports(prev => prev.filter(e => e.id !== id));
       } else {
         // Never fail silently — the row stays and the user must learn why.
-        setCloudError('Could not delete this export. Please try again.');
+        setCloudError('delete', 'Could not delete this export. Please try again.');
       }
     } catch {
-      setCloudError('Could not delete this export. Please try again.');
+      setCloudError('delete', 'Could not delete this export. Please try again.');
     } finally {
       setConfirmDeleteExportKey(null);
     }
-  }, []);
+  }, [setCloudError]);
 
   const handleDeleteLocal = useCallback(async (id: string) => {
-    await deleteLocalExport(id);
-    setLocalExports(prev => prev.filter(e => e.id !== id));
-    setConfirmDeleteExportKey(null);
-  }, []);
+    try {
+      await deleteLocalExport(id);
+      setLocalExports(prev => prev.filter(e => e.id !== id));
+    } catch {
+      setCloudError('delete', 'Could not delete this export. Please try again.');
+    } finally {
+      setConfirmDeleteExportKey(null);
+    }
+  }, [setCloudError]);
 
   const handlePreviewCloud = useCallback(async (id: string) => {
     setPreviewLoading(true);
@@ -610,26 +717,33 @@ export function RecordingsPanel({
       const res = await fetch(`/api/exports/${id}/preview`);
       if (!res.ok) throw new Error('Preview failed');
       const data = await res.json();
+      const safeUrl = validateMediaUrl(data.url);
+      if (!safeUrl) throw new Error('Preview failed');
       const exp = cloudExports.find((e) => e.id === id);
       setPreviewCloudMeta(
         exp
           ? `${platformDisplayName(exp.platform)} · ${exp.outputWidth} × ${exp.outputHeight} · ${formatFileSize(exp.fileSize)}`
           : '',
       );
-      setPreviewUrl(data.url);
-    } catch { setCloudError('Preview failed'); }
+      setPreviewUrl(safeUrl);
+    } catch { setCloudError('preview', 'Preview failed'); }
     finally { setPreviewLoading(false); }
-  }, [cloudExports]);
+  }, [cloudExports, setCloudError]);
 
   const handleDownloadCloud = useCallback(async (id: string) => {
-    setCloudError('');
+    setCloudError('download', '');
     try {
       const res = await fetch(`/api/download?exportId=${encodeURIComponent(id)}`);
       const data = await res.json().catch(() => ({}));
       const outcome = classifyDownloadResponse(res.status, data);
       if (outcome.kind === 'download') {
+        const safeUrl = validateMediaUrl(outcome.url);
+        if (!safeUrl) {
+          setCloudError('download', GENERIC_DOWNLOAD_ERROR);
+          return;
+        }
         const a = document.createElement('a');
-        a.href = outcome.url;
+        a.href = safeUrl;
         a.download = '';
         document.body.appendChild(a);
         a.click();
@@ -637,7 +751,7 @@ export function RecordingsPanel({
         return;
       }
       if (outcome.kind === 'reauth') {
-        setCloudError('Your session expired. Sign in again to download.');
+        setCloudError('download', 'Your session expired. Sign in again to download.');
         // Resume the download after login (closure for credentials logins,
         // sessionStorage intent for OAuth reloads — see studio page).
         setPendingDownload(() => { void handleDownloadCloud(id); });
@@ -645,11 +759,11 @@ export function RecordingsPanel({
         onAuthRequired?.();
         return;
       }
-      setCloudError(outcome.message);
+      setCloudError('download', outcome.message);
     } catch {
-      setCloudError('Download failed. Please try again.');
+      setCloudError('download', 'Download failed. Please try again.');
     }
-  }, [onAuthRequired]);
+  }, [onAuthRequired, setCloudError]);
 
   const handleDownloadLocal = useCallback((exp: LocalExport) => {
     const url = URL.createObjectURL(exp.blob);
@@ -664,12 +778,15 @@ export function RecordingsPanel({
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }, []);
 
+  // Stable callback so the memoized LocalExportRow can actually short-circuit.
+  const askDeleteLocalExport = useCallback((id: string) => setConfirmDeleteExportKey(`local:${id}`), []);
+
   const renderLocalRow = (exp: LocalExport) => (
     <LocalExportRow
       key={exp.id}
       exp={exp}
       onDownload={handleDownloadLocal}
-      onAskDelete={(id) => setConfirmDeleteExportKey(`local:${id}`)}
+      onAskDelete={askDeleteLocalExport}
     />
   );
 
@@ -677,6 +794,34 @@ export function RecordingsPanel({
   // The dashboard (Studio) renders these inside the boxed two-column layout;
   // the flat mode (Library tabs) renders them full-width in card grids, so
   // recordings and exports use the same arrangement as every other asset type.
+
+  // Dismissible error banner: failures render ABOVE the rows instead of
+  // replacing them, so a transient delete/preview/download error can never
+  // hide the list itself.
+  const activeCloudErrors = (['load', 'delete', 'preview', 'download'] as const)
+    .map((key) => ({ key, message: cloudErrors[key] }))
+    .filter((e): e is { key: CloudErrorKey; message: string } => Boolean(e.message));
+
+  const errorBanner = (errors: Array<{ key: string; message: string }>, onDismiss: (key: string) => void) =>
+    errors.length > 0 ? (
+      <div role="alert" className="flex flex-col gap-1 rounded-lg border border-recording/30 bg-recording/10 p-2.5 text-[12px] text-recording">
+        {errors.map(({ key, message }) => (
+          <div key={key} className="flex items-center justify-between gap-2">
+            <span>{message}</span>
+            <button
+              type="button"
+              aria-label={`Dismiss ${key} error`}
+              onClick={() => onDismiss(key)}
+              className="shrink-0 rounded px-1 text-recording/70 hover:text-recording"
+            >
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
+    ) : null;
+
+  const cloudErrorBanner = errorBanner(activeCloudErrors, (key) => setCloudError(key as CloudErrorKey, ''));
 
   // Recordings sit in the same responsive grid as media assets in the flat
   // layout; the dashboard keeps its stacked list inside its box.
@@ -707,24 +852,29 @@ export function RecordingsPanel({
         </div>
       ))}
     </div>
-  ) : recordings.length === 0 ? (
-    <SectionEmptyState
-      title="No recordings yet"
-      description="Your next recording will appear here for 24 hours. Start from New Video when you are ready."
-    />
   ) : (
-    <div className={recordingsGridClass}>
-      {recordings.map((recording) => (
-        <RecordingCard
-          key={recording.id}
-          recording={recording}
-          onPreview={setPreviewRecording}
-          onExport={onExportRecording}
-          onDeleteRequest={setConfirmDeleteId}
-          onRename={handleRename}
+    <>
+      {errorBanner(deleteError ? [{ key: 'delete', message: deleteError }] : [], () => setDeleteError(''))}
+      {recordings.length === 0 ? (
+        <SectionEmptyState
+          title="No recordings yet"
+          description="Your next recording will appear here for 24 hours. Start from New Video when you are ready."
         />
-      ))}
-    </div>
+      ) : (
+        <div className={recordingsGridClass}>
+          {recordings.map((recording) => (
+            <RecordingCard
+              key={recording.id}
+              recording={recording}
+              onPreview={setPreviewRecording}
+              onExport={onExportRecording}
+              onDeleteRequest={setConfirmDeleteId}
+              onRename={handleRename}
+            />
+          ))}
+        </div>
+      )}
+    </>
   );
 
   const cloudRows = cloudExports.map((exp) => (
@@ -741,6 +891,7 @@ export function RecordingsPanel({
 
   const exportsBody = isAuthenticated && canUseCloudLibrary ? (
     <>
+      {cloudErrorBanner}
       {cloudLoading ? (
         <div className={exportRowsClass} role="status" aria-label="Loading cloud exports">
           {[1, 2].map((i) => (
@@ -755,8 +906,6 @@ export function RecordingsPanel({
             </div>
           ))}
         </div>
-      ) : cloudError ? (
-        <p className="text-[12px] text-recording" role="alert">{cloudError}</p>
       ) : cloudExports.length === 0 ? (
         <SectionEmptyState title="No cloud exports yet." description="Export a recording and your finished video will appear here." />
       ) : (
@@ -765,12 +914,21 @@ export function RecordingsPanel({
       {localRows.length > 0 && <div className={exportRowsClass}>{localRows}</div>}
     </>
   ) : localExports.length === 0 ? (
-    <SectionEmptyState
-      title="No saved exports yet"
-      description="Export a recording and your finished video will appear here for download."
-    />
+    <>
+      {/* Local deletion failures report through the same keyed state as cloud
+          deletions, so the banner must render here too — the local-only
+          (Free/guest) view is where those deletions actually happen. */}
+      {cloudErrorBanner}
+      <SectionEmptyState
+        title="No saved exports yet"
+        description="Export a recording and your finished video will appear here for download."
+      />
+    </>
   ) : (
-    <div className={exportRowsClass}>{localRows}</div>
+    <>
+      {cloudErrorBanner}
+      <div className={exportRowsClass}>{localRows}</div>
+    </>
   );
 
   // Centered preview modals (recordings + cloud exports) and the two confirm

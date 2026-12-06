@@ -70,3 +70,40 @@ export function useDismiss<T extends HTMLElement>(open: boolean, onClose: () => 
   }, [open, onClose]);
   return ref;
 }
+
+/** Visual media (video or image) — the filter CanvasAddMenu and
+ *  EmptyFramePanel both apply to project media. */
+export function isVisualMedia(m: { type: string }): boolean {
+  return m.type === 'video' || m.type === 'image';
+}
+
+/**
+ * Hidden file input with an uploading-aware label — the shared upload control
+ * used by the canvas add menu and the empty-frame panel. `accept` is caller-
+ * supplied on purpose: an empty video frame accepts video/image only, while
+ * the general add menu also accepts audio.
+ */
+export function MediaUploadInput({ accept, uploading, onFile, ariaLabel, className = '' }: {
+  accept: string;
+  uploading: boolean;
+  onFile: (file: File) => void;
+  ariaLabel: string;
+  /** Label styling — layout differs per surface. */
+  className?: string;
+}) {
+  return (
+    <label
+      className={`cursor-pointer focus-within:outline-none focus-within:ring-2 focus-within:ring-accent/50 ${uploading ? 'opacity-50 pointer-events-none' : ''} ${className}`}
+    >
+      {uploading ? 'Uploading…' : 'Upload media'}
+      <input
+        type="file"
+        accept={accept}
+        aria-label={ariaLabel}
+        className="sr-only"
+        disabled={uploading}
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ''; }}
+      />
+    </label>
+  );
+}

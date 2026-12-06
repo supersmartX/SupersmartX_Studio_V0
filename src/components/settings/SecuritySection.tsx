@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /**
  * Security section. There is no in-app password-change API — password changes
@@ -13,9 +13,21 @@ export function SecuritySection({ email, disabled }: { email: string | null | un
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Re-entrancy guard (two clicks inside one tick bypass `disabled`) plus an
+  // unmount guard for the post-await state writes.
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  // Set true in the effect body, not only cleared in cleanup: Strict Mode's
+  // dev double-invoke would otherwise leave the ref false after the first
+  // cleanup and permanently disable the post-await guards below.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const requestResetEmail = async () => {
-    if (!email) return;
+    if (!email || inFlightRef.current) return;
+    inFlightRef.current = true;
     setSending(true);
     setError(null);
     try {
@@ -26,11 +38,12 @@ export function SecuritySection({ email, disabled }: { email: string | null | un
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || 'Failed to send reset email');
-      setSent(true);
+      if (mountedRef.current) setSent(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to send reset email');
+      if (mountedRef.current) setError(err instanceof Error ? err.message : 'Failed to send reset email');
     } finally {
-      setSending(false);
+      inFlightRef.current = false;
+      if (mountedRef.current) setSending(false);
     }
   };
 

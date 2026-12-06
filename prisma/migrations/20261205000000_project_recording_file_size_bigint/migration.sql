@@ -1,0 +1,11 @@
+-- AlterTable: recording masters can exceed the 2^31-byte Int ceiling (500 MB
+-- uploads and long screen recordings both fit, but the column must not be the
+-- limit).
+--
+-- OPERATIONAL WARNING: unlike a metadata-only change, ALTER COLUMN ... TYPE
+-- BIGINT forces PostgreSQL to REWRITE the entire "project_recordings" table
+-- (with an ACCESS EXCLUSIVE lock held for the duration). On a large table this
+-- can take significant time and blocks all reads and writes while it runs.
+-- Schedule the deployment for a maintenance window, check the table size
+-- beforehand, and be prepared for a longer-than-usual migration step.
+ALTER TABLE "project_recordings" ALTER COLUMN "file_size_bytes" TYPE BIGINT;

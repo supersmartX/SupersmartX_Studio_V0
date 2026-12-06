@@ -1,49 +1,65 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { humanBytes, summarizeEntitlements, type UsageEntitlements } from '@/lib/format';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { humanBytes, summarizeEntitlements } from '@/lib/format';
+import type { UserStatsSnapshot } from '@/hooks/useAccountBilling';
 
 /**
  * Usage card for Settings → Subscription & billing, reading the same
- * `/api/user/stats` endpoint that powers plan status elsewhere. Fetched here
- * rather than threaded through `useAccountBilling`, whose shape is consumed by
- * the Header user menu — extending it would risk that consumer for no gain.
+ * `/api/user/stats` endpoint that powers plan status elsewhere. When a
+ * `stats` prop is threaded in from `useAccountBilling` (which has already
+ * fetched the same endpoint), no second request is made; standalone usage
+ * (no billing context) keeps its own fetch.
  *
  * Loading and error states are explicit; nothing is shown as "0" before the
  * server has answered.
  */
 
-interface UserStatsResponse {
-  plan: string;
-  uploads: { used: number; limit: number | null };
-  downloads: { used: number; limit: number | null };
-  storage: { usedBytes: number; limitMB: number | null };
-  entitlements: UsageEntitlements;
+export function isUserStatsResponse(value: unknown): value is UserStatsSnapshot {
+  if (typeof value !== 'object' || value === null) return false;
+  const s = value as Partial<UserStatsSnapshot>;
+  return typeof s.plan === 'string' && typeof s.storage?.usedBytes === 'number';
 }
 
-export function UsageCard() {
-  const [stats, setStats] = useState<UserStatsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+export function UsageCard({ stats: sharedStats }: { stats?: UserStatsSnapshot | null } = {}) {
+  const [stats, setStats] = useState<UserStatsSnapshot | null>(sharedStats ?? null);
+  const [loading, setLoading] = useState(!sharedStats);
   const [error, setError] = useState<string | null>(null);
 
+  const loadSeqRef = useRef(0);
+
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await fetch('/api/user/stats', { cache: 'no-store' });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || 'Failed to load usage');
-      setStats(body as UserStatsResponse);
+      if (loadSeqRef.current !== seq) return;
+      if (!isUserStatsResponse(body)) throw new Error('Unexpected usage response');
+      setStats(body);
     } catch (err) {
+      if (loadSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : 'Failed to load usage');
     } finally {
-      setLoading(false);
+      if (loadSeqRef.current === seq) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    if (sharedStats) {
+      // Invalidate any local request still in flight: without this bump its
+      // completion would overwrite the shared snapshot (or set its error
+      // state) even though the parent now owns the data.
+      loadSeqRef.current += 1;
+      setStats(sharedStats);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     void load();
-  }, [load]);
+  }, [load, sharedStats]);
 
   const planLabel = stats?.plan ? stats.plan.charAt(0).toUpperCase() + stats.plan.slice(1) : null;
   const entitlementLines = summarizeEntitlements(stats?.entitlements);

@@ -6,6 +6,7 @@ import { getEntitlements, isPlanActive } from '@/lib/entitlements';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import { createMediaAsset, getMediaAssetIdByR2Key, inferMediaAssetType, isMediaAssetType } from '@/lib/media-assets';
 import { deleteFile, headObject } from '@/lib/r2';
+import { pinnedContentTypeForKey } from '@/lib/media-asset-content-types';
 import type { PlanType } from '@/types/db';
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -57,6 +58,20 @@ export async function POST(request: NextRequest) {
     const head = await headObject(r2Key);
     if (!head) {
       return NextResponse.json({ error: 'Uploaded file not found in storage' }, { status: 400 });
+    }
+
+    // MIME enforcement (the presigned PUT does NOT sign the content type, so
+    // this is the check that actually pins it): the object's stored content
+    // type must equal the type pinned for its key's extension. Uploads that
+    // PUT the returned `contentType` succeed; anything else — including a
+    // missing Content-Type — is rejected and its object removed, so a
+    // mismatched upload can never be registered nor linger uncounted.
+    const pinnedType = pinnedContentTypeForKey(r2Key);
+    if (pinnedType && head.contentType !== pinnedType) {
+      try { await deleteFile(r2Key); } catch { /* best effort */ }
+      return NextResponse.json({
+        error: 'Uploaded file content type does not match the requested media type',
+      }, { status: 400 });
     }
 
     // Server-authoritative size: what R2 actually holds, not what the client

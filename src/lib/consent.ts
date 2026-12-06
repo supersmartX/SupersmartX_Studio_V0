@@ -80,10 +80,12 @@ export function writeConsent(choices: Partial<Record<ConsentCategory, boolean>>)
     version: CONSENT_VERSION,
   };
   if (isBrowser()) {
+    // Storage failure must not swallow the event: subscribers (e.g. Settings)
+    // should always hear about the new state, even in private mode.
     try {
       localStorage.setItem(CONSENT_STORAGE_KEY, JSON.stringify(state));
-      window.dispatchEvent(new CustomEvent(CONSENT_CHANGED_EVENT, { detail: state }));
     } catch { /* storage unavailable (private mode): session-only consent */ }
+    window.dispatchEvent(new CustomEvent(CONSENT_CHANGED_EVENT, { detail: state }));
   }
   return state;
 }

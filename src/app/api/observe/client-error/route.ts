@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { logger, getRequestId } from '@/lib/observe/logger';
 import { readBoundedBody } from '@/lib/request-body';
-import { rateLimitDistributed } from '@/lib/rate-limit';
+import { rateLimitDistributed, rateLimitKeyForRequest } from '@/lib/rate-limit';
 
 const ALLOWED_KINDS = new Set(['recording_failed', 'video_playback_failed', 'export_encoder_failed', 'export_failed']);
 const MAX_BODY_BYTES = 8 * 1024;
@@ -10,8 +10,7 @@ export async function POST(request: NextRequest) {
   try {
     // Match the login and password-reset routes: the trusted ingress appends
     // the connecting peer to the end of X-Forwarded-For.
-    const ip = request.headers.get('x-forwarded-for')?.split(',').pop()?.trim() || 'unknown';
-    const rl = await rateLimitDistributed(`client-error:${ip}`, 30, 60_000);
+    const rl = await rateLimitDistributed(rateLimitKeyForRequest(request, 'client-error'), 30, 60_000, 'closed');
     if (!rl.allowed) {
       return NextResponse.json({ error: 'Too many requests' }, { status: 429, headers: { 'Retry-After': String(Math.ceil(rl.retryAfterMs / 1000)) } });
     }

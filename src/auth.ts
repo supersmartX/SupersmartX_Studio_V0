@@ -15,16 +15,12 @@ import { reconcileSessionVersion } from './lib/session-version';
 import { logger, hashUserId } from './lib/observe/logger';
 import { isPlanActive } from './lib/entitlements';
 import { validatePassword } from './lib/validation';
+import { rateLimitDistributed, rateLimitKeyForRequest } from './lib/rate-limit';
 
-const authSecretMissing = !process.env.AUTH_SECRET && !process.env.NEXTAUTH_SECRET;
-const isVercelPreview = process.env.VERCEL_ENV === 'preview';
-
-// Preview deployments may still render the local, guest editor while the
-// hosting environment is being configured. Authenticated operations remain
-// unavailable until the provider supplies a real secret.
-if (authSecretMissing && process.env.NODE_ENV === 'production' && !isVercelPreview && process.env.NEXT_PHASE !== 'phase-production-build') {
-  throw new Error('[AUTH] NEXTAUTH_SECRET is not set. Auth will not work until it is configured in your hosting provider.');
-}
+// Secret startup validation lives ONLY in auth.config.ts (imported below) —
+// one authority, no drift. Preview deployments may still render the local,
+// guest editor while the hosting environment is being configured; that
+// exemption is owned there too.
 
 let migrationDone = false;
 
@@ -65,7 +61,7 @@ providers.push(
       name: { label: 'Name', type: 'text' },
       mode: { label: 'Mode', type: 'text' },
     },
-    async authorize(credentials) {
+    async authorize(credentials, request) {
       if (!credentials?.email) return null;
       const email = credentials.email as string;
       const password = credentials.password as string | undefined;
@@ -73,6 +69,22 @@ providers.push(
       const mode = credentials.mode as string | undefined;
 
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+
+      // Per-IP login spray limiter (distributed bucket, fail-open). Applied
+      // only when the deployment declares trusted proxy headers — otherwise
+      // every caller shares one spoofable/unknown key, and a shared bucket
+      // this strict would lock out an entire site, not an attacker.
+      //
+      // Distinct scope from the [...nextauth] route wrapper's 'login' bucket:
+      // every credentials POST passes through BOTH limiters, and a shared key
+      // with different windows would double-count each attempt against one
+      // counter (halving the route's 10-per-15min budget).
+      if (process.env.TRUST_PROXY_HEADERS === '1' && request) {
+        try {
+          const rl = await rateLimitDistributed(rateLimitKeyForRequest(request as Request, 'login-authorize'), 20, 5 * 60 * 1000);
+          if (!rl.allowed) return null;
+        } catch {}
+      }
 
       await ensureMigration();
 
@@ -164,7 +176,16 @@ const fullAuthConfig = {
             }
           }
         }
-        if (token.email) {
+        // Session revalidation throttle: without it, the DB lookups below run
+        // on every authenticated request. Once a token has been verified, a
+        // short grace window keeps session-version/orphan retirement prompt
+        // (worst case one window) while removing the per-request DB round-trip.
+        // Tokens without the claim — fresh logins and everything minted before
+        // this throttle — always verify immediately.
+        const nowSec = Math.floor(Date.now() / 1000);
+        const lastVerifiedAt = typeof token.lastVerifiedAt === 'number' ? token.lastVerifiedAt : 0;
+        const SESSION_REVALIDATION_INTERVAL_SEC = 5 * 60;
+        if (token.email && nowSec - lastVerifiedAt >= SESSION_REVALIDATION_INTERVAL_SEC) {
           await ensureMigration();
           const fullUser = await resolveSessionUser(token.id as string | undefined, token.email as string);
           if (!fullUser) {
@@ -218,6 +239,7 @@ const fullAuthConfig = {
             return null; // Token rejected — forces re-login
           }
           token.sessionVersion = sessionVersion;
+          token.lastVerifiedAt = nowSec;
         }
         // Sliding window: extend token expiry if more than 7 days remain
         if (token.exp && typeof token.exp === 'number') {

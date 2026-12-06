@@ -13,13 +13,43 @@ interface MediaThumbnailProps {
 /**
  * Real preview for a media asset card.
  *
- * The list endpoint (`GET /api/media-assets`) does not return signed URLs, so a
- * signed URL is fetched per card from `GET /api/media-assets/[id]` on mount.
- * Video/generative assets render a `<video preload="metadata">` frame (with a
- * `#t=0.1` fragment so browsers paint the first frame), images render an
- * `<img loading="lazy">`, audio keeps the icon. Any failure falls back to the
- * static type icon.
+ * The list endpoint (`GET /api/media-assets`) does not return signed URLs, so
+ * each card needs one from `GET /api/media-assets/[id]`. A module-level cache
+ * with in-flight dedup keeps a library grid from firing N identical
+ * authenticated requests (and grid re-renders from re-fetching): one request
+ * per asset per TTL, shared across every card showing it. The TTL stays under
+ * the server's signed-URL lifetime. Revisit for a batch endpoint.
  */
+const CACHE_TTL_MS = 4 * 60 * 1000;
+const urlCache = new Map<string, { url: string | null; expiresAt: number }>();
+const inflight = new Map<string, Promise<string | null>>();
+
+function getSignedUrl(assetId: string): Promise<string | null> {
+  const hit = urlCache.get(assetId);
+  if (hit && hit.expiresAt > Date.now()) return Promise.resolve(hit.url);
+  const pending = inflight.get(assetId);
+  if (pending) return pending;
+  const p = (async () => {
+    try {
+      const res = await fetch(`/api/media-assets/${assetId}`, { cache: 'no-store' });
+      const body = await res.json().catch(() => ({}));
+      const url = res.ok ? ((body.asset?.signedUrl as string | undefined | null) ?? null) : null;
+      // Cache only successful resolutions. A null (network error, non-OK
+      // response, temporarily unsignable object) must stay uncached so a later
+      // request retries instead of being pinned to the failure for the TTL.
+      if (url) urlCache.set(assetId, { url, expiresAt: Date.now() + CACHE_TTL_MS });
+      else urlCache.delete(assetId);
+      return url;
+    } catch {
+      return null;
+    } finally {
+      inflight.delete(assetId);
+    }
+  })();
+  inflight.set(assetId, p);
+  return p;
+}
+
 export function MediaThumbnail({ assetId, type, name }: MediaThumbnailProps) {
   const [signedUrl, setSignedUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -31,18 +61,11 @@ export function MediaThumbnail({ assetId, type, name }: MediaThumbnailProps) {
     let cancelled = false;
     setSignedUrl(null);
     setFailed(false);
-    (async () => {
-      try {
-        const res = await fetch(`/api/media-assets/${assetId}`, { cache: 'no-store' });
-        const body = await res.json().catch(() => ({}));
-        const url = res.ok ? (body.asset?.signedUrl as string | undefined | null) : null;
-        if (cancelled) return;
-        if (url) setSignedUrl(url);
-        else setFailed(true);
-      } catch {
-        if (!cancelled) setFailed(true);
-      }
-    })();
+    getSignedUrl(assetId).then((url) => {
+      if (cancelled) return;
+      if (url) setSignedUrl(url);
+      else setFailed(true);
+    });
     return () => { cancelled = true; };
   }, [assetId, wantsPreview]);
 

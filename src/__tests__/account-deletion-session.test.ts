@@ -7,6 +7,17 @@ vi.mock('@/lib/r2', () => ({
   deleteRecording: vi.fn(async () => undefined),
 }));
 
+// The route now carries a step-up password gate for password-backed accounts.
+// This suite tests session retirement, not credential verification, so the
+// bcrypt check is stubbed to accept and the requests carry the credential.
+vi.mock('@/lib/user-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/user-store')>();
+  return {
+    ...actual,
+    verifyPassword: vi.fn(async () => true),
+  };
+});
+
 // Fault-injection seam for the data layer. The real functions are the default
 // (so every other case exercises them); the flag lets one test make the
 // tombstone write fail so the route's fail-closed path is exercised. The retired
@@ -54,7 +65,13 @@ function cleanTestData() {
 const EMAIL = 'reclaim@example.com';
 
 function deleteRequest() {
-  return new NextRequest('http://localhost/api/user/delete', { method: 'DELETE' });
+  // Password-backed accounts must re-present the credential at the route
+  // (step-up auth); verifyPassword is stubbed to accept it above.
+  return new NextRequest('http://localhost/api/user/delete', {
+    method: 'DELETE',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'correct horse battery staple' }),
+  });
 }
 
 async function userExists(id: string): Promise<boolean> {

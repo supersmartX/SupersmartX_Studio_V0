@@ -10,6 +10,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ArrowRightIcon, CameraIcon, ProjectsIcon } from '@/components/icons';
 import { getAllRecordings, type StoredRecording } from '@/lib/recording-store';
 import { VideoEditor } from '@/components/editor/VideoEditor';
+import { validateUploadFile } from '@/lib/upload-validation';
 
 type ProjectStatus = 'draft' | 'active' | 'archived';
 type ProjectRecordingRef = {
@@ -206,6 +207,8 @@ export default function ProjectDetailPage() {
 
   const uploadAndAttachMedia = async (file: File) => {
     if (!project) return;
+    const validationError = validateUploadFile(file);
+    if (validationError) { setError(validationError); return; }
     setUploadingMedia(true); setError(null);
     try {
       const presign = await api<{ r2Key: string; uploadUrl: string; contentType: string }>('/api/media-assets/presign', {
@@ -222,8 +225,13 @@ export default function ProjectDetailPage() {
         const url = URL.createObjectURL(file);
         try {
           const meta = await new Promise<{ duration: number; width: number; height: number }>((resolve) => {
-            media.onloadedmetadata = () => resolve({ duration: media.duration, width: (media as HTMLVideoElement).videoWidth || 0, height: (media as HTMLVideoElement).videoHeight || 0 });
-            media.onerror = () => resolve({ duration: 0, width: 0, height: 0 });
+            // Timeout: a corrupt file may fire neither event; degrade to the
+            // same zeros the onerror path produces instead of hanging the
+            // upload spinner forever.
+            const timer = setTimeout(() => resolve({ duration: 0, width: 0, height: 0 }), 8000);
+            const finish = (v: { duration: number; width: number; height: number }) => { clearTimeout(timer); resolve(v); };
+            media.onloadedmetadata = () => finish({ duration: media.duration, width: (media as HTMLVideoElement).videoWidth || 0, height: (media as HTMLVideoElement).videoHeight || 0 });
+            media.onerror = () => finish({ duration: 0, width: 0, height: 0 });
             media.src = url;
           });
           durationSeconds = Number.isFinite(meta.duration) ? meta.duration : null;
@@ -233,9 +241,11 @@ export default function ProjectDetailPage() {
         const url = URL.createObjectURL(file);
         try {
           const dims = await new Promise<{ width: number; height: number }>((resolve) => {
+            const timer = setTimeout(() => resolve({ width: 0, height: 0 }), 8000);
+            const finish = (v: { width: number; height: number }) => { clearTimeout(timer); resolve(v); };
             const img = new Image();
-            img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
-            img.onerror = () => resolve({ width: 0, height: 0 });
+            img.onload = () => finish({ width: img.naturalWidth, height: img.naturalHeight });
+            img.onerror = () => finish({ width: 0, height: 0 });
             img.src = url;
           });
           width = dims.width || null; height = dims.height || null;
@@ -484,7 +494,7 @@ export default function ProjectDetailPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <input id="project-media-upload" type="file" className="hidden"
-                      accept="video/*,image/*,audio/*,.mp4,.webm,.mov,.mkv,.jpg,.jpeg,.png,.gif,.webp,.svg,.avif,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+                      accept="video/*,image/*,audio/*,.mp4,.webm,.mov,.mkv,.jpg,.jpeg,.png,.gif,.webp,.avif,.mp3,.wav,.ogg,.m4a,.aac,.flac"
                       onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) await uploadAndAttachMedia(f); }} />
                     <button type="button" onClick={() => { setShowAttachMedia(v => !v); if (!showAttachMedia) void loadLibraryAssets(); }} className="rounded-md border border-border-default px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary hover:border-border-strong transition-colors">Attach from library</button>
                     <label htmlFor="project-media-upload" className={`rounded-md px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${uploadingMedia ? 'bg-accent/40 text-white/70' : 'bg-accent text-white hover:bg-accent-hover'}`}>{uploadingMedia ? 'Uploading…' : 'Upload & attach'}</label>

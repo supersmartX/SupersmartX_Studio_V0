@@ -33,10 +33,24 @@ interface PoolEntry {
   el: HTMLVideoElement | HTMLImageElement;
   failed: boolean;
   ready: boolean;
+  /** Signed URL the element was created with — lets the sync effect detect a
+   *  re-signed/expired URL and rebuild the element instead of keeping a dead
+   *  one forever. */
+  srcUrl?: string;
 }
 
-interface ActiveBox {
-  trackId: string;
+// Selection chrome sizes — ONE source of truth shared by the draw pass and
+// pointer hit-testing, so the grab area can never drift from the visible
+// chrome (they were independently hardcoded and had drifted ~2× apart).
+const resizeHandleSize = (w: number) => Math.max(10, w * 0.016);
+const rotateKnobRadius = (w: number) => Math.max(7, w * 0.011);
+// Text/caption overlay corner squares (drawElementSelection) and their hit test.
+const textCornerHandle = (w: number) => Math.max(8, w * 0.012);
+// Hit targets add a small tolerance beyond the drawn chrome — pointers are
+// less precise than eyes.
+const HIT_TOLERANCE_PX = 6;
+
+interface ActiveBox {  trackId: string;
   clipId: string;
   clipLabel: string;
   boxX: number;
@@ -136,7 +150,7 @@ function drawElementSelection(ctx: CanvasRenderingContext2D, b: OverlayBounds, w
   ctx.strokeRect(b.x, b.y, b.width, b.height);
   ctx.setLineDash([]);
   ctx.fillStyle = 'rgba(192,133,82,0.95)';
-  const size = Math.max(8, w * 0.012);
+  const size = textCornerHandle(w);
   for (const [hx, hy] of [
     [b.x, b.y],
     [b.x + b.width, b.y],
@@ -199,7 +213,14 @@ export function PreviewCompositor({
   const drawRef = useRef<() => void>(() => {});
   const lastMediaNudgeRef = useRef(0);
   const [mediaRevision, setMediaRevision] = useState(0);
-  const invalidateMedia = useCallback(() => setMediaRevision((revision) => revision + 1), []);
+  // A repaint request from a media element only matters while the compositor
+  // is mounted. The unmount sweep detaches elements (removeAttribute + load),
+  // which fires their `error` listeners — without this guard that would set
+  // state on an unmounted component.
+  const invalidateMedia = useCallback(() => {
+    if (!poolHostRef.current?.isConnected) return;
+    setMediaRevision((revision) => revision + 1);
+  }, []);
 
   const dims = useMemo(() => {
     const parts = timeline.aspectRatio.split(':');
@@ -243,13 +264,36 @@ export function PreviewCompositor({
       }
     }
     for (const id of needed) {
-      if (pool.has(id)) continue;
       const asset = mediaById.get(id);
+      const existing = pool.get(id);
+      // A failed placeholder must be retried once a signed URL appears, and a
+      // re-signed URL must reach the element — without this, one bad load
+      // (or an expired signature) left the media broken until it left the
+      // needed set entirely.
+      const stale = !existing
+        || (existing.failed && !!asset?.signedUrl && existing.srcUrl !== asset.signedUrl)
+        || (existing.srcUrl !== undefined && !!asset?.signedUrl && existing.srcUrl !== asset.signedUrl);
+      if (!stale) continue;
+      if (existing) {
+        pool.delete(id);
+        if (existing.kind === 'video') {
+          const v = existing.el as HTMLVideoElement | null;
+          // Cleanup only — execution must fall through to the recreation code
+          // below: a placeholder entry (null element) for media that now has a
+          // fresh signed URL still needs its new element created.
+          if (v) {
+            try { v.pause(); } catch { /* ignore */ }
+            v.removeAttribute('src');
+            try { v.load(); } catch { /* ignore */ }
+            v.remove();
+          }
+        }
+      }
       if (!asset?.signedUrl) { pool.set(id, { kind: 'video', el: null as unknown as HTMLVideoElement, failed: true, ready: false }); continue; }
       if (asset.type === 'image') {
         const img = new Image();
         img.crossOrigin = 'anonymous';
-        const entry: PoolEntry = { kind: 'image', el: img, failed: false, ready: false };
+        const entry: PoolEntry = { kind: 'image', el: img, failed: false, ready: false, srcUrl: asset.signedUrl };
         img.onload = () => { entry.ready = true; invalidateMedia(); };
         img.onerror = () => { entry.failed = true; invalidateMedia(); };
         img.src = asset.signedUrl;
@@ -261,7 +305,7 @@ export function PreviewCompositor({
         v.muted = false;
         v.playsInline = true;
         v.setAttribute('data-preview-pool', id);
-        const entry: PoolEntry = { kind: 'video', el: v, failed: false, ready: false };
+        const entry: PoolEntry = { kind: 'video', el: v, failed: false, ready: false, srcUrl: asset.signedUrl };
         v.addEventListener('loadeddata', () => { entry.ready = true; invalidateMedia(); }, { once: true });
         v.addEventListener('pause', invalidateMedia);
         v.addEventListener('seeked', invalidateMedia);
@@ -291,12 +335,13 @@ export function PreviewCompositor({
     };
   }, []);
 
-  // Paint on state changes, and keep drawing only while playback advances.
-  useEffect(() => {
-    let raf = 0;
-    const draw = () => {
-      if (latest.current.playing) raf = requestAnimationFrame(draw);
-      const canvas = canvasRef.current;
+  // The draw closure reads all high-frequency state through the `latest` ref,
+  // so it is stable: rebuilt only when framingEnabled changes (the one prop it
+  // genuinely closes over). The effects below decide WHEN it runs — a
+  // self-rescheduling rAF loop while playing, a single repaint for paused
+  // data changes — instead of being torn down and rescheduled every frame.
+  const draw = useCallback(() => {
+    const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
@@ -335,6 +380,10 @@ export function PreviewCompositor({
 
       // Tracks bottom-first
       const tracks = [...tl.tracks].sort((a, b) => a.order - b.order);
+      // Assets actually drawn this pass. Anything else in the pool was either
+      // hidden, scrolled past, or replaced since the last frame — its video
+      // element must be paused or its audio keeps playing off-screen.
+      const drawnAssets = new Set<string>();
       for (const track of tracks) {
         if (track.kind === 'audio') continue;
         const clip = getClipAt(track.clips, timeMs);
@@ -376,6 +425,7 @@ export function PreviewCompositor({
           continue;
         }
 
+        drawnAssets.add(clip.mediaAssetId);
         const clipLocalMs = timeMs - clip.startMs;
         const sourceSec = (clip.trimInMs + clipLocalMs * Math.max(0.1, clip.speed || 1)) / 1000;
 
@@ -446,12 +496,12 @@ export function PreviewCompositor({
           ctx.strokeStyle = 'rgba(192,133,82,0.95)';
           ctx.lineWidth = Math.max(2, w * 0.003);
           ctx.strokeRect(r.boxX, r.boxY, r.boxW, r.boxH);
-          const hs = Math.max(10, w * 0.016);
+          const hs = resizeHandleSize(w);
           ctx.fillStyle = 'rgba(192,133,82,0.95)';
           ctx.fillRect(r.boxX + r.boxW - hs, r.boxY + r.boxH - hs, hs, hs);
           // Rotation handle: a stem + knob above the top-centre. Hit-testing
           // mirrors this geometry in onCanvasPointerDown.
-          const knob = Math.max(7, w * 0.011);
+          const knob = rotateKnobRadius(w);
           const knobX = r.boxX + r.boxW / 2;
           const knobY = r.boxY - Math.max(18, h * 0.045);
           ctx.beginPath();
@@ -494,6 +544,16 @@ export function PreviewCompositor({
           overlay: isOverlay,
           frameIndex,
         });
+      }
+
+      // Pause pool videos that were not drawn this pass (hidden clips, past
+      // material, or a clip replaced mid-playback). Pausing here — after the
+      // loop, keyed on what was actually drawn — never silences a shared
+      // asset that another visible frame still uses.
+      for (const [id, entry] of pool) {
+        if (entry.kind !== 'video' || drawnAssets.has(id)) continue;
+        const v = entry.el as HTMLVideoElement | null;
+        if (v && !v.paused) { try { v.pause(); } catch { /* ignore */ } }
       }
 
       // EMPTY FRAMES: video tracks without media at the playhead still render
@@ -575,23 +635,31 @@ export function PreviewCompositor({
       }
 
       ctx.restore();
+  }, [framingEnabled, invalidateMedia]);
+  drawRef.current = draw;
+
+  // While playing, the loop owns every frame.
+  useEffect(() => {
+    if (!latest.current.playing) return;
+    let raf = 0;
+    const loop = () => {
+      drawRef.current();
+      raf = requestAnimationFrame(loop);
     };
-    drawRef.current = draw;
-    raf = requestAnimationFrame(draw);
+    raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [
-    framingEnabled,
-    timeline,
-    mediaById,
-    playheadMs,
-    playing,
-    selectedClipId,
-    selectedOverlayId,
-    selectedCaptionId,
-    selectedEmptyTrackId,
-    framingPadding,
-    mediaRevision,
-  ]);
+  }, [playing]);
+
+  // Paused data changes (edits, seeks, selection, media readiness) repaint
+  // once. Per-frame playhead updates no longer rebuild the draw closure.
+  // `framingEnabled` is in the deps because it rebuilds `draw` (the framing
+  // overlay changes the closure): without it, toggling framing left a paused
+  // canvas showing the pre-toggle frame until the next unrelated edit.
+  useEffect(() => {
+    if (latest.current.playing) return;
+    const raf = requestAnimationFrame(() => drawRef.current());
+    return () => cancelAnimationFrame(raf);
+  }, [timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingEnabled, framingPadding, mediaRevision]);
 
   // A canvas resize (e.g. an aspect-ratio change) reallocates the bitmap and
   // wipes it. Repaint synchronously in the same commit so the cleared frame
@@ -615,7 +683,7 @@ export function PreviewCompositor({
     const p = toCanvasPx(e);
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const handle = Math.max(14, canvas.width * 0.022);
+    const handle = (textCornerHandle(canvas.width) + HIT_TOLERANCE_PX) * 1.6;
 
     // 0) Rotation handle of the selected clip (knob above the top-centre).
     //    Checked first so the knob is grabbable even where it overlaps
@@ -623,7 +691,7 @@ export function PreviewCompositor({
     if (selectedClipId) {
       const selBox = boxesRef.current.find((b) => b.clipId === selectedClipId && !b.empty);
       if (selBox) {
-        const knob = Math.max(14, canvas.width * 0.03);
+        const knob = rotateKnobRadius(canvas.width) + HIT_TOLERANCE_PX;
         const knobX = selBox.boxX + selBox.boxW / 2;
         const knobY = selBox.boxY - Math.max(18, canvas.height * 0.045);
         if (Math.hypot(p.x - knobX, p.y - knobY) <= knob) {
@@ -709,7 +777,7 @@ export function PreviewCompositor({
     // 2) Frames and floating layers.
     // Topmost first: boxes were collected in draw order (bottom track first).
     const boxes = [...boxesRef.current].reverse();
-    const handleSize = Math.max(14, canvas.width * 0.022);
+    const handleSize = resizeHandleSize(canvas.width) + HIT_TOLERANCE_PX;
     let hit: { box: ActiveBox; mode: DragMode } | null = null;
     for (const b of boxes) {
       const inside = p.x >= b.boxX && p.x <= b.boxX + b.boxW && p.y >= b.boxY && p.y <= b.boxY + b.boxH;

@@ -22,6 +22,7 @@ import {
 } from '@/components/library/library-filters';
 import type { PlanType } from '@/types/db';
 import { LibraryWorkspaceHeader } from '@/components/library/LibraryWorkspaceHeader';
+import { validateUploadFile } from '@/lib/upload-validation';
 
 /**
  * ONE tab system for the whole Library. Original recordings and saved exports
@@ -141,6 +142,8 @@ export default function LibraryPage() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const validationError = validateUploadFile(file);
+    if (validationError) { setError(validationError); return; }
     setUploading(true);
     setUploadProgress(`Uploading ${file.name}...`);
     setError(null);
@@ -153,9 +156,11 @@ export default function LibraryPage() {
       const presignBody = await presignRes.json().catch(() => ({}));
       if (!presignRes.ok) throw new Error(presignBody.error || 'Failed to prepare upload');
 
+      // The presign route pins the content type; the PUT must match the
+      // signed constraint exactly.
       const putRes = await fetch(presignBody.uploadUrl, {
         method: 'PUT',
-        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        headers: { 'Content-Type': presignBody.contentType || file.type || 'application/octet-stream' },
         body: file,
       });
       if (!putRes.ok) throw new Error('Upload to storage failed');
@@ -170,8 +175,13 @@ export default function LibraryPage() {
         const url = URL.createObjectURL(file);
         try {
           const meta = await new Promise<{ duration: number; width: number; height: number }>((resolve) => {
-            media.onloadedmetadata = () => resolve({ duration: media.duration, width: (media as HTMLVideoElement).videoWidth || 0, height: (media as HTMLVideoElement).videoHeight || 0 });
-            media.onerror = () => resolve({ duration: 0, width: 0, height: 0 });
+            // Timeout: a corrupt file may fire neither event; degrade to the
+            // same zeros the onerror path produces instead of hanging the
+            // upload spinner forever.
+            const timer = setTimeout(() => resolve({ duration: 0, width: 0, height: 0 }), 8000);
+            const finish = (v: { duration: number; width: number; height: number }) => { clearTimeout(timer); resolve(v); };
+            media.onloadedmetadata = () => finish({ duration: media.duration, width: (media as HTMLVideoElement).videoWidth || 0, height: (media as HTMLVideoElement).videoHeight || 0 });
+            media.onerror = () => finish({ duration: 0, width: 0, height: 0 });
             media.src = url;
           });
           durationSeconds = Number.isFinite(meta.duration) ? meta.duration : null;
@@ -184,9 +194,11 @@ export default function LibraryPage() {
         const url = URL.createObjectURL(file);
         try {
           const dims = await new Promise<{ width: number; height: number }>((resolve) => {
+            const timer = setTimeout(() => resolve({ width: 0, height: 0 }), 8000);
+            const finish = (v: { width: number; height: number }) => { clearTimeout(timer); resolve(v); };
             const img = new Image();
-            img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
-            img.onerror = () => resolve({ width: 0, height: 0 });
+            img.onload = () => finish({ width: img.naturalWidth, height: img.naturalHeight });
+            img.onerror = () => finish({ width: 0, height: 0 });
             img.src = url;
           });
           width = dims.width || null;
@@ -306,7 +318,7 @@ export default function LibraryPage() {
                 </label>
               )}
               <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileChange}
-                accept="video/*,image/*,audio/*,.mp4,.webm,.mov,.mkv,.jpg,.jpeg,.png,.gif,.webp,.svg,.avif,.mp3,.wav,.ogg,.m4a,.aac,.flac" />
+                accept="video/*,image/*,audio/*,.mp4,.webm,.mov,.mkv,.jpg,.jpeg,.png,.gif,.webp,.avif,.mp3,.wav,.ogg,.m4a,.aac,.flac" />
               <button
                 type="button"
                 onClick={handleUploadClick}

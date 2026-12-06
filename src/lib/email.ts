@@ -235,14 +235,17 @@ export async function sendPaymentConfirmationEmail(data: PaymentEmailData): Prom
 
     const planName = getPlanDisplayName(data.plan);
 
-    await client.emails.send({
+    const result = await client.emails.send({
       from: FROM_EMAIL,
       to: data.customerEmail,
       subject: `Payment confirmed — ${planName} | SupersmartX Studio`,
       html: buildUserConfirmationHtml(data),
       text: buildUserConfirmationText(data),
     });
-
+    if (result && (result as { error?: unknown }).error) {
+      console.error('Failed to send confirmation email:', (result as { error?: unknown }).error);
+      return false;
+    }
     return true;
   } catch (error) {
     console.error('Failed to send confirmation email:', error instanceof Error ? error.message : 'Unknown error');
@@ -301,14 +304,17 @@ export async function sendAdminNotification(data: PaymentEmailData): Promise<boo
     const price = formatCurrency(data.amount, data.currency);
     const planName = getPlanDisplayName(data.plan);
 
-    await client.emails.send({
+    const result = await client.emails.send({
       from: FROM_EMAIL,
       to: ADMIN_EMAIL,
       subject: `💰 New payment: ${price} — ${planName} | SupersmartX Studio`,
       html: buildAdminNotificationHtml(data),
       text: buildAdminNotificationText(data),
     });
-
+    if (result && (result as { error?: unknown }).error) {
+      console.error('Failed to send admin notification:', (result as { error?: unknown }).error);
+      return false;
+    }
     return true;
   } catch (error) {
     console.error('Failed to send admin notification:', error instanceof Error ? error.message : 'Unknown error');

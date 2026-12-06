@@ -33,7 +33,6 @@ export function InspirationLoader({ onLoad, hasExistingScript = false }: Inspira
       <Select
         label="Need Inspiration?"
         value={pendingKey}
-        defaultValue=""
         onChange={handleChange}
         options={[
           { value: '', label: 'Load a preset script...' },

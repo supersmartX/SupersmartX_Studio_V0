@@ -5,6 +5,8 @@ import { AudioIcon, PauseIcon, PlayIcon, ReplayIcon, SpeakerMutedIcon } from '@/
 import { formatTime } from '@/utils/format';
 import { Tooltip } from '@/components/ui/Tooltip';
 import type { PremiumVisualConfig } from '@/config/composition-presets';
+import { useAutoHideControls } from './useAutoHideControls';
+import { useSeekKeyboard } from './useSeekKeyboard';
 
 interface ReviewPlayerProps {
   videoUrl: string;
@@ -28,6 +30,8 @@ interface ReviewPlayerProps {
    */
   isActive: boolean;
   visualPreset?: PremiumVisualConfig;
+  /** Optional error reporter, matching VideoPlayer's contract. */
+  onError?: (msg: string) => void;
 }
 
 /** How long the transport stays up during playback after the last pointer move. */
@@ -50,30 +54,32 @@ const END_EPSILON_SECONDS = 0.05;
  * keyboard-focused, so it can never strand the creator with either a hidden
  * control or a dimmed frame they cannot clear.
  */
-export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAudio, isActive, visualPreset }: ReviewPlayerProps) {
+export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAudio, isActive, visualPreset, onError }: ReviewPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const barRef = useRef<HTMLDivElement>(null);
   const seekRef = useRef<HTMLDivElement>(null);
-  const hideTimerRef = useRef<ReturnType<typeof setTimeout>>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [wantsPlayback, setWantsPlayback] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [muted, setMuted] = useState(false);
-  const [barPinned, setBarPinned] = useState(true);
-  const [focusWithin, setFocusWithin] = useState(false);
+  const [error, setError] = useState('');
+  // Shared auto-hide transport-bar state (see useAutoHideControls). This
+  // player starts with the bar pinned; VideoPlayer starts it hidden.
+  const {
+    containerRef: barRef,
+    pinned: barPinned,
+    focusWithin,
+    reveal: poke,
+    pin: pinBar,
+    handleFocus,
+    handleBlur,
+  } = useAutoHideControls<HTMLDivElement>({ delayMs: HIDE_DELAY_MS });
 
   // Mirrors read by async play() resolutions: a pause that lands while play()
   // is still pending must win over the promise that started it.
   const wantsRef = useRef(true);
   const activeRef = useRef(isActive);
-
-  const poke = useCallback(() => {
-    setBarPinned(true);
-    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = setTimeout(() => setBarPinned(false), HIDE_DELAY_MS);
-  }, []);
 
   const attemptPlay = useCallback(() => {
     const video = videoRef.current;
@@ -101,22 +107,6 @@ export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAu
       });
   }, []);
 
-  // A new take starts from the top, audible — the contract this surface had
-  // before it gained controls.
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.currentTime = 0;
-    video.muted = false;
-    wantsRef.current = true;
-    setCurrentTime(0);
-    setDuration(0);
-    setIsPlaying(false);
-    setMuted(false);
-    setWantsPlayback(true);
-    setBarPinned(true);
-  }, [videoUrl]);
-
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -128,6 +118,26 @@ export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAu
     }
     attemptPlay();
   }, [videoUrl, isActive, wantsPlayback, attemptPlay]);
+
+  // A new take starts from the top, audible — the contract this surface had
+  // before it gained controls. Declared after the sync effect so that on a
+  // videoUrl change its writes (wantsRef, currentTime, muted) win the
+  // same-commit race instead of being clobbered by the sync effect's stale
+  // pre-reset wantsPlayback read.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.currentTime = 0;
+    video.muted = false;
+    wantsRef.current = true;
+    setCurrentTime(0);
+    setDuration(0);
+    setIsPlaying(false);
+    setMuted(false);
+    setError('');
+    setWantsPlayback(true);
+    pinBar();
+  }, [videoUrl, pinBar]);
 
   // Single writer of the element's mute property, so the button state and
   // playback can never disagree.
@@ -148,14 +158,20 @@ export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAu
     };
     const handlePause = () => {
       setIsPlaying(false);
-      setBarPinned(true);
+      pinBar();
     };
     const handleEnded = () => {
       // No loop: an ended take must stay at its end so the scrub position is
       // real. Play then means "watch it again", handled in togglePlay.
       setIsPlaying(false);
-      setBarPinned(true);
+      pinBar();
       setWantsPlayback(false);
+    };
+    const handleError = () => {
+      const code = video.error?.code;
+      const msg = code === 4 ? 'Video format not supported' : code === 3 ? 'Video decode failed' : 'Failed to load video';
+      setError(msg);
+      onError?.('Video playback failed');
     };
 
     video.addEventListener('loadedmetadata', syncDuration);
@@ -164,6 +180,7 @@ export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAu
     video.addEventListener('play', handlePlay);
     video.addEventListener('pause', handlePause);
     video.addEventListener('ended', handleEnded);
+    video.addEventListener('error', handleError);
 
     return () => {
       video.removeEventListener('loadedmetadata', syncDuration);
@@ -172,14 +189,9 @@ export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAu
       video.removeEventListener('play', handlePlay);
       video.removeEventListener('pause', handlePause);
       video.removeEventListener('ended', handleEnded);
+      video.removeEventListener('error', handleError);
     };
-  }, [videoUrl, poke]);
-
-  useEffect(() => {
-    return () => {
-      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    };
-  }, []);
+  }, [videoUrl, poke, pinBar, onError]);
 
   const total = Number.isFinite(duration) && duration > 0 ? duration : recordedDuration;
   const progress = total > 0 ? Math.min(1, currentTime / total) * 100 : 0;
@@ -253,39 +265,13 @@ export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAu
   );
 
   /** Same keyboard contract as the export player's seek bar: arrows step,
-   *  Shift+Arrow fine-steps, Home/End jump to the ends. Keys stop here so the
-   *  studio's recording shortcuts never see them. */
-  const handleSeekKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>) => {
-      const video = videoRef.current;
-      const limit = playbackLimit();
-      if (!video || limit <= 0) return;
-      const fine = e.shiftKey ? 1 : 5;
-      let next: number | null = null;
-      switch (e.key) {
-        case 'ArrowRight':
-        case 'ArrowUp':
-          next = video.currentTime + fine;
-          break;
-        case 'ArrowLeft':
-        case 'ArrowDown':
-          next = video.currentTime - fine;
-          break;
-        case 'Home':
-          next = 0;
-          break;
-        case 'End':
-          next = limit;
-          break;
-        default:
-          return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      seekTo(next);
-    },
-    [playbackLimit, seekTo],
-  );
+   *  Shift+Arrow fine-steps, Home/End jump to the ends, PageUp/PageDown page.
+   *  Keys stop here so the studio's recording shortcuts never see them. */
+  const handleSeekKeyDown = useSeekKeyboard({
+    limit: playbackLimit(),
+    getCurrentTime: () => videoRef.current?.currentTime ?? 0,
+    seekTo,
+  });
 
   const toggleMute = useCallback(() => setMuted((m) => !m), []);
 
@@ -316,14 +302,17 @@ export function ReviewPlayer({ videoUrl, videoStyle, recordedDuration = 0, hasAu
         playsInline
       />
 
+      {error && (
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/70 p-4 text-center">
+          <p className="text-sm text-recording">{error}</p>
+          <p className="text-xs text-white/60">Playback failed, but your take is safe — try exporting or re-recording.</p>
+        </div>
+      )}
+
       <div
         ref={barRef}
-        onFocus={() => setFocusWithin(true)}
-        onBlur={(e) => {
-          const next = e.relatedTarget as Node | null;
-          if (next && barRef.current?.contains(next)) return;
-          setFocusWithin(false);
-        }}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
         /* Opacity-hidden rather than visibility/display-hidden: the controls
            must remain Tab-reachable, and focus reveals the bar through
            focusWithin. pointer-events-none stops the invisible bar from

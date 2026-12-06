@@ -968,13 +968,15 @@ export function isValidExportJobTransition(fromStatus: ExportJobStatus, toStatus
   // `pending`/`encoding` -> `completed` is intentional: the client encodes
   // locally, so a job may be completed without ever reporting `uploading`
   // (presigned PUT + /api/exports/complete attach the R2 key at the end).
-  // `cancelled` is terminal client-authored state (PATCH route): it has no
-  // outgoing transitions, so a cancelled job can never be resumed or reaped
-  // into another status.
+  // `cancelled` must be writable from every active phase: the PATCH route
+  // authorizes it via the client machine, and if the server machine refused
+  // it the cancellation would silently no-op (200 returned, nothing
+  // persisted). It has no outgoing transitions, so a cancelled job can never
+  // be resumed or reaped into another status.
   const allowed: Record<Exclude<ExportJobStatus, 'completed' | 'failed' | 'cancelled'>, ExportJobStatus[]> = {
-    pending: ['encoding', 'uploading', 'finalizing', 'completed', 'failed'],
-    encoding: ['encoding', 'uploading', 'finalizing', 'completed', 'failed'],
-    uploading: ['uploading', 'finalizing', 'completed', 'failed'],
+    pending: ['encoding', 'uploading', 'finalizing', 'completed', 'failed', 'cancelled'],
+    encoding: ['encoding', 'uploading', 'finalizing', 'completed', 'failed', 'cancelled'],
+    uploading: ['uploading', 'finalizing', 'completed', 'failed', 'cancelled'],
     finalizing: [],
   };
 
@@ -996,41 +998,59 @@ export async function updateExportJobStatus(
   await ensureMigrated();
   const prisma = getPrisma();
 
-  const current = await prisma.exportJob.findFirst({
-    where: userId ? { id: jobId, userId } : { id: jobId },
-    select: { status: true, startedAt: true },
-  });
-  if (!current) return false;
-  const currentStatus = current.status as ExportJobStatus;
+  // Two attempts: the status read and the guarded write are not atomic. A
+  // concurrent transition (e.g. finalization claiming a `pending` job between
+  // the read and the write) makes the first write match zero rows even though
+  // the requested transition is valid from the job's NEW status (a pending
+  // job claimed to `encoding` can still go `encoding -> completed`). One
+  // re-read-and-retry recovers that; a genuine race into a terminal state
+  // fails validation on the second attempt and returns false.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const current = await prisma.exportJob.findFirst({
+      where: userId ? { id: jobId, userId } : { id: jobId },
+      select: { status: true, startedAt: true },
+    });
+    if (!current) return false;
+    const currentStatus = current.status as ExportJobStatus;
 
-  if (status !== currentStatus && !isValidExportJobTransition(currentStatus, status)) {
-    return false;
-  }
+    if (status !== currentStatus && !isValidExportJobTransition(currentStatus, status)) {
+      return false;
+    }
 
-  const data: Prisma.ExportJobUpdateManyMutationInput = { status };
+    const data: Prisma.ExportJobUpdateManyMutationInput = { status };
 
-  if (status === 'encoding' || status === 'uploading') {
-    // COALESCE(started_at, now()): never overwrite an existing start time.
-    if (current.startedAt === null) data.startedAt = new Date();
-  }
-  if (status !== 'finalizing') {
-    data.finalizingAt = null;
-    data.finalizingToken = null;
-  }
-  if (status === 'completed' || status === 'failed' || status === 'cancelled') {
-    data.completedAt = new Date();
-  }
-  if (patch.progress !== undefined) data.progress = patch.progress;
-  if (patch.resultR2Key !== undefined) data.resultR2Key = patch.resultR2Key;
-  if (patch.resultExportId !== undefined) data.resultExportId = patch.resultExportId;
-  if (patch.resultFileSize !== undefined) data.resultFileSize = BigInt(Math.trunc(patch.resultFileSize));
-  if (patch.errorMessage !== undefined) data.errorMessage = patch.errorMessage;
+    if (status === 'encoding' || status === 'uploading') {
+      // COALESCE(started_at, now()): never overwrite an existing start time.
+      if (current.startedAt === null) data.startedAt = new Date();
+    }
+    if (status !== 'finalizing') {
+      data.finalizingAt = null;
+      data.finalizingToken = null;
+    }
+    if (status === 'completed' || status === 'failed' || status === 'cancelled') {
+      data.completedAt = new Date();
+    }
+    if (patch.progress !== undefined) data.progress = patch.progress;
+    if (patch.resultR2Key !== undefined) data.resultR2Key = patch.resultR2Key;
+    if (patch.resultExportId !== undefined) data.resultExportId = patch.resultExportId;
+    if (patch.resultFileSize !== undefined) data.resultFileSize = BigInt(Math.trunc(patch.resultFileSize));
+    if (patch.errorMessage !== undefined) data.errorMessage = patch.errorMessage;
 
-  const result = await prisma.exportJob.updateMany({
-    where: userId ? { id: jobId, userId } : { id: jobId },
-    data,
-  });
-  return result.count > 0;
+    const result = await prisma.exportJob.updateMany({
+      where: {
+        ...(userId ? { id: jobId, userId } : { id: jobId }),
+        // Optimistic concurrency: the state must still be what was validated
+        // above. A concurrent transition to a terminal state (e.g. the
+        // finalization path completing while a stale client PATCH is in
+        // flight) must not be overwritten. `status === currentStatus` patches
+        // (progress writes) still match.
+        status: currentStatus,
+      },
+      data,
+    });
+    if (result.count > 0) return true;
+  }
+  return false;
 }
 
 const EXPORT_FINALIZATION_LEASE_MS = 30 * 60 * 1000;

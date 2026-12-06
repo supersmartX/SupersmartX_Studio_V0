@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { UsageEntitlements } from '@/lib/format';
 
 /**
  * Stored billing facts from `/api/user/stats` (the DB is the authority). An
@@ -10,6 +11,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 export interface AccountBillingStatus {
   planExpiresAt: string | null;
   planActive: boolean;
+}
+
+/** The full `/api/user/stats` body, exposed so consumers on the same page
+ *  (Settings usage card) can reuse this fetch instead of issuing their own. */
+export interface UserStatsSnapshot {
+  plan: string;
+  planExpiresAt: string | null;
+  planActive: boolean;
+  uploads: { used: number; limit: number | null };
+  downloads: { used: number; limit: number | null };
+  storage: { usedBytes: number; limitMB: number | null };
+  entitlements: UsageEntitlements;
 }
 
 export interface PaddleBillingSummary {
@@ -39,6 +52,9 @@ interface UseAccountBillingOptions {
 
 interface UseAccountBillingResult {
   stats: AccountBillingStatus | null;
+  /** Raw `/api/user/stats` body for consumers that need more than the
+   *  derived expiry — lets a same-page usage card skip its own fetch. */
+  rawStats: UserStatsSnapshot | null;
   paddle: PaddleBillingSummary | null;
   cancelRequested: boolean;
   cancelNotice: string | null;
@@ -58,6 +74,7 @@ interface UseAccountBillingResult {
  */
 export function useAccountBilling({ enabled }: UseAccountBillingOptions): UseAccountBillingResult {
   const [stats, setStats] = useState<AccountBillingStatus | null>(null);
+  const [rawStats, setRawStats] = useState<UserStatsSnapshot | null>(null);
   const [paddle, setPaddle] = useState<PaddleBillingSummary | null>(null);
   const [cancelRequested, setCancelRequested] = useState(false);
   const [cancelNotice, setCancelNotice] = useState<string | null>(null);
@@ -69,8 +86,9 @@ export function useAccountBilling({ enabled }: UseAccountBillingOptions): UseAcc
     let cancelled = false;
     fetch('/api/user/stats', { credentials: 'same-origin' })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { planExpiresAt?: string | null; planActive?: boolean } | null) => {
+      .then((data: UserStatsSnapshot | null) => {
         if (cancelled || !data) return;
+        setRawStats(data);
         setStats({
           planExpiresAt: data.planExpiresAt ?? null,
           planActive: Boolean(data.planActive),
@@ -127,7 +145,7 @@ export function useAccountBilling({ enabled }: UseAccountBillingOptions): UseAcc
     }
   }, []);
 
-  return { stats, paddle, cancelRequested, cancelNotice, cancelAtPeriodEnd };
+  return { stats, rawStats, paddle, cancelRequested, cancelNotice, cancelAtPeriodEnd };
 }
 
 // The pure display formatters (humanizeAccountStatus, humanizeTransactionStatus,

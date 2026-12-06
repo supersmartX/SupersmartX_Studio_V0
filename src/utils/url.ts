@@ -1,0 +1,19 @@
+/**
+ * URL safety helper for remote-provided URLs that end up in hrefs or image
+ * sources (avatar URLs from the auth provider, payment-method links from the
+ * billing provider). The risk is scheme injection — `javascript:`,
+ * `data:text/html`, and other executable URIs — so the guard is scheme-based:
+ * only absolute http(s) URLs pass. Hosts are deliberately not restricted:
+ * Paddle and Google own their own domains.
+ */
+
+/** True when `value` is an absolute http(s) URL. */
+export function isSafeHttpUrl(value: string | null | undefined): boolean {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}

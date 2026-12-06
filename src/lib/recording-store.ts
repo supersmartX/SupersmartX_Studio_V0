@@ -121,21 +121,18 @@ export async function renameRecording(id: string, name: string): Promise<void> {
     const request = store.get(id);
 
     return new Promise((resolve, reject) => {
+      // Completion handling sits on the transaction, not inside onsuccess:
+      // the tx completes either way, so a nonexistent id must still resolve
+      // (and close the db) instead of returning a promise that never settles.
       request.onsuccess = () => {
         const record = request.result;
         if (record) {
           record.name = name;
           store.put(record);
         }
-        tx.oncomplete = () => {
-          db.close();
-          resolve();
-        };
       };
-      tx.onerror = () => {
-        db.close();
-        reject(tx.error);
-      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
     });
   } catch (e) {
     console.warn('Failed to rename recording in IndexedDB:', e instanceof Error ? e.message : 'unknown');

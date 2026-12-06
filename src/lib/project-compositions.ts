@@ -443,14 +443,22 @@ export async function upsertProjectComposition(
 
   if (existing) {
     if (existing.userId !== userId) throw new Error('Project not found');
-    if (typeof input.expectedVersion === 'number' && input.expectedVersion !== existing.version) {
+    const versionGuarded = typeof input.expectedVersion === 'number';
+    if (versionGuarded && input.expectedVersion !== existing.version) {
       const err: any = new Error('Composition version conflict');
       err.status = 409;
       err.current = mapRow(existing);
       throw err;
     }
-    const row = await prisma.projectComposition.update({
-      where: { projectId },
+    // Atomic with the check above: guard the write on the version that was
+    // validated. Without this, two concurrent saves that both read version N
+    // both pass the compare and both increment — the second silently stacks
+    // on top of the first instead of answering 409.
+    const updated = await prisma.projectComposition.updateMany({
+      where: {
+        projectId,
+        ...(versionGuarded ? { version: existing.version } : {}),
+      },
       data: {
         name,
         timeline: timeline as any,
@@ -458,22 +466,40 @@ export async function upsertProjectComposition(
         updatedAt: now,
       },
     });
-    return mapRow(row);
+    if (updated.count === 0) {
+      const current = await prisma.projectComposition.findUnique({ where: { projectId } });
+      const err: any = new Error('Composition version conflict');
+      err.status = 409;
+      if (current && current.userId === userId) err.current = mapRow(current);
+      throw err;
+    }
+    const row = await prisma.projectComposition.findUnique({ where: { projectId } });
+    return mapRow(row!);
   }
 
-  const row = await prisma.projectComposition.create({
-    data: {
-      id: randomUUID(),
-      projectId,
-      userId,
-      name,
-      timeline: timeline as any,
-      version: 1,
-      createdAt: now,
-      updatedAt: now,
-    },
-  });
-  return mapRow(row);
+  try {
+    const row = await prisma.projectComposition.create({
+      data: {
+        id: randomUUID(),
+        projectId,
+        userId,
+        name,
+        timeline: timeline as any,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    return mapRow(row);
+  } catch (e) {
+    if ((e as { code?: string }).code === 'P2002') {
+      // Lost the create race — retry once through the update path above,
+      // which re-reads `existing` and re-checks expectedVersion, so a
+      // genuine conflict still answers 409 instead of a raw 500.
+      return upsertProjectComposition(userId, projectId, input);
+    }
+    throw e;
+  }
 }
 
 export async function deleteProjectComposition(userId: string, projectId: string): Promise<boolean> {

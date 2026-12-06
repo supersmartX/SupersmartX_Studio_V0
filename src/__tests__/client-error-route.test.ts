@@ -6,7 +6,11 @@ const mocks = vi.hoisted(() => ({
   loggerWarn: vi.fn(),
 }));
 
-vi.mock('@/lib/rate-limit', () => ({
+// The real rateLimitKeyForRequest stays wired in: the first test asserts the
+// ingress-appended XFF behavior against the genuine key builder (with
+// TRUST_PROXY_HEADERS stubbed on), only the distributed limiter is mocked.
+vi.mock('@/lib/rate-limit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/rate-limit')>()),
   rateLimitDistributed: mocks.rateLimitDistributed,
 }));
 
@@ -20,9 +24,11 @@ import { POST } from '@/app/api/observe/client-error/route';
 describe('client-error route', () => {
   afterEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it('uses the ingress-appended address rather than a caller-supplied prefix', async () => {
+    vi.stubEnv('TRUST_PROXY_HEADERS', '1');
     mocks.rateLimitDistributed.mockResolvedValueOnce({ allowed: true, retryAfterMs: 0 });
     const request = new NextRequest('http://localhost/api/observe/client-error', {
       method: 'POST',
@@ -33,7 +39,7 @@ describe('client-error route', () => {
     const response = await POST(request);
 
     expect(response.status).toBe(200);
-    expect(mocks.rateLimitDistributed).toHaveBeenCalledWith('client-error:192.0.2.10', 30, 60_000);
+    expect(mocks.rateLimitDistributed).toHaveBeenCalledWith('client-error:192.0.2.10', 30, 60_000, 'closed');
   });
 
   it('rejects a request body larger than the telemetry limit', async () => {

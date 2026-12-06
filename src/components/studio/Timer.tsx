@@ -1,5 +1,7 @@
 'use client';
 
+import { formatTime } from '@/utils/format';
+
 interface TimerProps {
   isRunning: boolean;
   /** Paused still needs the frozen time visible — it is a distinct state. */
@@ -20,9 +22,7 @@ interface TimerProps {
 export function Timer({ isRunning, isPaused = false, elapsedSeconds }: TimerProps) {
   if (!isRunning && !isPaused) return null;
 
-  const mins = Math.floor(elapsedSeconds / 60);
-  const secs = elapsedSeconds % 60;
-  const display = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  const display = formatTime(elapsedSeconds);
 
   return (
     <div className="absolute top-2 right-2 sm:top-3 sm:right-3 z-20 lg:hidden">

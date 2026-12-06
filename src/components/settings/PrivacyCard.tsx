@@ -47,8 +47,9 @@ export function PrivacyCard() {
 
   const update = (category: ConsentCategory, value: boolean) => {
     const next = { ...(consent ?? { analytics: false, personalization: false, marketing: false }), [category]: value };
+    // The consent-changed event dispatched by writeConsent is the single
+    // source of truth for state updates — this card listens to it above.
     writeConsent(next);
-    setConsent(next);
   };
 
   return (

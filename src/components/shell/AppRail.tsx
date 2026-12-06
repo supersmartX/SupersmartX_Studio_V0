@@ -133,13 +133,14 @@ function NavIcon({ icon, className = 'w-[18px] h-[18px]' }: { icon: ShellNavItem
     // The Studio destination carries the brand mark itself. Rendered as a CSS
     // mask (not an <img>) so it inherits the nav item's text color: muted by
     // default, white on hover like the label, copper when active. The raw SVG
-    // has fixed copper fills and could not recolor on hover.
+    // has fixed copper fills and could not recolor on hover. Source is the
+    // current 32px brand icon (public/brand/icon).
     case 'studio': return (
       <span
         aria-hidden="true"
         style={{
-          WebkitMaskImage: 'url(/supersmartx_studio_mark_nav.svg)',
-          maskImage: 'url(/supersmartx_studio_mark_nav.svg)',
+          WebkitMaskImage: 'url(/brand/icon/supersmartx-studio-icon-outline-white-32.svg)',
+          maskImage: 'url(/brand/icon/supersmartx-studio-icon-outline-white-32.svg)',
           WebkitMaskSize: 'contain',
           maskSize: 'contain',
           WebkitMaskRepeat: 'no-repeat',
@@ -147,10 +148,9 @@ function NavIcon({ icon, className = 'w-[18px] h-[18px]' }: { icon: ShellNavItem
           WebkitMaskPosition: 'center',
           maskPosition: 'center',
         }}
-        // One step larger than the line-icon defaults: the brand mark's
-        // film-strip detail needs the extra pixels to stay legible, and the
-        // cropped viewBox already removes the dead padding the full logo has.
-        className="block w-5 h-5 bg-current"
+        // Large enough for the outline mark's film-strip detail to resolve:
+        // at the line-icon default the strokes alias into an unreadable smudge.
+        className="block w-6 h-6 bg-current"
       />
     );
     case 'projects': return <ProjectsIcon className={className} />;

@@ -52,12 +52,19 @@ function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError');
 }
 
-function waitForEvent(el: HTMLMediaElement, event: string, signal?: AbortSignal): Promise<void> {
+function waitForEvent(el: HTMLMediaElement, event: string, signal?: AbortSignal, timeoutMs = 30_000): Promise<void> {
   return new Promise((resolve, reject) => {
+    // Deadline: a stalled/failed media URL (hung fetch, dead signed URL)
+    // must fail the export instead of leaving the job pending forever.
+    const timer = setTimeout(() => {
+      reject(new Error(`Media ${event} timed out after ${timeoutMs}ms`));
+      cleanup();
+    }, timeoutMs);
     const onErr = () => { reject(new Error(`Media ${event} failed`)); cleanup(); };
     const onOk = () => { resolve(); cleanup(); };
     const onAbort = () => { reject(new DOMException('Export cancelled', 'AbortError')); cleanup(); };
     const cleanup = () => {
+      clearTimeout(timer);
       el.removeEventListener(event, onOk);
       el.removeEventListener('error', onErr);
       signal?.removeEventListener('abort', onAbort);
@@ -92,7 +99,7 @@ async function loadAsset(url: string, mimeHint: string, audioCtx: AudioContext |
     const res = await fetch(url, { signal });
     if (!res.ok) throw new Error(`Failed to fetch audio (${res.status})`);
     const arr = await res.arrayBuffer();
-    const buffer = await audioCtx.decodeAudioData(arr.slice(0));
+    const buffer = await audioCtx.decodeAudioData(arr);
     return { kind: 'audio', buffer, duration: buffer.duration };
   }
   // video (or unknown - try video)
@@ -456,12 +463,18 @@ export function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w
 }
 
 // A separate path to decode video audio - we fetch the URL as arrayBuffer and decode.
+// Audio decode buffers the whole source in memory, so oversized sources are
+// skipped (returning null keeps the existing "no audio mixed" contract) and
+// the single-use ArrayBuffer is handed straight to decodeAudioData — the old
+// arr.slice(0) copy doubled peak memory for every video asset.
+const MAX_AUDIO_DECODE_BYTES = 512 * 1024 * 1024;
 async function decodeAudioFromUrl(url: string, audioCtx: AudioContext, signal?: AbortSignal): Promise<AudioBuffer | null> {
   try {
     const res = await fetch(url, { signal });
     if (!res.ok) return null;
-    const arr = await res.arrayBuffer();
-    return await audioCtx.decodeAudioData(arr.slice(0));
+    const len = Number(res.headers.get('content-length') || 0);
+    if (len > MAX_AUDIO_DECODE_BYTES) return null;
+    return await audioCtx.decodeAudioData(await res.arrayBuffer());
   } catch {
     return null;
   }

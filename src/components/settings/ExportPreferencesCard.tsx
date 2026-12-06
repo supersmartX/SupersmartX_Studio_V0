@@ -6,6 +6,7 @@ import {
   type DefaultExportQuality,
   type DefaultExportResolution,
 } from '@/hooks/useSettings';
+import { SELECT_CLASS } from '@/components/ui/styles';
 
 /**
  * Export preferences: default resolution and quality applied by the Studio's
@@ -24,8 +25,7 @@ export function ExportPreferencesCard({
   quality: DefaultExportQuality;
   onQualityChange: (quality: DefaultExportQuality) => void;
 }) {
-  const selectClass =
-    'mt-1 w-full rounded-lg border border-border-default bg-surface px-3 py-2 text-sm text-text-primary focus:outline-none focus:ring-1 focus:ring-accent';
+  const selectClass = SELECT_CLASS;
 
   return (
     <section className="rounded-xl border border-border-default bg-surface p-5">

@@ -35,11 +35,11 @@ export function TransportBar({ playheadMs, durationMs, playing, onSeek, onToggle
       />
       <div className="mt-1 flex items-center justify-center gap-2">
         <Tooltip content="Go to start" side="bottom">
-          <button onClick={() => onSeek(0)} aria-label="Go to start" className="h-8 w-9 rounded-lg border border-border-default bg-elevated text-xs">⏮</button>
+          <button type="button" onClick={() => onSeek(0)} aria-label="Go to start" className="h-8 w-9 rounded-lg border border-border-default bg-elevated text-xs">⏮</button>
         </Tooltip>
-        <button onClick={onTogglePlay} className="h-8 rounded-lg bg-accent px-4 text-xs font-semibold text-white">{playing ? 'Pause' : 'Play'}</button>
+        <button type="button" onClick={onTogglePlay} className="h-8 rounded-lg bg-accent px-4 text-xs font-semibold text-white">{playing ? 'Pause' : 'Play'}</button>
         <Tooltip content="Go to end" side="bottom">
-          <button onClick={() => onSeek(durationMs)} aria-label="Go to end" className="h-8 w-9 rounded-lg border border-border-default bg-elevated text-xs">⏭</button>
+          <button type="button" onClick={() => onSeek(durationMs)} aria-label="Go to end" className="h-8 w-9 rounded-lg border border-border-default bg-elevated text-xs">⏭</button>
         </Tooltip>
         <span className="ml-1 text-[11px] tabular-nums text-text-muted">{fmtMs(playheadMs)} / {fmtMs(durationMs)}</span>
       </div>

@@ -5,9 +5,14 @@ import { findUserById } from '@/lib/db';
 import { isPlanActive } from '@/lib/entitlements';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import { generateMediaAssetKey, getSignedUploadUrl, isAllowedMediaAssetExtension } from '@/lib/r2';
+import { EXT_CONTENT_TYPES } from '@/lib/media-asset-content-types';
 
 const MAX_BODY_BYTES = 16 * 1024;
 const DEFAULT_UPLOAD_EXPIRY_SECONDS = 900;
+// Extension → MIME map lives in @/lib/media-asset-content-types (shared with
+// the complete route, which enforces it). The presigned PUT itself does NOT
+// sign the content type — the SDK presigner only signs `host` — so the pin is
+// enforced by the HEAD comparison at completion, not by the PUT signature.
 // Library/project uploads are bulk operations, so this is looser than the
 // export presign limit (10/h) while still bounding abuse of signed-URL minting.
 const PRESIGN_RATE_LIMIT_MAX = 60;
@@ -56,19 +61,25 @@ export async function POST(request: NextRequest) {
     const extFromName = fileName.includes('.') ? fileName.split('.').pop()!.toLowerCase() : '';
     const extFromType = contentType.split('/')[1]?.split('+')[0]?.split(';')[0]?.toLowerCase() || '';
     const ext = isAllowedMediaAssetExtension(extFromName) ? extFromName : extFromType;
-    if (!isAllowedMediaAssetExtension(ext)) {
+    if (!isAllowedMediaAssetExtension(ext) || !EXT_CONTENT_TYPES[ext]) {
       return NextResponse.json({ error: 'Unsupported file type' }, { status: 400 });
     }
 
     const r2Key = generateMediaAssetKey(session.user.id, ext);
-    const uploadUrl = await getSignedUploadUrl(r2Key, contentType, DEFAULT_UPLOAD_EXPIRY_SECONDS);
+    // Server-pinned content type. The PUT signature does not verify the
+    // Content-Type header (unhoistable/unsignable in the SDK presigner), so
+    // the stored type is enforced by /api/media-assets/complete — it HEADs the
+    // object and rejects anything whose stored content type differs from this
+    // pin. The client must PUT with exactly this Content-Type.
+    const pinnedContentType = EXT_CONTENT_TYPES[ext];
+    const uploadUrl = await getSignedUploadUrl(r2Key, pinnedContentType, DEFAULT_UPLOAD_EXPIRY_SECONDS);
 
     return NextResponse.json({
       ok: true,
       r2Key,
       uploadUrl,
       expiresIn: DEFAULT_UPLOAD_EXPIRY_SECONDS,
-      contentType,
+      contentType: pinnedContentType,
     });
   } catch (error) {
     console.error('Media asset presign failed:', error);

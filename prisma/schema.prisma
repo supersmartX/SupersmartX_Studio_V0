@@ -443,7 +443,9 @@ model ProjectRecording {
   name            String   @default("") @db.Text
   sourceType      String   @default("master") @map("source_type") @db.Text
   durationSeconds Float?   @map("duration_seconds")
-  fileSizeBytes   Int?     @map("file_size_bytes")
+  // BigInt: a 64-bit size cannot overflow the way Int (2^31) would for large
+  // recording masters. Mapped back to a JS number at the API boundary.
+  fileSizeBytes   BigInt?  @map("file_size_bytes")
   mimeType        String?  @map("mime_type") @db.Text
   metadata        Json     @default("{}") @db.JsonB
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

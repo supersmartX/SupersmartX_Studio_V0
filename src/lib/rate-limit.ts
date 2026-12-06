@@ -2,6 +2,22 @@ import { getPrisma } from '@/lib/db/prisma';
 
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 
+/**
+ * Rate-limit key for unauthenticated request scopes. Trusts the LAST
+ * x-forwarded-for entry (the peer appended by the trusted ingress) only when
+ * the deployment declares TRUST_PROXY_HEADERS=1; on Vercel the platform
+ * appends the real peer, so set the flag there. Without the flag all callers
+ * share one key per scope — a deliberate fail-closed trade: a shared bucket
+ * costs availability, a spoofable key costs the limit.
+ */
+export function rateLimitKeyForRequest(request: Request, scope: string): string {
+  if (process.env.TRUST_PROXY_HEADERS === '1') {
+    const ip = request.headers.get('x-forwarded-for')?.split(',').pop()?.trim();
+    if (ip) return `${scope}:${ip}`;
+  }
+  return `${scope}:unknown`;
+}
+
 let lastCleanupAt = 0;
 const CLEANUP_INTERVAL_MS = 60 * 1000;
 

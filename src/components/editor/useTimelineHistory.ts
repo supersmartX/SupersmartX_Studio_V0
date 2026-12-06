@@ -16,8 +16,10 @@ export interface TimelineHistory {
   timeline: CompositionTimeline;
   /** Mutate with a history entry (discrete ops: split, delete, add, edits). */
   commit: (updater: (prev: CompositionTimeline) => CompositionTimeline) => void;
-  /** Mutate WITHOUT a history entry (live drags, loading a saved timeline). */
-  replace: (updater: (prev: CompositionTimeline) => CompositionTimeline) => void;
+  /** Mutate WITHOUT a history entry (live drags, loading a saved timeline).
+   *  Pass `{ changed: false }` when the mutation is not a user edit (e.g.
+   *  loading from storage) so no dirty/autosave cycle is triggered. */
+  replace: (updater: (prev: CompositionTimeline) => CompositionTimeline, opts?: { changed?: boolean }) => void;
   /**
    * Marks the start of a drag batch: pushes the current present onto the
    * history stack so the following silent replacements collapse into a
@@ -48,8 +50,8 @@ export function useTimelineHistory(initial: CompositionTimeline, onChanged?: () 
     apply(commitTimeline(ref.current, updater(ref.current.present)), true);
   }, [apply]);
 
-  const replace = useCallback((updater: (prev: CompositionTimeline) => CompositionTimeline) => {
-    apply(replaceTimeline(ref.current, updater(ref.current.present)), true);
+  const replace = useCallback((updater: (prev: CompositionTimeline) => CompositionTimeline, opts?: { changed?: boolean }) => {
+    apply(replaceTimeline(ref.current, updater(ref.current.present)), opts?.changed ?? true);
   }, [apply]);
 
   const beginBatch = useCallback(() => {

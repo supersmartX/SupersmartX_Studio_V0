@@ -136,13 +136,13 @@ export async function uploadRecording(
   const client = requireR2Client();
 
   const bucket = getBucketName();
-  const arrayBuffer = await blob.arrayBuffer();
-  const body = new Uint8Array(arrayBuffer);
 
+  // The SDK streams a Blob body directly — no arrayBuffer()/Uint8Array
+  // copies, so a multi-GB master recording is never fully resident in memory.
   const command = new PutObjectCommand({
     Bucket: bucket,
     Key: key,
-    Body: body,
+    Body: blob,
     ContentType: blob.type || 'video/webm',
     Metadata: metadata,
   });
@@ -285,18 +285,26 @@ export async function listUserRecordings(
 
   const bucket = getBucketName();
 
-  const command = new ListObjectsV2Command({
-    Bucket: bucket,
-    Prefix: prefix,
-  });
-
-  const response = await client.send(command);
-
-  return (response.Contents || []).map((item) => ({
-    key: item.Key || '',
-    size: item.Size || 0,
-    lastModified: item.LastModified || new Date(),
-  }));
+  // Paginate: a single call returns at most 1000 objects, and callers (notably
+  // the account-deletion purge) must see every object under the prefix.
+  const out: Array<{ key: string; size: number; lastModified: Date }> = [];
+  let token: string | undefined;
+  do {
+    const response = await client.send(new ListObjectsV2Command({
+      Bucket: bucket,
+      Prefix: prefix,
+      ContinuationToken: token,
+    }));
+    for (const item of response.Contents || []) {
+      out.push({
+        key: item.Key || '',
+        size: item.Size || 0,
+        lastModified: item.LastModified || new Date(),
+      });
+    }
+    token = response.IsTruncated ? response.NextContinuationToken : undefined;
+  } while (token);
+  return out;
 }
 
 const ALLOWED_UPLOAD_EXTENSIONS = ['webm', 'mp4'];
@@ -314,7 +322,10 @@ export function generateRecordingKey(
 
 const MEDIA_ASSET_EXTENSIONS = [
   'mp4', 'webm', 'mov', 'mkv', 'avi',
-  'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'avif',
+  // No 'svg': served as image/svg+xml it executes script (stored-XSS vector
+  // on the storage domain). If SVG assets ever become a requirement, serve
+  // them with Content-Disposition: attachment instead of re-adding them here.
+  'jpg', 'jpeg', 'png', 'gif', 'webp', 'avif',
   'mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac',
 ];
 

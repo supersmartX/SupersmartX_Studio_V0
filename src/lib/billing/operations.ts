@@ -10,6 +10,21 @@ async function lockBillingUser(tx: Prisma.TransactionClient, userId: string): Pr
   await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
 }
 
+/**
+ * Locks two user rows in a deterministic (sorted) order. Concurrent billing
+ * events touching the same pair of accounts — e.g. a paid-event application
+ * and a subscription snapshot for a shared providerCustomerId — used to lock
+ * own-user first and the pair member second, so opposing orders could
+ * deadlock (ABBA). Sorting the pair removes the cycle. Callers resolve the
+ * pair with a plain (lock-free) read BEFORE locking so both sides can sort;
+ * the post-lock revalidation in each flow covers that read race.
+ */
+async function lockBillingUsers(tx: Prisma.TransactionClient, a: string, b: string): Promise<void> {
+  const [first, second] = a < b ? [a, b] : [b, a];
+  await lockBillingUser(tx, first);
+  if (second !== first) await lockBillingUser(tx, second);
+}
+
 const MAX_BILLING_EVENT_ATTEMPTS = 10;
 
 export class ActiveBillingSubscriptionError extends Error {
@@ -359,7 +374,43 @@ export async function applyPaidBillingEvent(input: {
 }): Promise<void> {
   const prisma = getPrisma();
   await prisma.$transaction(async (tx) => {
-    await lockBillingUser(tx, input.userId);
+    // Pair resolution happens BEFORE any row lock (plain reads) so both sides
+    // of a shared providerCustomerId lock the pair in the same sorted order —
+    // see lockBillingUsers. Ownership is checked on this probe read and
+    // re-checked implicitly by the post-lock writes below.
+    const accountProbe = await tx.billingAccount.findUnique({ where: { userId: input.userId } });
+    if (!accountProbe) throw new Error('Paid event billing account does not exist');
+    if ((accountProbe.providerSubscriptionId && accountProbe.providerSubscriptionId !== input.providerSubscriptionId) ||
+        (accountProbe.providerCustomerId && accountProbe.providerCustomerId !== input.providerCustomerId)) {
+      throw new Error('Paid event provider ownership mismatch');
+    }
+
+    // Check if another user already has this providerCustomerId
+    const otherAccount = await tx.billingAccount.findFirst({
+      where: {
+        providerCustomerId: input.providerCustomerId,
+        userId: { not: input.userId },
+      },
+      select: { userId: true, providerSubscriptionId: true, status: true, paidThroughAt: true },
+    });
+
+    await lockBillingUsers(tx, input.userId, otherAccount?.userId ?? input.userId);
+
+    // Re-read under lock. The probe above ran before any lock: a subscription
+    // snapshot (or another paid event) may have committed between it and the
+    // lock acquisition. Using the stale probe row would (a) let an older
+    // event's occurredAt pass the isNewerBillingEvent check and move
+    // lastEventAt backwards / restore 'active', and (b) compute paidThroughAt
+    // coverage from stale values. Ownership is re-checked for the same reason:
+    // two writers that both see null provider IDs serialize here, and without
+    // this check the second could replace the first's subscription ID.
+    const account = await tx.billingAccount.findUnique({ where: { userId: input.userId } });
+    if (!account) throw new Error('Paid event billing account does not exist');
+    if ((account.providerSubscriptionId && account.providerSubscriptionId !== input.providerSubscriptionId) ||
+        (account.providerCustomerId && account.providerCustomerId !== input.providerCustomerId)) {
+      throw new Error('Paid event provider ownership mismatch');
+    }
+
     const event = await tx.billingEvent.findFirst({
       where: {
         eventId: input.eventId,
@@ -377,21 +428,6 @@ export async function applyPaidBillingEvent(input: {
     });
     if (!user) throw new Error('Paid event account does not exist');
 
-    const account = await tx.billingAccount.findUnique({ where: { userId: input.userId } });
-    if (!account) throw new Error('Paid event billing account does not exist');
-    if ((account.providerSubscriptionId && account.providerSubscriptionId !== input.providerSubscriptionId) ||
-        (account.providerCustomerId && account.providerCustomerId !== input.providerCustomerId)) {
-      throw new Error('Paid event provider ownership mismatch');
-    }
-
-    // Check if another user already has this providerCustomerId
-    const otherAccount = await tx.billingAccount.findFirst({
-      where: {
-        providerCustomerId: input.providerCustomerId,
-        userId: { not: input.userId },
-      },
-      select: { userId: true, providerSubscriptionId: true, status: true, paidThroughAt: true },
-    });
     if (otherAccount) {
       // If the other account has an active subscription, this is a conflict requiring review
       const otherUser = await tx.user.findUnique({
@@ -403,9 +439,9 @@ export async function applyPaidBillingEvent(input: {
       if (otherIsActive) {
         throw new ProviderCustomerIdConflictError();
       }
-      // Other account is expired/free - lock the other user to serialize with their entitlement renewals
-      // Then revalidate that the account is still expired before clearing provider IDs
-      await lockBillingUser(tx, otherAccount.userId);
+      // Other account is expired/free — its row lock was already taken in
+      // sorted order above, serializing with their entitlement renewals.
+      // Revalidate that the account is still expired before clearing provider IDs.
       const revalidatedOtherAccount = await tx.billingAccount.findUnique({ where: { userId: otherAccount.userId } });
       if (revalidatedOtherAccount) {
         const revalidatedOtherUser = await tx.user.findUnique({
@@ -610,7 +646,25 @@ export async function applySubscriptionSnapshot(input: {
 }): Promise<void> {
   const prisma = getPrisma();
   await prisma.$transaction(async (tx) => {
-    await lockBillingUser(tx, input.userId);
+    // Pair resolution before locking (see applyPaidBillingEvent): plain reads
+    // learn the second member of the pair, then both rows lock in sorted
+    // order — no ABBA cycle with a concurrent paid-event application.
+    const accountProbe = await tx.billingAccount.findUnique({ where: { userId: input.userId } });
+    if (!accountProbe) throw new Error('Subscription billing account does not exist');
+    if ((accountProbe.providerSubscriptionId && accountProbe.providerSubscriptionId !== input.subscriptionId) ||
+        (accountProbe.providerCustomerId && accountProbe.providerCustomerId !== input.customerId)) {
+      throw new Error('Subscription provider ownership mismatch');
+    }
+    const otherAccount = await tx.billingAccount.findFirst({
+      where: {
+        providerCustomerId: input.customerId,
+        userId: { not: input.userId },
+      },
+      select: { userId: true, providerSubscriptionId: true, status: true, paidThroughAt: true },
+    });
+
+    await lockBillingUsers(tx, input.userId, otherAccount?.userId ?? input.userId);
+
     const lease = await tx.billingEvent.findFirst({
       where: {
         eventId: input.eventId,
@@ -620,8 +674,13 @@ export async function applySubscriptionSnapshot(input: {
       },
     });
     if (!lease) throw new Error('Billing event lease was lost');
+    // Re-read under lock: lastEventAt may have moved between probe and lock.
     const account = await tx.billingAccount.findUnique({ where: { userId: input.userId } });
     if (!account) throw new Error('Subscription billing account does not exist');
+    // Ownership must be re-checked on the LOCKED row, not only the probe: two
+    // snapshots that both see null provider IDs serialize on this lock, and
+    // without this check the second could replace the first's assigned
+    // subscription ID (no unique constraint backs this column).
     if ((account.providerSubscriptionId && account.providerSubscriptionId !== input.subscriptionId) ||
         (account.providerCustomerId && account.providerCustomerId !== input.customerId)) {
       throw new Error('Subscription provider ownership mismatch');
@@ -643,15 +702,9 @@ export async function applySubscriptionSnapshot(input: {
         select: { id: true },
       }));
     if (isNewerEvent) {
-      // Check if another user already has this providerCustomerId
-      // This must be inside isNewerEvent to prevent outdated events from clearing another account's provider IDs
-      const otherAccount = await tx.billingAccount.findFirst({
-        where: {
-          providerCustomerId: input.customerId,
-          userId: { not: input.userId },
-        },
-        select: { userId: true, providerSubscriptionId: true, status: true, paidThroughAt: true },
-      });
+      // The other-account lookup happened before the locks (pair resolution);
+      // the clearing write below must stay inside isNewerEvent so outdated
+      // events can never clear another account's provider IDs.
       if (otherAccount) {
         // If the other account has an active subscription, this is a conflict requiring review
         const otherUser = await tx.user.findUnique({
@@ -663,8 +716,8 @@ export async function applySubscriptionSnapshot(input: {
         if (otherIsActive) {
           throw new ProviderCustomerIdConflictError();
         }
-        // Other account is expired/free - lock and revalidate before clearing their provider IDs
-        await lockBillingUser(tx, otherAccount.userId);
+        // Other account is expired/free — its row lock was taken in sorted
+        // order above. Revalidate before clearing their provider IDs.
         const revalidatedOtherAccount = await tx.billingAccount.findUnique({ where: { userId: otherAccount.userId } });
         if (revalidatedOtherAccount) {
           const revalidatedOtherUser = await tx.user.findUnique({

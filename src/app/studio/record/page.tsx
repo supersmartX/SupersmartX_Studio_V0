@@ -1073,6 +1073,13 @@ function StudioWorkspace() {
     void handleCameraPermissionRequest();
   }, [captureSource, camera.hasInitialized, camera.status, handleCameraPermissionRequest]);
 
+  // Cancels the finished-take metadata probe (the 5s fallback + the
+  // loadedmetadata/error handlers). Every transition that abandons the take —
+  // Retake, opening a library recording, New Video — must call this BEFORE
+  // replacing master state: a pending probe closes over the old blob and
+  // createMasterRecording would overwrite the newer selection/take with it.
+  const probeCancelRef = useRef<(() => void) | null>(null);
+
   const handleNewVideo = useCallback(() => {
     // Never destroy a take in flight. New Video is a "start over" for an
     // IDLE session; during a countdown/recording it would silently discard
@@ -1085,6 +1092,9 @@ function StudioWorkspace() {
       showToast('Stop the recording first — New Video would discard this take.');
       return;
     }
+    // A pending metadata probe belongs to the take being discarded; its stale
+    // completion must not re-create it as the master after the reset.
+    probeCancelRef.current?.();
     // An unsaved script DRAFT (no take to carry its snapshot) would be lost
     // without a word. Once a take exists its script lives in the master's
     // row, so no confirmation is needed there.
@@ -1256,13 +1266,24 @@ function StudioWorkspace() {
         videoEl.preload = 'metadata';
         videoEl.src = blobUrl;
 
+        let probeTimer: ReturnType<typeof setTimeout> | null = null;
+
         const cleanupProbe = () => {
+          if (probeTimer !== null) clearTimeout(probeTimer);
           videoEl.onloadedmetadata = null;
           videoEl.onerror = null;
           videoEl.removeAttribute('src');
           videoEl.load();
           URL.revokeObjectURL(blobUrl);
         };
+
+        // Registered so Retake / library selection / New Video can invalidate
+        // this probe before replacing master state (see probeCancelRef).
+        const cancelProbe = () => {
+          cleanupProbe();
+          if (probeCancelRef.current === cancelProbe) probeCancelRef.current = null;
+        };
+        probeCancelRef.current = cancelProbe;
 
         // A take that lasted less than a second still becomes a library row
         // that reads 00:00. Nothing downstream will warn, so the take says it
@@ -1272,6 +1293,23 @@ function StudioWorkspace() {
             showToast('That take is under a second — retake before exporting.');
           }
         };
+
+        // Belt-and-braces: if the blob never decodes, neither event may ever
+        // fire — without this fallback the take would exist only in memory
+        // and be silently lost. The fallback is identical to onerror's.
+        probeTimer = setTimeout(() => {
+          cleanupProbe();
+          createMasterRecording(
+            result.blob,
+            result.duration,
+            result.hasAudio,
+            result.width || recordingConfig.width,
+            result.height || recordingConfig.height,
+            scriptSnapshot,
+            result.metadata
+          );
+          warnIfSubSecond(result.duration);
+        }, 5000);
 
         videoEl.onloadedmetadata = () => {
           const actualWidth = videoEl.videoWidth || result.width || recordingConfig.width;
@@ -1599,6 +1637,10 @@ function StudioWorkspace() {
   // Review → Retake leaves the finished take in the library and returns to
   // setup. Starting another take is always a separate, explicit Record action.
   const handleReviewRetake = useCallback(() => {
+    // Cancel any pending metadata probe first: it closes over the take being
+    // left behind, and its fallback would re-create that stale take as the
+    // master after the reset below.
+    probeCancelRef.current?.();
     ui.setIsDrawerVisible(false);
     recorder.resetRecording();
     camera.stop();
@@ -2512,6 +2554,10 @@ function StudioWorkspace() {
                   // and orphaned the original id, on every single open. The
                   // stored row IS the master; its identity is adopted verbatim.
                   onExportRecording={(recording) => {
+                    // The library selection replaces master state; a pending
+                    // probe from a just-finished take must not fire afterwards
+                    // and overwrite the selection with its stale blob.
+                    probeCancelRef.current?.();
                     openStoredRecording(recording);
                     ui.setIsDrawerVisible(true);
                   }}

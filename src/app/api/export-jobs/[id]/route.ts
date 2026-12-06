@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
+import { readBoundedBody } from '@/lib/request-body';
 import { findExportJobByIdAndUser, updateExportJobStatus } from '@/lib/db';
 import { canClientTransitionJob } from '@/lib/export/job-transitions';
 import type { ExportJobStatus } from '@/types/db';
@@ -27,7 +28,19 @@ export async function PATCH(
       return NextResponse.json({ error: 'Job not found' }, { status: 404 });
     }
 
-    const body = await request.json();
+    // PATCH body is tiny ({status, progress, errorMessage}); a bounded read
+    // keeps the parse from buffering an unbounded body, and bad JSON is a
+    // client error (400), not a server failure.
+    const raw = await readBoundedBody(request, 16 * 1024);
+    if (raw === null) {
+      return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+    }
+    let body: any;
+    try {
+      body = raw ? JSON.parse(raw) : {};
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+    }
     // Phase 2.2: client-authored completion metadata is never accepted. Result
     // fields (resultR2Key / resultExportId / resultFileSize) are written only
     // by the server's completion path, so a PATCH that carried them is ignored

@@ -162,7 +162,10 @@ describeDb('PATCH /api/export-jobs/[id] transitions', () => {
 
   it('genuinely invalid transitions are still rejected', async () => {
     const { job } = await setupJob();
-    const { req, params } = patchReq(job.id, { status: 'uploading' });
+    // `finalizing` is the server-owned finalization lease; the client machine
+    // may never write it. (pending -> uploading is legal: the client may skip
+    // the encoding phase just as the server machine may complete without it.)
+    const { req, params } = patchReq(job.id, { status: 'finalizing' });
     const res = await PATCH(req, { params });
     expect(res.status).toBe(400);
     expect((await res.json()).error).toMatch(/Invalid transition: pending/);

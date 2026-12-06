@@ -51,6 +51,12 @@ export function AuthModal({
   const [error, setError] = useState('');
   const [forgotSent, setForgotSent] = useState(false);
   const { update } = useSession();
+  // Portals need `document`. Client components still render on the server for
+  // the initial HTML, so an AuthModal mounted open (isOpen=true from the first
+  // render) reached createPortal during SSR and crashed it. Render nothing
+  // until after hydration — the modal only ever opens from user interaction.
+  const [portalReady, setPortalReady] = useState(false);
+  useEffect(() => { setPortalReady(true); }, []);
 
   // The modal body persists across opens (it only unmounts its output), so the
   // step must be re-seated to the CURRENT intent on every open — resetForm runs
@@ -213,7 +219,7 @@ export function AuthModal({
     },
   });
 
-if (!shouldRender) return null;
+if (!portalReady || !shouldRender) return null;
 
   // Portal to <body>: ancestors with `backdrop-filter` (e.g. the shell top
   // bar) become the containing block for `position: fixed`, which would trap

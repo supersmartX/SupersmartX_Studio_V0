@@ -1,5 +1,6 @@
 'use client';
 
+import { isVisualMedia, MediaUploadInput } from '@/components/editor/editor-ui';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 
 export interface EmptyFramePanelProps {
@@ -16,7 +17,7 @@ export interface EmptyFramePanelProps {
  * for an object that has none yet.
  */
 export function EmptyFramePanel({ frameIndex, media, uploading, onAssign, onUploadFile }: EmptyFramePanelProps) {
-  const visualMedia = media.filter((m) => m.type === 'video' || m.type === 'image');
+  const visualMedia = media.filter(isVisualMedia);
   return (
     <div className="p-3 text-xs space-y-3 overflow-auto">
       <div>
@@ -39,16 +40,13 @@ export function EmptyFramePanel({ frameIndex, media, uploading, onAssign, onUplo
           ))}
         </div>
       )}
-      <label className={`inline-flex px-3 py-1.5 rounded-button border border-border-default bg-elevated cursor-pointer focus-within:outline-none focus-within:ring-2 focus-within:ring-accent/50 ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
-        {uploading ? 'Uploading…' : 'Upload media'}
-        <input
-          type="file"
-          accept="video/*,image/*"
-          aria-label={`Upload media for frame ${frameIndex}`}
-          className="sr-only"
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }}
-        />
-      </label>
+      <MediaUploadInput
+        accept="video/*,image/*"
+        uploading={uploading}
+        onFile={onUploadFile}
+        ariaLabel={`Upload media for frame ${frameIndex}`}
+        className="inline-flex px-3 py-1.5 rounded-button border border-border-default bg-elevated"
+      />
     </div>
   );
 }

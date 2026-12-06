@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSession, signOut } from 'next-auth/react';
 import { Button } from '@/components/ui/Button';
@@ -19,7 +19,7 @@ import { InteractionPreferencesCard } from '@/components/settings/InteractionPre
 import { PrivacyCard } from '@/components/settings/PrivacyCard';
 import { formatBillingDate, humanizeAccountStatus } from '@/lib/billing/humanize';
 import { isCreatorPlan } from '@/lib/entitlements';
-import { useShell } from '@/components/shell/ShellContext';
+import { isSafeHttpUrl } from '@/utils/url';
 
 /**
  * The account surface: profile, plan state, and the billing actions.
@@ -34,31 +34,42 @@ export function SettingsClient() {
   const user = session?.user;
   const isCreator = isCreatorPlan(user?.plan ?? 'free');
   const { showToast, toast, queueLength } = useToast();
-  const { stats, paddle, cancelRequested, cancelNotice, cancelAtPeriodEnd } = useAccountBilling({ enabled: true });
+  const { stats, rawStats, paddle, cancelRequested, cancelNotice, cancelAtPeriodEnd } = useAccountBilling({ enabled: true });
   const settings = useSettings();
-  const { setAuthCallbackUrl } = useShell();
   const [isPricingOpen, setIsPricingOpen] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletePassword, setDeletePassword] = useState('');
 
+  // Suppresses state writes after the unmount the success path itself causes
+  // (signOut navigates away before `finally` runs).
+  const mountedRef = useRef(true);
   useEffect(() => {
-    setAuthCallbackUrl('/settings');
-  }, [setAuthCallbackUrl]);
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const handleDeleteAccount = async () => {
     setDeleting(true);
     setDeleteError(null);
     try {
-      const res = await fetch('/api/user/delete', { method: 'DELETE' });
+      // The server re-verifies this credential (step-up auth); sending it is
+      // required for password accounts and ignored for OAuth-only ones.
+      const res = await fetch('/api/user/delete', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: deletePassword }),
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || 'Failed to delete account');
       await signOut({ callbackUrl: '/' });
     } catch (e) {
+      if (!mountedRef.current) return;
       setDeleteError(e instanceof Error ? e.message : 'Failed to delete account');
       setConfirmingDelete(false);
     } finally {
-      setDeleting(false);
+      if (mountedRef.current) setDeleting(false);
     }
   };
 
@@ -67,11 +78,25 @@ export function SettingsClient() {
   const accessUntil = stats?.planActive && stats.planExpiresAt ? formatBillingDate(stats.planExpiresAt) : null;
   const expiredOn = stats && !stats.planActive && stats.planExpiresAt ? formatBillingDate(stats.planExpiresAt) : null;
   const paymentFailed = !!accountStatus && ['past_due', 'payment_failed'].includes(accountStatus);
+  // Ticking `now` keeps canCancel truthful once the paid period passes — a
+  // bare Date.now() in render only re-evaluates when something else re-renders.
+  const paidThroughAtMs = paddle?.account?.paidThroughAt
+    ? new Date(paddle.account.paidThroughAt).getTime()
+    : null;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!paidThroughAtMs) return;
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [paidThroughAtMs]);
+
   const canCancel =
     isCreator &&
     accountStatus === 'active' &&
-    Boolean(paddle?.account?.paidThroughAt && new Date(paddle.account.paidThroughAt).getTime() > Date.now()) &&
+    Boolean(paidThroughAtMs && paidThroughAtMs > now) &&
     !paddle?.account?.cancellationConfirmed;
+
+  const avatarUrl = user?.image && isSafeHttpUrl(user.image) ? user.image : null;
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-4 py-10 text-text-primary sm:px-6">
@@ -91,8 +116,8 @@ export function SettingsClient() {
         <section className="rounded-xl border border-border-default bg-surface p-5">
           <div className="flex items-center gap-4">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent/20 text-accent text-[14px] font-bold overflow-hidden">
-              {user?.image ? (
-                <img src={user.image} alt="" className="w-full h-full object-cover" />
+              {avatarUrl ? (
+                <img src={avatarUrl} alt="" className="w-full h-full object-cover" />
               ) : (
                 (user?.name?.[0] || user?.email?.[0] || '?').toUpperCase()
               )}
@@ -229,7 +254,7 @@ export function SettingsClient() {
             >
               Billing history
             </Link>
-            {paddle?.account?.paymentMethodUpdateUrl && (
+            {paddle?.account?.paymentMethodUpdateUrl && isSafeHttpUrl(paddle.account.paymentMethodUpdateUrl) && (
               <a
                 href={paddle.account.paymentMethodUpdateUrl}
                 target="_blank"
@@ -268,7 +293,7 @@ export function SettingsClient() {
         </section>
 
         {/* Usage (from /api/user/stats) */}
-        <UsageCard />
+        <UsageCard stats={rawStats} />
 
         {/* Security */}
         <SecuritySection email={user?.email ?? null} disabled={status !== 'authenticated'} />
@@ -288,12 +313,21 @@ export function SettingsClient() {
             {confirmingDelete ? (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[13px] text-text-primary">Are you sure? This is permanent.</span>
+                <input
+                  type="password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  placeholder="Confirm your password"
+                  autoComplete="current-password"
+                  disabled={deleting}
+                  className="h-8 w-44 rounded-md border border-border-default bg-elevated px-2 text-[13px] text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none disabled:opacity-60"
+                />
                 <Button onClick={() => void handleDeleteAccount()} disabled={deleting} size="sm">
                   {deleting ? 'Deleting…' : 'Yes, delete my account'}
                 </Button>
                 <button
                   type="button"
-                  onClick={() => setConfirmingDelete(false)}
+                  onClick={() => { setConfirmingDelete(false); setDeletePassword(''); }}
                   disabled={deleting}
                   className="text-[13px] text-text-secondary hover:text-text-primary transition-colors disabled:opacity-60"
                 >
@@ -338,7 +372,7 @@ export function SettingsClient() {
         isOpen={isPricingOpen}
         onClose={() => setIsPricingOpen(false)}
         showToast={showToast}
-        userPlan={(user?.plan as string) || 'free'}
+        userPlan={typeof user?.plan === 'string' && user.plan ? user.plan : 'free'}
         isAuthenticated={Boolean(user)}
       />
       <Toast message={toast?.message ?? null} queueLength={queueLength} />

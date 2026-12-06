@@ -1,8 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
+import { readBoundedBody } from '@/lib/request-body';
 import { upsertProjectComposition, getProjectComposition, deleteProjectComposition } from '@/lib/project-compositions';
 
 type RouteContext = { params: Promise<{ id: string }> };
+
+// Editor composition JSON can be large (timeline with media, captions,
+// overlays), so this allows more than the 16-32 KB used elsewhere.
+const MAX_BODY_BYTES = 256 * 1024;
+
+async function parseBody(request: NextRequest): Promise<{ ok: true; body: any } | { ok: false; badJson: boolean }> {
+  const raw = await readBoundedBody(request, MAX_BODY_BYTES);
+  if (raw === null) return { ok: false, badJson: false };
+  try {
+    return { ok: true, body: raw ? JSON.parse(raw) : {} };
+  } catch {
+    return { ok: false, badJson: true };
+  }
+}
 
 export async function GET(_request: NextRequest, context: RouteContext) {
   try {
@@ -23,8 +38,14 @@ export async function POST(_request: NextRequest, context: RouteContext) {
     const session = await auth();
     if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     const { id } = await context.params;
-    const body = await _request.json();
-    const composition = await upsertProjectComposition(session.user.id, id, body);
+    const parsed = await parseBody(_request);
+    if (!parsed.ok) {
+      return NextResponse.json(
+        { error: parsed.badJson ? 'Invalid JSON' : 'Request body too large' },
+        { status: parsed.badJson ? 400 : 413 },
+      );
+    }
+    const composition = await upsertProjectComposition(session.user.id, id, parsed.body);
     return NextResponse.json({ ok: true, composition }, { status: 201 });
   } catch (error: any) {
     const code = error?.status ?? 500;
@@ -39,8 +60,14 @@ export async function PUT(request: NextRequest, context: RouteContext) {
     const session = await auth();
     if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     const { id } = await context.params;
-    const body = await request.json();
-    const composition = await upsertProjectComposition(session.user.id, id, body);
+    const parsed = await parseBody(request);
+    if (!parsed.ok) {
+      return NextResponse.json(
+        { error: parsed.badJson ? 'Invalid JSON' : 'Request body too large' },
+        { status: parsed.badJson ? 400 : 413 },
+      );
+    }
+    const composition = await upsertProjectComposition(session.user.id, id, parsed.body);
     return NextResponse.json({ ok: true, composition });
   } catch (error: any) {
     const code = error?.status ?? 500;

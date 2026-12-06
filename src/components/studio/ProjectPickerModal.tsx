@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
@@ -34,12 +34,28 @@ export function ProjectPickerModal({ isOpen, onClose, onChoose }: ProjectPickerM
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
+  // Monotonic sequence guard: a slow stale response (modal reopened fast,
+  // "Try again" double-click) must never overwrite a newer load's result.
+  const loadSeqRef = useRef(0);
+  // Prevents post-unmount state writes and onChoose calls from dead component.
+  const mountedRef = useRef(true);
+  // Set true in the effect body, not only cleared in cleanup: React Strict
+  // Mode's dev double-invoke runs setup-cleanup-setup, and a ref initialized
+  // to true but never re-set would stay false after the first cleanup,
+  // disabling every guard below for the component's remaining lifetime.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   const loadProjects = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setProjects(null);
     setLoadError(null);
     try {
       const res = await fetch('/api/projects?limit=200', { cache: 'no-store' });
       const data = await res.json().catch(() => ({}));
+      if (seq !== loadSeqRef.current) return;
       if (!res.ok) {
         throw new Error(typeof data?.error === 'string' ? data.error : 'Could not load your projects');
       }
@@ -50,6 +66,7 @@ export function ProjectPickerModal({ isOpen, onClose, onChoose }: ProjectPickerM
           .filter((option): option is ProjectPickerOption => option !== null),
       );
     } catch (e) {
+      if (seq !== loadSeqRef.current) return;
       setLoadError(e instanceof Error ? e.message : 'Could not load your projects');
     }
   }, []);
@@ -85,11 +102,13 @@ export function ProjectPickerModal({ isOpen, onClose, onChoose }: ProjectPickerM
       }
       const choice = toProjectPickerOption(data?.project);
       if (!choice) throw new Error('Could not create the project');
+      if (!mountedRef.current) return;
       onChoose(choice);
     } catch (e) {
+      if (!mountedRef.current) return;
       setCreateError(e instanceof Error ? e.message : 'Could not create the project');
     } finally {
-      setIsCreating(false);
+      if (mountedRef.current) setIsCreating(false);
     }
   }, [newName, isCreating, onChoose]);
 

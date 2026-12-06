@@ -384,45 +384,49 @@ it('4/7/10. actual object over the cap is rejected WITH cleanup and NO record', 
     });
   });
 
-  describeDb('BUS-001: server ledger decides the daily budget', () => {
+  describeDb('BUS-001: recording duration is no longer plan-gated', () => {
+    // The daily recording budget was removed (getDailyRecordingAllowanceSeconds
+    // returns null for every plan, so `recordingCharge` is never applied and
+    // the ledger machinery stays idle). These cases pin the NEW contract:
+    // completion succeeds whatever the client claims or whatever the ledger
+    // already holds, and no charge is ever written.
     const ACTUAL_150MB = 150 * MB;
-    const FLOOR_150MB = ACTUAL_150MB / (12_000_000 / 8); // 100.8s
 
-    it('4. claim shorter than the byte floor is charged at the floor', async () => {
+    it('4. a short claim still completes and writes no ledger charge', async () => {
       const { user, job, key } = await setupUserWithJob('free');
       mockHead(ACTUAL_150MB);
       const res = await POST(completeBody(job.id, key, ACTUAL_150MB, { duration: 10 }, 'free'));
       expect(res.status).toBe(200);
-      expect(await getDailyRecordedSeconds(user.id)).toBeCloseTo(FLOOR_150MB, 4);
+      expect(await getDailyRecordedSeconds(user.id)).toBe(0);
     });
 
-    it('5/6. zero, negative, and missing claims still charge the floor', async () => {
+    it('5/6. zero, negative, and missing claims complete with no ledger charge', async () => {
       for (const bad of [0, -50]) {
         const { user, job, key } = await setupUserWithJob('free');
         mockHead(ACTUAL_150MB);
         const res = await POST(completeBody(job.id, key, ACTUAL_150MB, { duration: bad }, 'free'));
         expect(res.status).toBe(200);
-        expect(await getDailyRecordedSeconds(user.id)).toBeCloseTo(FLOOR_150MB, 4);
+        expect(await getDailyRecordedSeconds(user.id)).toBe(0);
       }
       const { user, job, key } = await setupUserWithJob('free');
       mockHead(ACTUAL_150MB);
       const res = await POST(completeBody(job.id, key, ACTUAL_150MB, {}, 'free')); // no duration at all
       expect(res.status).toBe(200);
-      expect(await getDailyRecordedSeconds(user.id)).toBeCloseTo(FLOOR_150MB, 4);
+      expect(await getDailyRecordedSeconds(user.id)).toBe(0);
     });
 
-    it('3. over-budget request is rejected with cleanup and no record', async () => {
+    it('3. a saturated ledger no longer blocks completion', async () => {
       const { user, job, key } = await setupUserWithJob('free');
       await atomicTryConsumeRecordingSeconds(user.id, 590, 600);
       mockHead(ACTUAL_150MB);
       const res = await POST(completeBody(job.id, key, ACTUAL_150MB, { duration: 5 }, 'free'));
-      expect(res.status).toBe(403);
-      expect(vi.mocked(deleteRecording)).toHaveBeenCalledWith(key);
-      expect(await exportCount(user.id)).toBe(0);
+      expect(res.status).toBe(200);
+      expect(await exportCount(user.id)).toBe(1);
+      // The seeded ledger value is left exactly as it was: nothing charges it.
       expect(await getDailyRecordedSeconds(user.id)).toBe(590);
     });
 
-    it('7. forged localStorage cannot bypass the server ledger', async () => {
+    it('7. forged localStorage cannot affect the server-side ledger', async () => {
       const { user, job, key } = await setupUserWithJob('free');
       await atomicTryConsumeRecordingSeconds(user.id, 600, 600);
       // Attacker wipes/forges the client ledger to look pristine.
@@ -430,8 +434,9 @@ it('4/7/10. actual object over the cap is rejected WITH cleanup and NO record', 
       window.localStorage.setItem('sxs-daily-recording-secs', '0');
       mockHead(ACTUAL_150MB);
       const res = await POST(completeBody(job.id, key, ACTUAL_150MB, { duration: 0 }, 'free'));
-      expect(res.status).toBe(403);
-      expect(await exportCount(user.id)).toBe(0);
+      expect(res.status).toBe(200);
+      expect(await exportCount(user.id)).toBe(1);
+      expect(await getDailyRecordedSeconds(user.id)).toBe(600);
     });
 
     it('13/14. unauthenticated completion is rejected and writes no ledger', async () => {

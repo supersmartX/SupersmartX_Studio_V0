@@ -11,11 +11,12 @@ interface CountdownOverlayProps {
 
 export function CountdownOverlay({ countdownText, isVisible, onCancel }: CountdownOverlayProps) {
   const prevTextRef = useRef('');
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ctxRef = useRef<AudioContext | null>(null);
 
   useEffect(() => {
     return () => {
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      ctxRef.current?.close().catch(() => {});
+      ctxRef.current = null;
     };
   }, []);
 
@@ -23,9 +24,10 @@ export function CountdownOverlay({ countdownText, isVisible, onCancel }: Countdo
     if (!isVisible || !countdownText || countdownText === prevTextRef.current) return;
     prevTextRef.current = countdownText;
 
-    let ctx: AudioContext | null = null;
     try {
-      ctx = new AudioContext();
+      if (!ctxRef.current) ctxRef.current = new AudioContext();
+      const ctx = ctxRef.current;
+      if (ctx.state === 'suspended') void ctx.resume();
       const oscillator = ctx.createOscillator();
       const gain = ctx.createGain();
       oscillator.connect(gain);
@@ -36,11 +38,6 @@ export function CountdownOverlay({ countdownText, isVisible, onCancel }: Countdo
       gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
       oscillator.start(ctx.currentTime);
       oscillator.stop(ctx.currentTime + 0.15);
-      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = setTimeout(() => {
-        ctx?.close();
-        ctx = null;
-      }, 200);
     } catch { /* AudioContext not available */ }
   }, [countdownText, isVisible]);
 

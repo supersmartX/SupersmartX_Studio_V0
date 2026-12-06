@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { findUserByEmail } from '@/auth';
 import { createHash, randomBytes } from 'crypto';
 import { saveResetToken } from '@/lib/db';
-import { rateLimitDistributed } from '@/lib/rate-limit';
+import { rateLimitDistributed, rateLimitKeyForRequest } from '@/lib/rate-limit';
 import { resolveAppBaseUrl } from '@/lib/app-url';
 import { Resend } from 'resend';
 
@@ -13,8 +13,7 @@ export async function POST(request: NextRequest) {
     // Rate limit: 3 requests per minute per IP. Last XFF entry (the
     // proxy-appended peer), matching the login limiter — a client-supplied
     // prefix entry would otherwise let callers pick their own rate-limit key.
-    const ip = request.headers.get('x-forwarded-for')?.split(',').pop()?.trim() || 'unknown';
-    const { allowed, retryAfterMs } = await rateLimitDistributed(`forgot:${ip}`, 3, 60_000, 'closed');
+    const { allowed, retryAfterMs } = await rateLimitDistributed(rateLimitKeyForRequest(request, 'forgot'), 3, 60_000, 'closed');
     if (!allowed) {
       return NextResponse.json(
         { error: 'Too many requests. Please try again later.' },

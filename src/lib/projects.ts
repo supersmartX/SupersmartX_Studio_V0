@@ -114,6 +114,20 @@ function normalizeDescription(description: unknown): string {
   return description.trim().slice(0, 2000);
 }
 
+function normalizeFileSizeBytes(value: unknown): number | null {
+  // The column is BigInt; JSON responses expose a plain number. File sizes up
+  // to 500 MB (and far beyond) sit inside the safe-integer range, so the
+  // conversion is lossless — anything past MAX_SAFE_INTEGER is dropped to
+  // null rather than silently rounded.
+  if (typeof value === 'bigint') return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value)) {
+    const n = Number(value);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  return null;
+}
+
 function mapRecording(row: any): ProjectRecordingRef {
   return {
     id: row.id,
@@ -124,7 +138,7 @@ function mapRecording(row: any): ProjectRecordingRef {
     name: row.name ?? '',
     sourceType: row.sourceType ?? 'master',
     durationSeconds: typeof row.durationSeconds === 'number' ? row.durationSeconds : null,
-    fileSizeBytes: typeof row.fileSizeBytes === 'number' ? row.fileSizeBytes : null,
+    fileSizeBytes: normalizeFileSizeBytes(row.fileSizeBytes),
     mimeType: row.mimeType ?? null,
     metadata: asObject(row.metadata),
     createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : String(row.createdAt),
@@ -336,7 +350,14 @@ export async function duplicateProjectForUser(userId: string, projectId: string)
           name: r.name ?? '',
           sourceType: r.sourceType ?? 'master',
           durationSeconds: r.durationSeconds ?? null,
-          fileSizeBytes: r.fileSizeBytes ?? null,
+          // Pass BigInt through untouched: Prisma rows carry this column as
+          // BigInt, and routing it through a Number conversion would null
+          // anything past MAX_SAFE_INTEGER instead of copying it losslessly.
+          fileSizeBytes: typeof r.fileSizeBytes === 'bigint'
+            ? r.fileSizeBytes
+            : typeof r.fileSizeBytes === 'number' && Number.isFinite(r.fileSizeBytes)
+              ? BigInt(Math.max(0, Math.round(r.fileSizeBytes)))
+              : null,
           mimeType: r.mimeType ?? null,
           metadata: asObject(r.metadata) as any,
           createdAt: now,
@@ -413,7 +434,7 @@ export async function attachRecordingToProject(userId: string, projectId: string
       name: normalizeName(input.name || 'Recording') || 'Recording',
       sourceType: (input.sourceType || 'master').trim().slice(0, 40) || 'master',
       durationSeconds: typeof input.durationSeconds === 'number' && Number.isFinite(input.durationSeconds) ? input.durationSeconds : null,
-      fileSizeBytes: typeof input.fileSizeBytes === 'number' && Number.isFinite(input.fileSizeBytes) ? Math.max(0, Math.round(input.fileSizeBytes)) : null,
+      fileSizeBytes: typeof input.fileSizeBytes === 'number' && Number.isFinite(input.fileSizeBytes) ? BigInt(Math.max(0, Math.round(input.fileSizeBytes))) : null,
       mimeType: (input.mimeType || '').trim().slice(0, 120) || null,
       metadata: (input.metadata && typeof input.metadata === 'object' ? input.metadata : {}) as any,
       createdAt: now,

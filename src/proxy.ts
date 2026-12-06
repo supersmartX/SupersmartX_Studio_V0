@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getToken } from 'next-auth/jwt';
+import { buildContentSecurityPolicy } from '@/lib/csp';
 
 const PUBLIC_API_ROUTES = [
   '/api/auth/',
@@ -29,12 +30,45 @@ function isPublicRoute(pathname: string): boolean {
     || PUBLIC_API_ROUTES.some((route) => pathname.startsWith(route));
 }
 
+// Per-document nonce for the CSP set below. Next.js reads the CSP request
+// header set here and stamps its own inline bootstrap/runtime scripts with
+// the same nonce automatically — the response header alone would not reach
+// them. src/lib/csp.ts is the single policy authority.
+function generateNonce(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary);
+}
+
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const requestId = req.headers.get('x-request-id') || globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
   if (!pathname.startsWith('/api/')) {
-    const res = NextResponse.next();
+    // Development serves no CSP at all: React's dev-mode error decoder and
+    // Turbopack's HMR runtime both require eval, and the nonce buys no
+    // hardening while 'unsafe-eval' + 'unsafe-inline' are mandatory anyway.
+    // Production documents get the per-request nonce below.
+    if (process.env.NODE_ENV !== 'production') {
+      const res = NextResponse.next();
+      res.headers.set('x-request-id', requestId);
+      return res;
+    }
+    const nonce = generateNonce();
+    const csp = buildContentSecurityPolicy({
+      nonce,
+      // The /pay page embeds Paddle's checkout: their CDN scripts, API hosts
+      // and frame. (Formerly a next.config.ts header override; it moved here
+      // when the CSP became per-response, so one authority builds both.)
+      allowPaddle: pathname === '/pay',
+    });
+    const requestHeaders = new Headers(req.headers);
+    requestHeaders.set('x-csp-nonce', nonce);
+    requestHeaders.set('Content-Security-Policy', csp);
+    const res = NextResponse.next({ request: { headers: requestHeaders } });
+    res.headers.set('Content-Security-Policy', csp);
     res.headers.set('x-request-id', requestId);
     return res;
   }
@@ -67,6 +101,13 @@ export async function proxy(req: NextRequest) {
   return res;
 }
 
+// Documents AND the API: documents get the per-request CSP nonce; the API
+// paths keep the session gate. Static assets (extensions, _next/static,
+// _next/image) are excluded — they carry no document, so a CSP on them is
+// dead weight.
 export const config = {
-  matcher: ['/api/:path*'],
+  matcher: [
+    '/api/:path*',
+    '/((?!_next/static|_next/image|.*\\..*).*)',
+  ],
 };

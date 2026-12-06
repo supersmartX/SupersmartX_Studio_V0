@@ -1,6 +1,6 @@
 'use client';
 
-import { useDismiss } from '@/components/editor/editor-ui';
+import { isVisualMedia, MediaUploadInput, useDismiss } from '@/components/editor/editor-ui';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 
 export interface CanvasAddMenuProps {
@@ -24,7 +24,7 @@ export interface CanvasAddMenuProps {
  * Closes on any action, outside click or Escape.
  */
 export function CanvasAddMenu({ point, width, height, media, uploading, onClose, onAssign, onAddLayer, onAddText, onAddCaption, onAddSticker, onUploadFile }: CanvasAddMenuProps) {
-  const visual = media.filter((m) => m.type === 'video' || m.type === 'image');
+  const visual = media.filter(isVisualMedia);
   const audio = media.filter((m) => m.type === 'audio');
   const left = Math.max(8, Math.min(width - 270, point.x * width));
   const top = Math.max(8, Math.min(Math.max(8, height - 285), point.y * height));
@@ -45,10 +45,13 @@ export function CanvasAddMenu({ point, width, height, media, uploading, onClose,
         <div className="flex flex-wrap gap-1">
           <button type="button" onClick={onAddText} className="px-2 py-1 rounded border border-border-default bg-elevated text-[11px]">Text</button>
           <button type="button" onClick={onAddCaption} className="px-2 py-1 rounded border border-border-default bg-elevated text-[11px]">Caption</button>
-          <label className={`rounded border border-border-default bg-elevated px-2 py-1 text-[11px] cursor-pointer focus-within:outline-none focus-within:ring-2 focus-within:ring-accent/50 ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
-            {uploading ? 'Uploading…' : 'Upload media'}
-            <input type="file" accept="video/*,image/*,audio/*" aria-label="Upload media files" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
-          </label>
+          <MediaUploadInput
+            accept="video/*,image/*,audio/*"
+            uploading={uploading}
+            onFile={onUploadFile}
+            ariaLabel="Upload media files"
+            className="rounded border border-border-default bg-elevated px-2 py-1 text-[11px]"
+          />
         </div>
         <div>
           <div className="text-[11px] uppercase tracking-wide text-text-muted mb-1">Stickers</div>

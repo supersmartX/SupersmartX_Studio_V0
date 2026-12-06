@@ -51,6 +51,9 @@ vi.mock('@/lib/export/mp4-metadata', () => ({ assertEncodedFrame: vi.fn().mockRe
 // is under test here is that the take survives every outcome, so the verifier
 // is stubbed to pass (and its client message mapper is stubbed for shape).
 vi.mock('@/lib/export/artifact-verification', () => ({
+  // Bounded collection returns null for the synthetic blob; the verifier stub
+  // below passes regardless, same as before the ranged reader was introduced.
+  collectMp4Metadata: vi.fn(async () => null),
   verifyExportArtifact: vi.fn(() => ({ ok: true, artifact: {} })),
   describeArtifactFailureForClient: vi.fn((code: string) => `Export failed verification: ${code}`),
 }));
