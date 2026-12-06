@@ -1,0 +1,190 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { NextRequest } from 'next/server';
+
+// No-DB suite for the M1 multipart leg of POST /api/exports/complete.
+// Covers: assembly of parts into the server-pinned staging key, the
+// assembly-failure fall-through to the existing single-PUT finalization
+// (retry after a 502 mid-assembly), and strict uploadId validation.
+vi.mock('@/auth', () => ({ auth: vi.fn() }));
+vi.mock('@/lib/rate-limit', () => ({
+  rateLimitDistributed: vi.fn(async () => ({ allowed: true, retryAfterMs: 0 })),
+}));
+vi.mock('@/lib/media-assets', () => ({
+  createMediaAsset: vi.fn(async () => ({ id: 'asset-1' })),
+  attachMediaAssetToProject: vi.fn(async () => undefined),
+}));
+vi.mock('@/lib/export/artifact-verification', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/export/artifact-verification')>();
+  return {
+    ...actual,
+    collectMp4Metadata: vi.fn(async () => ({ combined: null, ftypSeen: true, mdatSeen: true })),
+    verifyExportArtifact: vi.fn(() => ({ ok: true })),
+  };
+});
+vi.mock('@/lib/db', () => ({
+  atomicFinalizeExport: vi.fn(),
+  atomicIncrementUploadCount: vi.fn(async () => ({ allowed: true })),
+  atomicRevertMonthlyExport: vi.fn(),
+  atomicRevertRecordingSeconds: vi.fn(),
+  atomicRevertUploadCount: vi.fn(),
+  atomicTryConsumeMonthlyExport: vi.fn(),
+  atomicTryConsumeRecordingSeconds: vi.fn(),
+  claimExportJobFinalization: vi.fn(async () => true),
+  ensureUserStatsRow: vi.fn(async () => undefined),
+  findExportByIdAndUser: vi.fn(),
+  findExportJobByIdAndUser: vi.fn(),
+  findUserById: vi.fn(),
+  releaseExportJobFinalization: vi.fn(async () => undefined),
+}));
+vi.mock('@/lib/r2', () => ({
+  isR2Configured: () => true,
+  getR2ConfigurationError: () => null,
+  headObject: vi.fn(),
+  getObjectRange: vi.fn(),
+  copyRecording: vi.fn(async () => undefined),
+  deleteRecording: vi.fn(async () => undefined),
+  generateFinalExportKey: vi.fn(() => 'final-key'),
+  listMultipartParts: vi.fn(),
+  completeMultipartUpload: vi.fn(async () => undefined),
+}));
+
+import { auth } from '@/auth';
+import {
+  claimExportJobFinalization,
+  findExportJobByIdAndUser,
+  findUserById,
+  atomicIncrementUploadCount,
+  atomicFinalizeExport,
+} from '@/lib/db';
+import {
+  listMultipartParts,
+  completeMultipartUpload,
+  headObject,
+} from '@/lib/r2';
+import { POST } from '@/app/api/exports/complete/route';
+
+const USER_ID = 'complete-user-1';
+const STAGING_KEY = `staging/${USER_ID}/job-1-staging.mp4`;
+
+function mockHappyPath() {
+  vi.mocked(auth).mockResolvedValue({ user: { id: USER_ID } } as never);
+  vi.mocked(findUserById).mockResolvedValue({
+    id: USER_ID,
+    plan: 'creator_monthly',
+    planExpiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+  } as never);
+  vi.mocked(findExportJobByIdAndUser).mockResolvedValue({
+    id: 'job-1',
+    userId: USER_ID,
+    status: 'uploading',
+    stagingR2Key: STAGING_KEY,
+    configJson: JSON.stringify({
+      platformId: 'youtube-landscape',
+      duration: 60,
+      hasAudio: true,
+    }),
+  } as never);
+  vi.mocked(claimExportJobFinalization).mockResolvedValue(true as never);
+  vi.mocked(headObject).mockResolvedValue({
+    size: 2 * 1024 * 1024,
+    contentType: 'video/mp4',
+    eTag: 'etag-1',
+  } as never);
+  vi.mocked(atomicFinalizeExport).mockResolvedValue({
+    kind: 'ok',
+    export: { id: 'exp-1' },
+  } as never);
+}
+
+function completeRequest(body: Record<string, unknown>) {
+  return new NextRequest('http://localhost/api/exports/complete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+const BASE_BODY = {
+  jobId: 'job-1',
+  key: STAGING_KEY,
+  fileSize: 2 * 1024 * 1024,
+  platformId: 'youtube-landscape',
+  outputWidth: 1920,
+  outputHeight: 1080,
+};
+
+describe('POST /api/exports/complete multipart assembly (M1)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockHappyPath();
+  });
+
+  it('assembles listed parts into the pinned staging key, then finalizes', async () => {
+    vi.mocked(listMultipartParts).mockResolvedValueOnce([
+      { PartNumber: 1, ETag: 'e1' },
+      { PartNumber: 2, ETag: 'e2' },
+    ] as never);
+
+    const res = await POST(completeRequest({ ...BASE_BODY, uploadId: 'mpu-123' }));
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.exportId).toBe('exp-1');
+
+    expect(listMultipartParts).toHaveBeenCalledWith(STAGING_KEY, 'mpu-123');
+    expect(completeMultipartUpload).toHaveBeenCalledWith(
+      STAGING_KEY,
+      'mpu-123',
+      [
+        { PartNumber: 1, ETag: 'e1' },
+        { PartNumber: 2, ETag: 'e2' },
+      ],
+    );
+    // Finalization then proceeds against the assembled staging object.
+    expect(headObject).toHaveBeenCalledWith(STAGING_KEY);
+    expect(atomicFinalizeExport).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an uploadId whose parts cannot be listed and no staging object exists', async () => {
+    vi.mocked(listMultipartParts).mockResolvedValueOnce([] as never);
+    // Base override (not mockResolvedValueOnce): this path returns before the
+    // HEAD call, and a queued once-value would leak into the next test.
+    vi.mocked(headObject).mockResolvedValue(null as never);
+
+    const res = await POST(completeRequest({ ...BASE_BODY, uploadId: 'mpu-123' }));
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.error).toMatch(/could not be assembled/i);
+    expect(completeMultipartUpload).not.toHaveBeenCalled();
+    // No quota or finalization side effects on a failed assembly.
+    expect(atomicFinalizeExport).not.toHaveBeenCalled();
+    expect(atomicIncrementUploadCount).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the staged single-PUT object when parts listing fails mid-flight (502 recovery)', async () => {
+    // The client completed the single-PUT moments before a transient
+    // assembly failure; complete() must still succeed against the object.
+    vi.mocked(listMultipartParts).mockRejectedValueOnce(new Error('ListParts 502'));
+
+    const res = await POST(completeRequest({ ...BASE_BODY, uploadId: 'mpu-123' }));
+    expect(res.status).toBe(200);
+    expect(completeMultipartUpload).not.toHaveBeenCalled();
+    expect(headObject).toHaveBeenCalledWith(STAGING_KEY);
+    expect(atomicFinalizeExport).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an invalid multipart upload id without touching R2', async () => {
+    const res = await POST(completeRequest({ ...BASE_BODY, uploadId: 'x'.repeat(257) }));
+    expect(res.status).toBe(400);
+    expect(listMultipartParts).not.toHaveBeenCalled();
+    expect(completeMultipartUpload).not.toHaveBeenCalled();
+    expect(headObject).not.toHaveBeenCalled();
+  });
+
+  it('omits uploadId entirely for legacy single-PUT completes', async () => {
+    const res = await POST(completeRequest(BASE_BODY));
+    expect(res.status).toBe(200);
+    expect(listMultipartParts).not.toHaveBeenCalled();
+    expect(completeMultipartUpload).not.toHaveBeenCalled();
+    expect(headObject).toHaveBeenCalledWith(STAGING_KEY);
+  });
+});

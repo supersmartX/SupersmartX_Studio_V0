@@ -13,6 +13,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Modal } from '@/components/ui/Modal';
 import { ViewToggle, type ViewMode } from '@/components/ui/ViewToggle';
 import { deleteLocalProject, listLocalProjects } from '@/lib/local-projects-store';
+import { reconcileProjectBackups } from '@/lib/media-backup';
 
 type ProjectStatus = 'draft' | 'active' | 'archived';
 type ProjectRecord = {
@@ -122,6 +123,16 @@ export default function ProjectsPage() {
     setBusyId(project.id);
     setDeviceError(null);
     try {
+      // Cloud cleanup first, while the backup sessions that point at the
+      // project's assets still exist (deleteLocalProject removes the local
+      // bytes but knows nothing about the cloud). keepMediaIds = [] reclaims
+      // every completed asset and aborts every in-flight upload.
+      // Network errors during cleanup are logged but don't block local deletion.
+      try {
+        await reconcileProjectBackups(project.id, []);
+      } catch (cleanupErr) {
+        console.warn('Cloud backup cleanup failed (offline or network error), proceeding with local deletion:', cleanupErr);
+      }
       await deleteLocalProject(project.id);
       setDeviceProjects((prev) => prev.filter((p) => p.id !== project.id));
     } catch (e) {
@@ -481,7 +492,7 @@ export default function ProjectsPage() {
         isOpen={pendingDeletion !== null}
         title={pendingDeletion?.storage === 'device' ? 'Delete on-device project?' : 'Delete account project?'}
         message={pendingDeletion?.storage === 'device'
-          ? `Delete “${pendingDeletion.project.name}” from this device? Recordings stored with it are removed too.`
+          ? `Delete “${pendingDeletion.project.name}” from this device? Recordings stored with it are removed too. Any cloud backups of its media will also be permanently deleted.`
           : pendingDeletion
             ? `Delete “${pendingDeletion.project.name}”? This removes the project and its project references.`
             : ''}

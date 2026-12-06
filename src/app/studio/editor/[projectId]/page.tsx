@@ -19,9 +19,11 @@ export default async function StudioEditorPage({ params, searchParams }: { param
   const isDeviceProject = projectId.startsWith('local-');
   const session = isDeviceProject ? null : await auth().catch(() => null);
   if (!session?.user?.id) {
-    // One project lifecycle, two storages: a device project always opens, but a
-    // cloud project link opened while signed out asks for the session that owns
-    // it instead of silently creating an empty editor for an id that is not here.
+    // One project lifecycle, two storages: a device project always opens (in
+    // guest mode — signed-in creators included, since local-first import is
+    // the default), but a cloud project link opened while signed out asks for
+    // the session that owns it instead of silently creating an empty editor
+    // for an id that is not here.
     return (
       <AppShell hideTopBar>
         <div className="h-full min-h-0">

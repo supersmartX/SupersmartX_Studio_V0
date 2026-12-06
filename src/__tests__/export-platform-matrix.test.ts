@@ -11,6 +11,12 @@ vi.mock('@/lib/r2', () => ({
   headObject: vi.fn().mockResolvedValue({ size: 2_000_000, contentType: 'video/mp4' }),
   deleteRecording: vi.fn(),
   deleteObject: vi.fn(),
+  // M1 multipart bindings: the presign/complete route imports resolve; these
+  // DB-backed cases exercise the single-PUT flow.
+  createMultipartUpload: vi.fn(async () => 'upload-id'),
+  signUploadPartUrl: vi.fn(async () => 'https://r2.example/part'),
+  listMultipartParts: vi.fn(async () => []),
+  completeMultipartUpload: vi.fn(async () => undefined),
 }));
 
 import { auth } from '@/auth';

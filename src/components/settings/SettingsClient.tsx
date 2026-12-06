@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/useToast';
 import { useAccountBilling } from '@/hooks/useAccountBilling';
 import { useSettings } from '@/hooks/useSettings';
 import { RecordingPreferencesCard } from '@/components/settings/RecordingPreferencesCard';
+import { BackupPreferencesCard } from '@/components/settings/BackupPreferencesCard';
 import { AppearanceCard } from '@/components/settings/AppearanceCard';
 import { EditorPreferencesCard } from '@/components/settings/EditorPreferencesCard';
 import { ExportPreferencesCard } from '@/components/settings/ExportPreferencesCard';
@@ -146,6 +147,7 @@ export function SettingsClient() {
         {/* Preferences */}
         <AppearanceCard />
         <PrivacyCard />
+        <BackupPreferencesCard authenticated={status === 'authenticated'} />
         <InteractionPreferencesCard enabled={settings.soundEffectsEnabled} onChange={settings.setSoundEffectsEnabled} />
         <RecordingPreferencesCard
           settings={{

@@ -16,18 +16,26 @@
  *
  * Version 3 adds the recovery stores (chunk + session). Version 4 adds the
  * guest editor's `local-projects` store (local project timelines + media
- * blobs). The store set of versions 1–3 is preserved untouched — never
- * rename existing stores.
+ * blobs). Version 5 adds `local-media`: device-project media blobs move out
+ * of the inline `LocalProject.media[]` array into one row per media item, so
+ * a project save no longer rewrites every blob in the row (v4 rows keep
+ * working via read-time compatibility in local-projects-store). Version 6
+ * adds `backup-sessions`: background cloud-backup state for device media
+ * (one row per media item, keyed by mediaId) so an interrupted upload can be
+ * resumed after a refresh. The store set of versions 1–5 is preserved
+ * untouched — never rename existing stores.
  */
 
 export const STUDIO_DB_NAME = 'sxs-studio';
-export const STUDIO_DB_VERSION = 4;
+export const STUDIO_DB_VERSION = 6;
 
 export const RECORDINGS_STORE = 'recordings';
 export const LOCAL_EXPORTS_STORE = 'local-exports';
 export const RECORDING_CHUNKS_STORE = 'recording-chunks';
 export const RECORDING_SESSIONS_STORE = 'recording-sessions';
 export const LOCAL_PROJECTS_STORE = 'local-projects';
+export const LOCAL_MEDIA_STORE = 'local-media';
+export const BACKUP_SESSIONS_STORE = 'backup-sessions';
 
 export function openStudioDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -70,10 +78,30 @@ export function openStudioDatabase(): Promise<IDBDatabase> {
       // v4: guest projects — one row per local project, keyed by id. Media
       // blobs live inline on the row (structured clone), so a project is a
       // single self-contained record that survives reloads and migrates to
-      // the account on sign-in.
+      // the account on sign-in. (Since v5, new saves keep only media
+      // metadata here; the bytes live in `local-media`.)
       if (!db.objectStoreNames.contains(LOCAL_PROJECTS_STORE)) {
         const store = db.createObjectStore(LOCAL_PROJECTS_STORE, { keyPath: 'id' });
         store.createIndex('updatedAt', 'updatedAt', { unique: false });
+      }
+
+      // v5: device-project media blobs, one row per media item keyed by the
+      // media id. Splitting bytes from the project row means a timeline-only
+      // save no longer rewrites every blob, and `projectId` (indexed) lets a
+      // project delete reclaim its blobs exactly.
+      if (!db.objectStoreNames.contains(LOCAL_MEDIA_STORE)) {
+        const store = db.createObjectStore(LOCAL_MEDIA_STORE, { keyPath: ['projectId', 'id'] });
+        store.createIndex('projectId', 'projectId', { unique: false });
+      }
+
+      // v6: background cloud-backup state for device media, one row per
+      // media item keyed by the media id. Kept OUT of the local-media rows so
+      // project saves (which rewrite those rows wholesale) can never clobber
+      // an in-flight upload session. `projectId` (indexed) lets a project
+      // delete find and clean up every session it owned.
+      if (!db.objectStoreNames.contains(BACKUP_SESSIONS_STORE)) {
+        const store = db.createObjectStore(BACKUP_SESSIONS_STORE, { keyPath: 'mediaId' });
+        store.createIndex('projectId', 'projectId', { unique: false });
       }
     };
 

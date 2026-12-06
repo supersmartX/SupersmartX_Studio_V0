@@ -12,6 +12,8 @@ import { createExportConfig } from '@/lib/export/export-config';
 import { getEntitlements, isPlatformLockedForUser } from '@/lib/entitlements';
 import { saveLocalExport } from '@/lib/local-exports-store';
 import { getLocalProject, saveLocalProject, type LocalProjectMedia } from '@/lib/local-projects-store';
+import { ensureLocalDurability } from '@/lib/local-storage-status';
+import { getBackupProgress, getBackupSessions, onBackupChange, reconcileProjectBackups, retryBackup, enqueueDeviceBackup } from '@/lib/media-backup';
 import { uploadCreatorExportToR2, ExportUploadError, describeUploadError } from '@/lib/export/export-upload';
 import { collectMp4Metadata, verifyExportArtifact, describeArtifactFailureForClient } from '@/lib/export/artifact-verification';
 import { assertExportSupported } from '@/lib/export/browser-support';
@@ -566,6 +568,10 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
           };
         });
         const createdAt = existing?.createdAt ?? localCreatedAtRef.current ?? new Date().toISOString();
+        // Advisory only: ask the browser to keep this data (once per session)
+        // and warn before storage pressure can silently evict it. Never
+        // blocks the save.
+        const storage = await ensureLocalDurability();
         await saveLocalProject({
           id: projectId,
           name: editorTitle.trim() || 'Untitled Project',
@@ -575,6 +581,17 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
           updatedAt: new Date().toISOString(),
         });
         localCreatedAtRef.current = createdAt;
+        // A clip removed from the timeline must not keep backing up in the
+        // background: its session (and any cloud copy) is reclaimed here.
+        // Defer cleanup failures so they never block the local save.
+        try {
+          await reconcileProjectBackups(projectId, mediaRecords.map((record) => record.id));
+        } catch (err) {
+          console.warn('Background backup reconciliation failed:', err);
+        }
+        // Always mark saved after successful local persistence; low-storage
+        // warning is advisory and does not negate the save.
+        if (storage.low) showNotice('Saved on this device — device storage is nearly full, the browser may remove local media.', 6000);
         markSaved('Saved on this device');
         return;
       }
@@ -621,6 +638,59 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     const t = setTimeout(() => { void save(); }, delay);
     return () => clearTimeout(t);
   }, [dirty, saving, exporting, conflict, save]);
+
+  // Background cloud-backup status (device projects only). Purely informative:
+  // editing runs on the local file regardless of what backup is doing. The
+  // module notifies on queue transitions and throttled progress ticks.
+  const [backupSummary, setBackupSummary] = useState<{
+    backingUp: number;
+    saved: number;
+    attention: Array<{ mediaId: string; name: string; error?: string }>;
+    progressPct: number | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!guestMode) return;
+    let cancelled = false;
+    const refresh = async () => {
+      const sessions = await getBackupSessions(projectId);
+      if (cancelled) return;
+      if (sessions.length === 0) {
+        setBackupSummary(null);
+        return;
+      }
+      const attention = sessions
+        .filter((session) => session.status === 'needs-attention')
+        .map((session) => ({ mediaId: session.mediaId, name: session.fileName, error: session.error }));
+      const backing = sessions.filter((session) => session.status === 'backing-up');
+      let loaded = 0;
+      let total = 0;
+      let known = 0;
+      for (const session of backing) {
+        const progress = await getBackupProgress(session.mediaId);
+        if (progress && progress.total > 0) {
+          loaded += progress.loaded;
+          total += progress.total;
+          known += 1;
+        } else if (session.partCount && session.uploadedPartIndexes) {
+          loaded += session.uploadedPartIndexes.length * session.partSize!;
+          total += session.partCount * session.partSize!;
+          known += 1;
+        }
+      }
+      setBackupSummary({
+        backingUp: backing.length,
+        saved: sessions.filter((session) => session.status === 'completed').length,
+        attention,
+        progressPct: known > 0 && total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null,
+      });
+    };
+    void refresh();
+    const unsubscribe = onBackupChange(() => { void refresh(); });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [guestMode, projectId]);
 
   const importSrt = useCallback(async (file: File) => {
     try {
@@ -1186,6 +1256,11 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         } satisfies MediaAssetWithUrl;
         setMedia((current) => [asset, ...current]);
         if (selected || selectedEmptyTrackId || selectedOverlayId || selectedCaptionId) addMediaFromCanvas(asset);
+        // Enqueue imported media for background cloud backup (Creator, opt-out)
+        void enqueueDeviceBackup({
+          id: projectId,
+          media: [{ id, name: file.name, type, mimeType: file.type || 'application/octet-stream', sizeBytes: file.size, durationSeconds, blob: file }],
+        });
         showNotice('Media added to this device project.', 3000);
         markDirty();
         return;
@@ -1772,6 +1847,51 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
             />
           </div>
           <span className="text-[11px] tabular-nums text-text-muted">{Math.round(exportProgress * 100)}%</span>
+        </div>
+      )}
+      {backupSummary && (
+        <div
+          className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle bg-elevated px-4 py-1.5"
+          role="status"
+          aria-live="polite"
+        >
+          {backupSummary.backingUp > 0 && (
+            <>
+              <span className="text-[11px] font-medium text-text-secondary">
+                Backing up {backupSummary.backingUp === 1 ? 'media' : `${backupSummary.backingUp} items`} to cloud…
+              </span>
+              <div
+                className="h-1 w-40 overflow-hidden rounded-full bg-border-default"
+                role="progressbar"
+                aria-label="Cloud backup progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={backupSummary.progressPct ?? undefined}
+              >
+                <div
+                  className="h-full rounded-full bg-accent transition-[width] duration-200"
+                  style={{ width: `${backupSummary.progressPct ?? 0}%` }}
+                />
+              </div>
+            </>
+          )}
+          {backupSummary.backingUp === 0 && backupSummary.saved > 0 && (
+            <span className="text-[11px] font-medium text-text-secondary">Media backed up to cloud — available on every device you sign in to.</span>
+          )}
+          {backupSummary.attention.map((item) => (
+            <span key={item.mediaId} className="flex items-center gap-2 text-[11px] text-text-secondary">
+              <span>
+                Backup needs attention: {item.name} — {item.error || 'upload failed'}. Your file is safe on this device.
+              </span>
+              <button
+                type="button"
+                onClick={() => { void retryBackup(item.mediaId); }}
+                className="shrink-0 rounded-button border border-border-default bg-elevated px-2 py-0.5 text-[11px]"
+              >
+                Retry
+              </button>
+            </span>
+          ))}
         </div>
       )}
       {error && (

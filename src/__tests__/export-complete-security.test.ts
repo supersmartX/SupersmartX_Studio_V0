@@ -12,6 +12,11 @@ vi.mock('@/lib/r2', () => ({
   // Present so the route's import binding resolves; the stubbed verifier
   // below never calls it.
   getObjectRange: vi.fn(),
+  // Multipart assembly bindings (M1): these tests exercise the single-PUT
+  // flow, so the stubs must only exist — a test sending uploadId is covered
+  // in export-presign-multipart.test.ts / export-upload-multipart.test.ts.
+  listMultipartParts: vi.fn(async () => []),
+  completeMultipartUpload: vi.fn(async () => undefined),
 }));
 // Phase 3: the complete route now parses the artifact's real bytes. Parsing
 // itself is covered exhaustively by artifact-verification.test.ts and runs for

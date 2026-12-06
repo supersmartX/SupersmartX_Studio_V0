@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
-import { findUserById, createExportJob, getActiveExportJobCount, getMonthlyExportCount } from '@/lib/db';
+import { findUserById, createExportJob, getActiveExportJobCount, getMonthlyExportCount, getPrisma } from '@/lib/db';
 import { getEntitlements, isPlanActive, clampResolution, exceedsResolutionLimit } from '@/lib/entitlements';
-import { getSignedUploadUrl, generateExportStagingKey, isR2Configured, getR2ConfigurationError } from '@/lib/r2';
-import { MAX_EXPORT_DURATION_SECONDS, describeExportDurationLimit } from '@/lib/export/export-limits';
+import { getSignedUploadUrl, generateExportStagingKey, isR2Configured, getR2ConfigurationError, createMultipartUpload, signUploadPartUrl, MULTIPART_THRESHOLD_BYTES, MULTIPART_PART_SIZE_BYTES, MULTIPART_PART_URL_EXPIRY_SECONDS } from '@/lib/r2';
+import { MAX_EXPORT_DURATION_SECONDS, MAX_EXPORT_SIZE_BYTES, MAX_EXPORT_SIZE_MB, describeExportDurationLimit } from '@/lib/export/export-limits';
 import { normalizeClaimedHasAudio } from '@/lib/export/artifact-verification';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import { findExportJobByIdAndUser, setExportJobStagingKey } from '@/lib/db';
@@ -47,15 +47,32 @@ export async function POST(request: NextRequest) {
     if (!isR2Configured()) return NextResponse.json({ error: `Storage not configured: ${getR2ConfigurationError()}` }, { status: 503 });
 
     const body = await request.json();
-    const { platformId, duration, crop, hasAudio, jobId: existingJobId } = body as {
+    const { platformId, duration, crop, hasAudio, sizeBytes, jobId: existingJobId } = body as {
       platformId: PlatformId;
       duration?: number;
       crop?: { x?: number; y?: number; zoom?: number };
       hasAudio?: unknown;
+      sizeBytes?: number;
       jobId?: string;
     };
 
     if (!platformId) return NextResponse.json({ error: 'Missing platformId' }, { status: 400 });
+    // The client's byte count decides multipart vs single-PUT. It is never a
+    // security control — the authoritative size check is the server-verified
+    // R2 object in /api/exports/complete — but a claim above the export cap is
+    // refused here so no bandwidth is spent on an artifact that cannot be
+    // accepted. A missing/invalid sizeBytes falls back to the legacy
+    // single-PUT response so older clients keep working unchanged.
+    let claimedSizeBytes: number | null = null;
+    if (sizeBytes !== undefined) {
+      if (typeof sizeBytes !== 'number' || !Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+        return NextResponse.json({ error: 'Invalid sizeBytes' }, { status: 400 });
+      }
+      if (sizeBytes > MAX_EXPORT_SIZE_BYTES) {
+        return NextResponse.json({ error: `File too large (max ${MAX_EXPORT_SIZE_MB}MB)` }, { status: 413 });
+      }
+      claimedSizeBytes = sizeBytes;
+    }
     // The launch matrix only. `custom` is a legacy compatibility id with no
     // preset, so accepting it here would let a caller set arbitrary dimensions
     // and bypass the single source of truth.
@@ -134,8 +151,62 @@ export async function POST(request: NextRequest) {
     }
 
     const key = generateExportStagingKey(session.user.id, jobId);
-    if (!await setExportJobStagingKey(jobId, session.user.id, key)) {
+
+    // Try to set staging key; if it fails, the job may have a stale key from a
+    // previous attempt (e.g. multipart create failed). Allow overwrite by
+    // clearing the stale key first, then setting the new one.
+    let stagingSet = await setExportJobStagingKey(jobId, session.user.id, key);
+    if (!stagingSet) {
+      // Clear any stale staging key and retry once
+      await getPrisma().exportJob.updateMany({
+        where: { id: jobId, userId: session.user.id },
+        data: { stagingR2Key: null },
+      });
+      stagingSet = await setExportJobStagingKey(jobId, session.user.id, key);
+    }
+    if (!stagingSet) {
       return NextResponse.json({ error: 'Job is not available for upload' }, { status: 409 });
+    }
+
+    // Large artifacts upload as multipart, mirroring the media-asset path: a
+    // single presigned PUT dies when the transfer outlives its 15-minute
+    // expiry, which on a slow uplink every multi-hundred-MB export does, and
+    // the browser offers no progress for one huge request. Parts are signed
+    // against the SAME server-pinned staging key, so /api/exports/complete
+    // assembles them in place and every downstream check (HEAD, artifact
+    // verification, finalization lease, quotas) applies unchanged.
+    if (claimedSizeBytes !== null && claimedSizeBytes > MULTIPART_THRESHOLD_BYTES) {
+      let uploadId: string;
+      try {
+        uploadId = await createMultipartUpload(key, 'video/mp4');
+      } catch {
+        // If multipart creation fails, clear the staging key so a retry can
+        // create a fresh one. The job stays in 'uploading' and is retryable.
+        await getPrisma().exportJob.updateMany({
+          where: { id: jobId, userId: session.user.id },
+          data: { stagingR2Key: null },
+        });
+        return NextResponse.json({ error: 'Failed to create multipart upload' }, { status: 500 });
+      }
+      const partCount = Math.ceil(claimedSizeBytes / MULTIPART_PART_SIZE_BYTES);
+      const partUrls = await Promise.all(
+        Array.from({ length: partCount }, (_, i) =>
+          signUploadPartUrl(key, uploadId, i + 1, MULTIPART_PART_URL_EXPIRY_SECONDS),
+        ),
+      );
+      return NextResponse.json({
+        jobId,
+        key,
+        outputWidth: clampedW,
+        outputHeight: clampedH,
+        multipart: {
+          uploadId,
+          partSize: MULTIPART_PART_SIZE_BYTES,
+          partCount,
+          partUrls,
+          expiresIn: MULTIPART_PART_URL_EXPIRY_SECONDS,
+        },
+      });
     }
 
     const uploadUrl = await getSignedUploadUrl(key, 'video/mp4', 900);

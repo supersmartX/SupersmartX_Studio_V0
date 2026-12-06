@@ -167,24 +167,34 @@ Live checkout and cancellation mutations are disabled in code. The implemented c
 
 ### `POST /api/exports/presigned-put`
 - **AUTH**: session. **Free is rejected before any storage logic** — `403 "Free plan uses local export"` (a plan property, resolved before R2 configuration checks).
-- **INPUT**: `{ platformId, duration?, crop?, hasAudio?, jobId? }`.
-- **SERVER VALIDATION**: platform in launch matrix (`custom` → `400`); `duration` ≤ plan `maxDurationSeconds` (Free: 600 s) and ≤ `MAX_EXPORT_DURATION_SECONDS` (claim-based UX pre-check; the **authoritative** check is server-verified byte size in `complete`); crop requires `canCrop` (Free → `403`); dimensions = clamped preset (never client input); optional `jobId` must be an owned, non-terminal job (`409` otherwise); `hasAudio` normalised into the job config as the encoder's ground-truth claim.
+- **INPUT**: `{ platformId, duration?, crop?, hasAudio?, sizeBytes?, jobId? }`.
+- **SERVER VALIDATION**: platform in launch matrix (`custom` → `400`); `duration` ≤ plan `maxDurationSeconds` (Free: 600 s) and ≤ `MAX_EXPORT_DURATION_SECONDS` (claim-based UX pre-check; the **authoritative** check is server-verified byte size in `complete`); `sizeBytes` (when present) must be a positive finite number (`400`) and ≤ `MAX_EXPORT_SIZE_BYTES` (`413` — a claim-based pre-check so no bandwidth is spent on an artifact that cannot be accepted); crop requires `canCrop` (Free → `403`); dimensions = clamped preset (never client input); optional `jobId` must be an owned, non-terminal job (`409` otherwise); `hasAudio` normalised into the job config as the encoder's ground-truth claim.
 - **OWNER CHECK**: session user from DB; existing job by id+user.
-- **DB/R2 EFFECT**: creates or reuses `export_jobs` row; writes `staging_r2_key` atomically (`setExportJobStagingKey` → `409` if lost the race).
-- **SUCCESS**: `200 { jobId, key, uploadUrl, expiresIn: 900, outputWidth, outputHeight }` — presigned PUT, content-type `video/mp4`, 15-minute TTL.
-- **FAILURES**: `400` missing/invalid platform or job; `401`; `403` plan expired / upgrade / Free / duration / crop / resolution; `409` job not available (terminal, or staging key race); `429` rate limit or ≥3 concurrent; `503` R2 unconfigured; `500`.
+- **DB/R2 EFFECT**: creates or reuses `export_jobs` row; writes `staging_r2_key` atomically (`setExportJobStagingKey` → `409` if lost the race). Multipart branch additionally creates an R2 multipart session on the pinned staging key.
+- **SUCCESS (single-PUT, ≤ 32 MB or absent/older-client `sizeBytes`)**: `200 { jobId, key, uploadUrl, expiresIn: 900, outputWidth, outputHeight }` — presigned PUT, content-type `video/mp4`, 15-minute TTL.
+- **SUCCESS (multipart, claimed size > `MULTIPART_THRESHOLD_BYTES` = 32 MB)**: `200 { jobId, key, outputWidth, outputHeight, multipart: { uploadId, partSize: 8 MB, partCount, partUrls[], expiresIn: 21600 } }` — one presigned PUT URL per part (6-hour TTL), all signed against the SAME server-pinned staging key. The `sizeBytes` claim is a routing hint, never a security control: the authoritative size check stays in `complete`.
+- **FAILURES**: `400` missing/invalid platform, job, or `sizeBytes`; `401`; `403` plan expired / upgrade / Free / duration / crop / resolution; `409` job not available (terminal, or staging key race); `413` claimed size above the export cap; `429` rate limit or ≥3 concurrent; `503` R2 unconfigured; `500` (multipart session creation failure leaves the job retryable — re-presign reuses it).
 - **RATE LIMIT**: 10 / h per user (throttled **before** DB lookup on purpose).
 - **IDEMPOTENCY**: `staging_r2_key` write is atomic single-key — second concurrent issuance for the same job loses → `409`.
 
+### `POST /api/exports/abort` (multipart cleanup)
+- **AUTH**: session. Mirrors `media-assets/abort`, scoped to the export staging prefix.
+- **INPUT**: `{ r2Key, uploadId }` (bounded 4 KiB body) — `r2Key` must start with `staging/{uid}/` and be ≤ 512 chars (`400 Invalid r2Key` otherwise); `uploadId` 1–256 chars (`400 Invalid uploadId`).
+- **DB/R2 EFFECT**: `abortMultipartUpload` on the caller's own staging key. Client-side this is best-effort: `uploadCreatorExportToR2` swallows abort failures so cleanup never masks the real upload error. A session already completed/aborted answers `500` (NoSuchUpload) — harmless for the client, which ignores the result.
+- **FAILURES**: `400` invalid r2Key/uploadId/JSON; `401`; `413` body > 4 KiB; `429` rate limit; `500` R2 unconfigured or R2 error (incl. unknown uploadId).
+- **RATE LIMIT**: 30 / h per user (`export-abort:` key).
+- **IDEMPOTENCY**: aborting an already-completed or already-aborted session succeeds — safe to call from retry/cancel paths.
+
 ### `POST /api/exports/complete` — the Phase 3 authority
 - **AUTH**: session; owner-scoped job.
-- **INPUT**: `{ jobId, key, fileSize, mimeType, platformId, outputWidth, outputHeight, duration?, hasAudio? }` — all client claims.
+- **INPUT**: `{ jobId, key, fileSize, mimeType, platformId, outputWidth, outputHeight, duration?, hasAudio?, uploadId? }` — all client claims. `uploadId` (present only for multipart uploads) is forwarded by the client from the presign response; it is never persisted and never trusted as a part list.
 - **SERVER VALIDATION** (in execution order):
   1. Required fields; `fileSize > MAX_EXPORT_SIZE_BYTES` → `413`; `mimeType` (if present) must be `video/mp4` → `400`.
   2. Job exists and is owned (`400` invalid job).
   3. **Replay echo**: a completed job whose staging key matches returns `200 { exportId, r2Key }` — but only after verifying the referenced `exports` row is really owned by this user (tampered/legacy `resultExportId` → `409`). Completed-without-match → `409`; failed → `409`.
   4. **Key binding**: `key` must equal the job's server-pinned `staging_r2_key` (`403 Key mismatch`) and live under the caller's own `staging/{uid}/` prefix (`403 Invalid key`) — cross-user keys and already-final objects never pass.
   5. Platform must be in the launch matrix; must not be locked for the plan (Free → `403`); must equal the **job config's** platform (`400 Platform mismatch`); `outputWidth/Height` must equal `clampResolution(preset, plan)` exactly (`400`).
+  5b. **Multipart assembly (M1)** — when `uploadId` is present: validated (1–256 chars → `400`), then the parts R2 actually holds are listed server-side (`listMultipartParts`) and assembled at the SAME pinned staging key (`completeMultipartUpload`). Browsers cannot read part ETags, so the client never supplies a part list. An assembly attempt that throws falls through to the HEAD in step 6 instead of failing: the most common cause is a retry after the parts were already assembled (e.g. a `502` during finalization), where the assembled staging object is exactly what the retry must find. A genuinely missing object fails at the HEAD with `400 Object not found, upload first`. Zero listed parts → `400 Uploaded parts could not be assembled`.
   6. **Server-side object inspection** (`headObject`): object must exist with size > 0 (`400`); size ≤ `MAX_EXPORT_SIZE_BYTES` else staging object **deleted** and `413`; client `fileSize` disagreement (>1 KiB) only logged — server size wins; content-type must be `video/mp4`/`application/mp4` else staging deleted + `400`; missing eTag → `503`.
   7. **Phase 3 artifact verification** — `collectMp4Metadata` walks the stored object with **bounded ranged reads pinned to the eTag** (16 KiB head, 8-byte box headers, moov box; mdat payload up to 2 GiB is **never** buffered), then `verifyExportArtifact` checks structure (`ftyp`/`moov`/`mdat`/video track), dimensions, duration (tolerance vs claimed/job duration), audio expectation (`hasAudio` claim from the encoder's probe), and size. Failure → staging object deleted, `400` with a described failure (job stays `uploading`, so corrected re-upload + complete can retry). Reader/IO errors are **not** caught here: they surface as retryable `500` with the staging object intact (they are not evidence against the artifact).
   8. **Finalization claim**: `claimExportJobFinalization` (atomic token). Losing the race → `409` unless the winner already completed (then echo).
@@ -196,7 +206,7 @@ Live checkout and cancellation mutations are disabled in code. The implemented c
 - **SUCCESS**: `200 { exportId, r2Key }`.
 - **FAILURES**: `400` missing/invalid fields, invalid job/platform/dimensions, key issues are `403`, artifact verification failure, object missing/empty, bad content-type; `401`; `403` plan/campaign/quota/key; `409` concurrent finalization / already completed / failed / replay-without-owned-row; `413` oversize (client claim or verified object); `429` rate limit; `502` finalized-object verification failed; `503` R2/eTag; `500` IO (staging kept — retryable).
 - **RATE LIMIT**: 30 / h per user.
-- **IDEMPOTENCY**: full replay echo for completed jobs (verified ownership), atomic finalization token, atomic quota reverts — a duplicate completion is either a harmless echo or a `409`, never a double charge. **The server is the final authority: it verifies the actual bytes before any claim, quota, or DB write exists.**
+- **IDEMPOTENCY**: full replay echo for completed jobs (verified ownership), atomic finalization token, atomic quota reverts — a duplicate completion is either a harmless echo or a `409`, never a double charge. **The server is the final authority: it verifies the actual bytes before any claim, quota, or DB write exists.** Multipart adds one wrinkle: a completion that fails during finalization after assembly can be retried — the retry's ListParts returns zero parts (session consumed), the assembly step falls through, and the HEAD finds the already-assembled staging object.
 
 ---
 
@@ -316,6 +326,7 @@ Live checkout and cancellation mutations are disabled in code. The implemented c
 | `export-jobs` POST | 30 / h (+3 concurrent) | user |
 | `exports/complete` | 30 / h | user |
 | `exports/presigned-put` | 10 / h | user |
+| `exports/abort` | 30 / h | user |
 | `exports/[id]` DELETE | 30 / h | user |
 | `user/delete` | 5 / h | user |
 | `feedback` | 3 / h | user |

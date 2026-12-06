@@ -47,6 +47,8 @@ vi.mock('@/lib/r2', () => ({
     if (start >= bytes.byteLength) return new Uint8Array(0);
     return bytes.subarray(start, Math.min(endInclusive + 1, bytes.byteLength));
   }),
+  listMultipartParts: vi.fn(async () => []),
+  completeMultipartUpload: vi.fn(async () => undefined),
 }));
 
 import { auth } from '@/auth';

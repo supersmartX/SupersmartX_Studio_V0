@@ -7,6 +7,8 @@ import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
 import { useShell } from '@/components/shell/ShellContext';
 import { listLocalProjects, saveLocalProject } from '@/lib/local-projects-store';
+import { ensureLocalDurability } from '@/lib/local-storage-status';
+import { enqueueDeviceBackup, resumePendingBackups } from '@/lib/media-backup';
 import { getAllRecordings } from '@/lib/recording-store';
 import { mediaTypeOfFile, probeMediaDuration } from '@/lib/media-import';
 import { uploadMediaToStorage } from '@/lib/media-upload';
@@ -136,13 +138,22 @@ export function StudioLanding() {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+  // A previous visit may have left a backup interrupted (tab closed, lost
+  // connectivity). Resume once per page load — the module dedupes internally.
+  useEffect(() => {
+    if (isAuthenticated) void resumePendingBackups();
+  }, [isAuthenticated]);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  // The hidden input serves both import modes; the click decides which one
+  // the chosen file is routed to (local-first by default, cloud on demand).
+  const importModeRef = useRef<'local' | 'cloud'>('local');
 
   const openAsDeviceProject = useCallback(async (file: File, type: 'video' | 'image' | 'audio', durationSeconds: number | null) => {
     const suffix = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const localId = `local-${suffix}`;
-    await saveLocalProject({
+    const project = {
       id: localId,
       name: file.name.replace(/\.[^.]+$/, '') || 'Imported video',
       timeline: createDefaultTimeline(),
@@ -157,12 +168,29 @@ export function StudioLanding() {
       }],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
+    };
+    await saveLocalProject(project);
+    // Best-effort durability: ask the browser to keep this data (no eviction
+    // under storage pressure) and warn BEFORE it silently drops bytes. Never
+    // blocks the import — fire-and-forget so navigation is instant.
+    ensureLocalDurability().then((storage) => {
+      if (mountedRef.current && storage.low) {
+        setImportNotice('Device storage is nearly full — the browser may remove local media. Export or free up space to keep it safe.');
+      }
     });
+    // Background cloud backup (Creator, opt-out in Settings): the editor
+    // navigation below is NOT awaited on it — editing starts on the local
+    // file while the original is copied to storage. Free-plan users are
+    // filtered server-side too (F-01); the queue treats a 403 as
+    // needs-attention only for sessions that already exist, so the caller
+    // gates here to keep Free users out of the flow entirely.
+    if (isAuthenticated) void enqueueDeviceBackup(project);
     if (mountedRef.current) router.push(`/studio/editor/${encodeURIComponent(localId)}`);
-  }, [router]);
+  }, [isAuthenticated, router]);
 
-  const handleImportFile = useCallback(async (file: File) => {
+  const handleImportFile = useCallback(async (file: File, options?: { toCloud?: boolean }) => {
     setImportError(null);
+    setImportNotice(null);
     const type = mediaTypeOfFile(file);
     if (!type) {
       setImportError(`Unsupported file: ${file.name}`);
@@ -177,9 +205,12 @@ export function StudioLanding() {
     try {
       const durationSeconds = await probeMediaDuration(file, type);
 
-      // Signed-in creators: a cloud project keeps the media with the project
-      // everywhere they sign in. Free plan presigns 403 → device project.
-      if (isAuthenticated) {
+      // Local-first default: the file stays on this device and the editor
+      // opens immediately — no upload waits between picking a file and the
+      // first edit, on every plan. Creator keeps an explicit "upload to
+      // cloud" action below; Free is local-only by contract (F-01), which
+      // local-first IS.
+      if (options?.toCloud && isAuthenticated) {
         try {
           // Upload BEFORE creating the project: upload → complete.
           // A failed upload then leaves no empty cloud project behind (there
@@ -269,7 +300,7 @@ export function StudioLanding() {
             onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = '';
-              if (file) void handleImportFile(file);
+              if (file) void handleImportFile(file, { toCloud: importModeRef.current === 'cloud' });
             }}
           />
 
@@ -286,7 +317,7 @@ export function StudioLanding() {
             </Link>
             <button
               type="button"
-              onClick={() => importInputRef.current?.click()}
+              onClick={() => { importModeRef.current = 'local'; importInputRef.current?.click(); }}
               disabled={importing}
               aria-label="Import Video — choose a file from this device"
               className="group flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface p-5 text-left transition-all duration-150 hover:border-accent/40 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-wait disabled:opacity-70"
@@ -298,7 +329,7 @@ export function StudioLanding() {
               <span className="text-[13px] leading-relaxed text-text-secondary">
                 {importing
                   ? 'Setting up your project — the editor opens next.'
-                  : 'Pick a file from this device and open it in the editor'}
+                  : 'Pick a file from this device and start editing instantly — it stays on this device'}
               </span>
             </button>
             <Link
@@ -313,8 +344,24 @@ export function StudioLanding() {
             </Link>
           </section>
 
+          {isAuthenticated && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => { importModeRef.current = 'cloud'; importInputRef.current?.click(); }}
+                disabled={importing}
+                className="text-xs text-text-muted underline-offset-2 transition-colors hover:text-text-primary hover:underline disabled:cursor-wait disabled:opacity-70"
+              >
+                Upload to cloud instead — keeps the media with the project on every device
+              </button>
+            </div>
+          )}
+
           {importError && (
             <p role="alert" className="text-[13px] text-error">{importError}</p>
+          )}
+          {importNotice && (
+            <p className="text-[13px] text-text-secondary">{importNotice}</p>
           )}
 
           <section aria-label="Recent work" className="grid gap-6 lg:grid-cols-3">

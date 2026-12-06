@@ -7,8 +7,8 @@
  * single presigned PUT expires after 15 minutes, which a real recording on a
  * slow uplink outlives, and the browser offers no progress for one huge
  * request. Above the server's threshold the presign response instead carries
- * multipart parameters; this module uploads the parts with bounded
- * concurrency, per-part retries, byte-accurate progress, and aborts the
+ * multipart parameters; this module uploads the parts in parallel with
+ * per-part retries, byte-accurate progress, and aborts the
  * server-side upload if anything fails so partial parts do not linger as
  * billed storage. The caller forwards the returned uploadId (when present)
  * to /complete — the server assembles the parts itself, since browsers
@@ -45,7 +45,12 @@ export interface UploadMediaOptions {
 const MULTIPART_CONCURRENCY = 3;
 const PART_ATTEMPTS = 3;
 
-function xhrPut(
+/**
+ * Single presigned PUT with byte-accurate progress and abort. Exported for
+ * the background-backup queue, which drives presign/PUT/complete itself so a
+ * session can be persisted between steps and resumed after a refresh.
+ */
+export function xhrPut(
   url: string,
   body: Blob,
   contentType: string,
@@ -82,6 +87,68 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export interface UploadPartsOptions {
+  partUrls: string[];
+  partSize: number;
+  partCount: number;
+  contentType: string;
+  /** Byte-accurate upload progress (loaded, total), summed across in-flight parts. */
+  onProgress?: (loaded: number, total: number) => void;
+  signal?: AbortSignal;
+  /**
+   * Resume support: 0-based indexes of parts already stored server-side
+   * (reported by /api/media-assets/resume). They are skipped and count as
+   * fully transferred in progress. Omit for a fresh upload.
+   */
+  uploadedPartIndexes?: number[];
+}
+
+/**
+ * Uploads a Blob as presigned multipart parts in parallel (all parts at once,
+ * matching the media-asset path this was extracted from) with per-part
+ * retries. Shared by every multipart consumer (media assets and
+ * export staging): part URLs come from the caller's presign response, and
+ * aborting the server-side upload on failure is the CALLER's job, because the
+ * abort endpoint (and the key prefix it enforces) differ per path.
+ */
+export async function uploadBlobParts(
+  blob: Blob,
+  { partUrls, partSize, partCount, contentType, onProgress, signal, uploadedPartIndexes }: UploadPartsOptions,
+): Promise<void> {
+  const alreadyUploaded = new Set(uploadedPartIndexes ?? []);
+  const partLoaded = Array.from({ length: partCount }, (_, i) =>
+    alreadyUploaded.has(i) ? Math.max(0, Math.min(partSize, blob.size - i * partSize)) : 0);
+  const report = () => {
+    onProgress?.(partLoaded.reduce((sum, n) => sum + n, 0), blob.size);
+  };
+
+  const uploadPart = async (index: number): Promise<void> => {
+    if (alreadyUploaded.has(index)) return;
+    const start = index * partSize;
+    const chunk = blob.slice(start, Math.min(start + partSize, blob.size));
+    for (let attempt = 1; attempt <= PART_ATTEMPTS; attempt++) {
+      if (signal?.aborted) throw new MediaUploadError('Upload canceled');
+      try {
+        await xhrPut(partUrls[index], chunk, contentType, signal, (loaded) => {
+          partLoaded[index] = loaded;
+          report();
+        });
+        partLoaded[index] = chunk.size;
+        report();
+        return;
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        if (attempt === PART_ATTEMPTS) throw err;
+        partLoaded[index] = 0;
+        report();
+        await delay(1000 * attempt);
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: partCount }, (_, i) => uploadPart(i)));
+}
+
 export async function uploadMediaToStorage(
   file: Blob,
   { fileName, contentType, onProgress, signal }: UploadMediaOptions,
@@ -112,36 +179,8 @@ export async function uploadMediaToStorage(
 
   if (p.multipart && p.r2Key) {
     const { uploadId, partSize, partCount, partUrls } = p.multipart;
-    const partLoaded = new Array<number>(partCount).fill(0);
-    const report = () => {
-      onProgress?.(partLoaded.reduce((sum, n) => sum + n, 0), file.size);
-    };
-
-    const uploadPart = async (index: number): Promise<void> => {
-      const start = index * partSize;
-      const chunk = file.slice(start, Math.min(start + partSize, file.size));
-      for (let attempt = 1; attempt <= PART_ATTEMPTS; attempt++) {
-        if (signal?.aborted) throw new MediaUploadError('Upload canceled');
-        try {
-          await xhrPut(partUrls[index], chunk, pinnedType, signal, (loaded) => {
-            partLoaded[index] = loaded;
-            report();
-          });
-          partLoaded[index] = chunk.size;
-          report();
-          return;
-        } catch (err) {
-          if (signal?.aborted) throw err;
-          if (attempt === PART_ATTEMPTS) throw err;
-          partLoaded[index] = 0;
-          report();
-          await delay(1000 * attempt);
-        }
-      }
-    };
-
     try {
-      await Promise.all(Array.from({ length: partCount }, (_, i) => uploadPart(i)));
+      await uploadBlobParts(file, { partUrls, partSize, partCount, contentType: pinnedType, onProgress, signal });
       return { r2Key: p.r2Key, contentType: pinnedType, uploadId };
     } catch (err) {
       // Best effort: dropped parts keep billing as incomplete multipart

@@ -1,5 +1,7 @@
 ﻿import { PrismaClient } from '@prisma/client';
 
+export type { PrismaClient };
+
 /**
  * PostgreSQL / Prisma connection for SupersmartX Studio.
  *

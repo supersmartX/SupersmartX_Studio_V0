@@ -12,6 +12,8 @@ vi.mock('@/lib/r2', () => ({
   getSignedUploadUrl: vi.fn(async () => 'https://signed.example/upload'),
   generateExportKey: (userId: string) => `exports/${userId}/generated.mp4`,
   generateExportStagingKey: (userId: string, jobId: string) => `staging/${userId}/${jobId}-staging.mp4`,
+  createMultipartUpload: vi.fn(async () => 'upload-id'),
+  signUploadPartUrl: vi.fn(async () => 'https://signed.example/part'),
 }));
 
 import { auth } from '@/auth';

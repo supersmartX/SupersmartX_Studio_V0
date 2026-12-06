@@ -347,6 +347,17 @@ export interface MultipartPart {
   ETag: string;
 }
 
+// Shared multipart sizing for every direct-to-R2 upload path (media assets and
+// export staging alike). Keeping them here prevents the two presign routes from
+// drifting apart: a single presigned PUT dies when the transfer outlives its
+// 15-minute expiry, which on a slow uplink every real recording does. 8 MB
+// parts keep the per-part count modest (2 GiB / 8 MB = 256 parts, far under
+// R2's 10,000-part limit) while letting clients show progress and retry
+// individual failures. Part URLs outlive the whole transfer.
+export const MULTIPART_THRESHOLD_BYTES = 32 * 1024 * 1024;
+export const MULTIPART_PART_SIZE_BYTES = 8 * 1024 * 1024;
+export const MULTIPART_PART_URL_EXPIRY_SECONDS = 6 * 60 * 60;
+
 /**
  * Multipart upload support. Large assets (recordings run to hundreds of MB)
  * cannot finish inside a single presigned PUT on a slow uplink — the signed

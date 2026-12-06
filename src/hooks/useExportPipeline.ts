@@ -167,10 +167,11 @@ export function useExportPipeline(): UseExportPipelineReturn {
       setExportJobs((prev) => prev.map((item) => item.id === jobId ? { ...item, status: 'encoding', serverJobId, progress: 0 } : item));
 
       let lastReportedBucket = -1;
+      let lastReportedProgress = 0;
       const encoded = await encodeExport({ master, config: exportConfig, signal: abortController.signal, watermarkRequired: watermarkRequired || false, onProgress: (progress) => {
         onProgress?.(progress);
         const bucket = Math.floor(progress * 10);
-        if (serverJobId && bucket > lastReportedBucket) { lastReportedBucket = bucket; fetch(`/api/export-jobs/${serverJobId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'encoding', progress: Math.round(progress * 100) }), signal: abortController.signal }).catch(() => {}); }
+        if (serverJobId && bucket > lastReportedBucket) { lastReportedBucket = bucket; lastReportedProgress = Math.max(lastReportedProgress, Math.round(progress * 100)); fetch(`/api/export-jobs/${serverJobId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'encoding', progress: Math.round(progress * 100) }), signal: abortController.signal }).catch(() => {}); }
       }});
       const resultBlob = encoded.blob;
 
@@ -214,7 +215,23 @@ export function useExportPipeline(): UseExportPipelineReturn {
       if (watermarkRequired) {
         try { await saveLocalExport({ id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, blob: resultBlob, platform: exportConfig.platformId, outputWidth: exportConfig.outputWidth, outputHeight: exportConfig.outputHeight, fileSize: resultBlob.size }); } catch {}
       } else {
-        const uploaded = await uploadCreatorExportToR2(resultBlob, exportConfig, master.duration, abortController.signal, serverJobId, encoded.hasAudio);
+        // Upload progress rides the existing 10%-bucket PATCH pattern, mapped
+        // into the tail band (90-99) and never allowed to regress below the
+        // progress the encode phase already reported. `completed` (100) stays
+        // server-only.
+        let lastUploadBucket = -1;
+        const uploaded = await uploadCreatorExportToR2(resultBlob, exportConfig, master.duration, abortController.signal, serverJobId, encoded.hasAudio, (fraction) => {
+          const bucket = Math.floor(fraction * 10);
+          if (bucket > lastUploadBucket) {
+            lastUploadBucket = bucket;
+            const next = Math.min(99, Math.max(lastReportedProgress, 90 + bucket));
+            if (next > lastReportedProgress) {
+              lastReportedProgress = next;
+              setExportJobs((prev) => prev.map((item) => item.id === jobId ? { ...item, status: 'uploading', progress: next } : item));
+              if (serverJobId) fetch(`/api/export-jobs/${serverJobId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'uploading', progress: next }), signal: abortController.signal }).catch(() => {});
+            }
+          }
+        });
         exportId = uploaded.exportId;
         r2Key = uploaded.r2Key;
         if (uploaded.serverJobId) serverJobId = uploaded.serverJobId;

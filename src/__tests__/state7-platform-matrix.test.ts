@@ -22,6 +22,10 @@ vi.mock('@/lib/r2', () => ({
   copyRecording: vi.fn().mockResolvedValue(undefined),
   deleteRecording: vi.fn(),
   deleteObject: vi.fn(),
+  createMultipartUpload: vi.fn(async () => 'upload-id'),
+  signUploadPartUrl: vi.fn(async () => 'https://r2.example/part'),
+  listMultipartParts: vi.fn(async () => []),
+  completeMultipartUpload: vi.fn(async () => undefined),
   getObjectRange: vi.fn(async (_key: string, start: number, endInclusive: number) => {
     const bytes = r2State.artifact;
     if (!bytes) throw new Error('artifact bytes were not set for this test');

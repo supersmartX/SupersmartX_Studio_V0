@@ -32,6 +32,8 @@ import {
   getObjectRange,
   headObject,
   isR2Configured,
+  listMultipartParts,
+  completeMultipartUpload,
 } from '@/lib/r2';
 import { collectMp4Metadata, describeArtifactFailure, normalizeClaimedDuration, normalizeClaimedHasAudio, verifyExportArtifact } from '@/lib/export/artifact-verification';
 import { MAX_EXPORT_SIZE_BYTES, MAX_EXPORT_SIZE_MB } from '@/lib/export/export-limits';
@@ -77,7 +79,7 @@ export async function POST(request: NextRequest) {
     if (!entitlements.canExport) return NextResponse.json({ error: 'Upgrade required' }, { status: 403 });
 
     const body = await request.json();
-    const { jobId, key, fileSize, mimeType, platformId, outputWidth, outputHeight, duration, hasAudio } = body as {
+    const { jobId, key, fileSize, mimeType, platformId, outputWidth, outputHeight, duration, hasAudio, uploadId } = body as {
       jobId: string;
       key: string;
       fileSize: number;
@@ -87,6 +89,7 @@ export async function POST(request: NextRequest) {
       outputHeight: number;
       duration?: unknown;
       hasAudio?: unknown;
+      uploadId?: unknown;
     };
 
     if (!jobId || !key || !fileSize || !platformId) return NextResponse.json({ error: 'Missing fields' }, { status: 400 });
@@ -140,6 +143,35 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Output dimensions do not match the validated export configuration' }, { status: 400 });
     }
     if (!isR2Configured()) return NextResponse.json({ error: `Storage not configured: ${getR2ConfigurationError()}` }, { status: 503 });
+
+    // Multipart uploads arrive as an upload id, never a client-trusted part
+    // list (browsers cannot read part ETags). The parts R2 actually holds are
+    // listed server-side and assembled at the SAME pinned staging key, so the
+    // HEAD + artifact verification below applies to multipart and single-PUT
+    // uploads identically. An assembly attempt that throws falls through to
+    // the HEAD below instead of failing here: the most common cause is a
+    // retry after the parts were already assembled (e.g. a 502 during
+    // finalization), where the assembled staging object is exactly what the
+    // retry must find. A genuinely missing object fails at the HEAD with
+    // 'Object not found, upload first'.
+    if (uploadId !== undefined) {
+      const uploadIdStr = String(uploadId);
+      if (uploadIdStr.length === 0 || uploadIdStr.length > 256) {
+        return NextResponse.json({ error: 'Invalid multipart upload id' }, { status: 400 });
+      }
+      try {
+        const parts = await listMultipartParts(stagingKey, uploadIdStr);
+        if (parts.length === 0) {
+          // Upload ID consumed/expired — fall through to HEAD to find already-assembled object
+        } else {
+          await completeMultipartUpload(stagingKey, uploadIdStr, parts);
+        }
+      } catch (err) {
+        // NoSuchUpload or other: fall through to HEAD to find already-assembled object
+        // Other errors propagate as 500 from outer handler
+        if (!(err instanceof Error && err.name === 'NoSuchUpload')) throw err;
+      }
+    }
 
     const source = await headObject(stagingKey);
     if (!source || source.size <= 0) return NextResponse.json({ error: 'Object not found, upload first' }, { status: 400 });

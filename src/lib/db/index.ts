@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
-import { getPrisma } from './prisma';
+import { getPrisma, type PrismaClient } from './prisma';
 import type { StoredUser, ResetToken, PlanType, ExportRecord, ExportJobRecord, ExportJobStatus } from '@/types/db';
 
 /**
@@ -24,6 +24,9 @@ import type { StoredUser, ResetToken, PlanType, ExportRecord, ExportJobRecord, E
  * keeps reporting the same value it always did.
  */
 export const SCHEMA_VERSION = 14;
+
+export { getPrisma };
+export type { PrismaClient };
 
 let migrationPromise: Promise<void> | null = null;
 
