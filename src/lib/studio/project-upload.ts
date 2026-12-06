@@ -1,4 +1,5 @@
 import type { ProjectCloudSaveState } from '@/lib/studio/project-save';
+import { MediaUploadError, uploadMediaToStorage, type UploadedMediaRef } from '@/lib/media-upload';
 
 /**
  * IA §3.2 — the cloud portion of a project save, extracted from the studio
@@ -55,35 +56,22 @@ export async function uploadRecordingToProject(
 
   try {
     const contentType = blob.type || recording.mimeType || 'video/webm';
-    const presignRes = await fetch('/api/media-assets/presign', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    let upload: UploadedMediaRef;
+    try {
+      upload = await uploadMediaToStorage(blob, {
         fileName: `studio-recording-${recording.id || Date.now()}.${extensionForContentType(contentType)}`,
         contentType,
-        sizeBytes: blob.size,
-      }),
-    });
-    const presign = await presignRes.json().catch(() => ({}));
-    // F-01: Free is local-only by contract. The presign route answers with a
-    // plan verdict (403) BEFORE any storage-configuration answer, so this is
-    // a final state, not a failure — no retry button is offered for it.
-    if (presignRes.status === 403) {
-      return { r2Key: null, cloud: 'device-only' };
+      });
+    } catch (err) {
+      // F-01: Free is local-only by contract. The presign route answers with a
+      // plan verdict (403) BEFORE any storage-configuration answer, so this is
+      // a final state, not a failure — no retry button is offered for it.
+      if (err instanceof MediaUploadError && err.status === 403) {
+        return { r2Key: null, cloud: 'device-only' };
+      }
+      throw err;
     }
-    if (!presignRes.ok || !presign?.uploadUrl) {
-      return { r2Key: null, cloud: 'failed' };
-    }
-
-    const putRes = await fetch(presign.uploadUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': contentType },
-      body: blob,
-    });
-    if (!putRes.ok || !presign.r2Key) {
-      return { r2Key: null, cloud: 'failed' };
-    }
-    const r2Key = String(presign.r2Key);
+    const r2Key = String(upload.r2Key);
 
     const completeRes = await fetch('/api/media-assets/complete', {
       method: 'POST',
@@ -91,10 +79,11 @@ export async function uploadRecordingToProject(
       body: JSON.stringify({
         r2Key,
         name: `Studio recording ${new Date().toLocaleString()}`,
-        mimeType: contentType,
+        mimeType: upload.contentType,
         type: 'video',
         sizeBytes: blob.size,
         durationSeconds: recording.duration,
+        uploadId: upload.uploadId ?? undefined,
         metadata: { source: 'studio', masterRecordingId: recording.id },
       }),
     });

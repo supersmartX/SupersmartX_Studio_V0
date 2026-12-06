@@ -23,6 +23,7 @@ import {
 import type { PlanType } from '@/types/db';
 import { LibraryWorkspaceHeader } from '@/components/library/LibraryWorkspaceHeader';
 import { validateUploadFile } from '@/lib/upload-validation';
+import { uploadMediaToStorage } from '@/lib/media-upload';
 
 /**
  * ONE tab system for the whole Library. Original recordings and saved exports
@@ -145,25 +146,19 @@ export default function LibraryPage() {
     const validationError = validateUploadFile(file);
     if (validationError) { setError(validationError); return; }
     setUploading(true);
-    setUploadProgress(`Uploading ${file.name}...`);
+    setUploadProgress(`Uploading ${file.name} — 0%`);
     setError(null);
     try {
-      const presignRes = await fetch('/api/media-assets/presign', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileName: file.name, contentType: file.type || 'application/octet-stream', sizeBytes: file.size }),
+      // Single presigned PUT for small files, multipart with per-part retries
+      // and byte-accurate progress for large ones — recordings on a slow
+      // uplink cannot finish inside one 15-minute signed URL.
+      const upload = await uploadMediaToStorage(file, {
+        fileName: file.name,
+        contentType: file.type || 'application/octet-stream',
+        onProgress: (loaded, total) => {
+          setUploadProgress(`Uploading ${file.name} — ${total > 0 ? Math.round((loaded / total) * 100) : 0}%`);
+        },
       });
-      const presignBody = await presignRes.json().catch(() => ({}));
-      if (!presignRes.ok) throw new Error(presignBody.error || 'Failed to prepare upload');
-
-      // The presign route pins the content type; the PUT must match the
-      // signed constraint exactly.
-      const putRes = await fetch(presignBody.uploadUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': presignBody.contentType || file.type || 'application/octet-stream' },
-        body: file,
-      });
-      if (!putRes.ok) throw new Error('Upload to storage failed');
 
       const inferredType = inferTypeFromFile(file);
       let durationSeconds: number | null = null;
@@ -212,14 +207,15 @@ export default function LibraryPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          r2Key: presignBody.r2Key,
+          r2Key: upload.r2Key,
           name: file.name,
-          mimeType: file.type || presignBody.contentType || 'application/octet-stream',
+          mimeType: upload.contentType,
           type: inferredType,
           sizeBytes: file.size,
           durationSeconds,
           width,
           height,
+          uploadId: upload.uploadId ?? undefined,
           metadata: { source: 'upload' },
         }),
       });

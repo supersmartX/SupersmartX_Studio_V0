@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, ListObjectsV2Command, HeadObjectCommand, CopyObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, ListObjectsV2Command, ListPartsCommand, HeadObjectCommand, CopyObjectCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 // Cloudflare account IDs are exactly 32 hex characters. Anything else cannot
@@ -340,4 +340,95 @@ export function generateMediaAssetKey(userId: string, extension: string): string
 
 export function isAllowedMediaAssetExtension(extension: string): boolean {
   return MEDIA_ASSET_EXTENSIONS.includes(extension.toLowerCase().replace(/[^a-z0-9]/g, ''));
+}
+
+export interface MultipartPart {
+  PartNumber: number;
+  ETag: string;
+}
+
+/**
+ * Multipart upload support. Large assets (recordings run to hundreds of MB)
+ * cannot finish inside a single presigned PUT on a slow uplink — the signed
+ * URL expires mid-transfer and the browser shows one indistinguishable,
+ * unprogressable request. Splitting into parts lets the client upload with
+ * per-part progress, retry individual failures, and take longer than any
+ * single URL lifetime, since each part URL carries its own expiry.
+ */
+
+export async function createMultipartUpload(key: string, contentType: string): Promise<string> {
+  const client = requireR2Client();
+  const bucket = getBucketName();
+  const response = await client.send(new CreateMultipartUploadCommand({
+    Bucket: bucket,
+    Key: key,
+    ContentType: contentType,
+  }));
+  if (!response.UploadId) throw new Error('R2 did not return an upload id');
+  return response.UploadId;
+}
+
+export async function signUploadPartUrl(
+  key: string,
+  uploadId: string,
+  partNumber: number,
+  expiresIn: number = 21600,
+): Promise<string> {
+  const client = requireR2Client();
+  const bucket = getBucketName();
+  return getSignedUrl(client, new UploadPartCommand({
+    Bucket: bucket,
+    Key: key,
+    PartNumber: partNumber,
+    UploadId: uploadId,
+  }), { expiresIn });
+}
+
+export async function completeMultipartUpload(key: string, uploadId: string, parts: MultipartPart[]): Promise<void> {
+  const client = requireR2Client();
+  const bucket = getBucketName();
+  await client.send(new CompleteMultipartUploadCommand({
+    Bucket: bucket,
+    Key: key,
+    UploadId: uploadId,
+    MultipartUpload: { Parts: parts },
+  }));
+}
+
+/**
+ * Lists every uploaded part of a multipart upload, ordered by part number.
+ * The browser cannot read part ETags (they are not a CORS-exposed header), so
+ * the server assembles the upload from what R2 actually holds instead of
+ * trusting the client to report them.
+ */
+export async function listMultipartParts(key: string, uploadId: string): Promise<MultipartPart[]> {
+  const client = requireR2Client();
+  const bucket = getBucketName();
+  const parts: MultipartPart[] = [];
+  let partNumberMarker: string | undefined;
+  do {
+    const response = await client.send(new ListPartsCommand({
+      Bucket: bucket,
+      Key: key,
+      UploadId: uploadId,
+      ...(partNumberMarker !== undefined ? { PartNumberMarker: partNumberMarker } : {}),
+    }));
+    for (const part of response.Parts ?? []) {
+      if (typeof part.PartNumber === 'number' && part.ETag) {
+        parts.push({ PartNumber: part.PartNumber, ETag: part.ETag });
+      }
+    }
+    partNumberMarker = response.IsTruncated ? response.NextPartNumberMarker : undefined;
+  } while (partNumberMarker !== undefined);
+  return parts.sort((a, b) => a.PartNumber - b.PartNumber);
+}
+
+export async function abortMultipartUpload(key: string, uploadId: string): Promise<void> {
+  const client = requireR2Client();
+  const bucket = getBucketName();
+  await client.send(new AbortMultipartUploadCommand({
+    Bucket: bucket,
+    Key: key,
+    UploadId: uploadId,
+  }));
 }

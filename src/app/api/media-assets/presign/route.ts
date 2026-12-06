@@ -4,11 +4,23 @@ import { readBoundedBody } from '@/lib/request-body';
 import { findUserById } from '@/lib/db';
 import { isPlanActive } from '@/lib/entitlements';
 import { rateLimitDistributed } from '@/lib/rate-limit';
-import { generateMediaAssetKey, getSignedUploadUrl, isAllowedMediaAssetExtension } from '@/lib/r2';
+import { generateMediaAssetKey, getSignedUploadUrl, isAllowedMediaAssetExtension, createMultipartUpload, signUploadPartUrl } from '@/lib/r2';
 import { EXT_CONTENT_TYPES } from '@/lib/media-asset-content-types';
 
 const MAX_BODY_BYTES = 16 * 1024;
 const DEFAULT_UPLOAD_EXPIRY_SECONDS = 900;
+// Files above this size upload as multipart: a single presigned PUT dies when
+// the transfer outlives the URL expiry (15 min), which on a slow uplink every
+// real recording does. 8 MB parts keep the per-part count modest while letting
+// the client show progress and retry individual failures.
+const MULTIPART_THRESHOLD_BYTES = 32 * 1024 * 1024;
+const MULTIPART_PART_SIZE_BYTES = 8 * 1024 * 1024;
+// R2 hard limit; the 500 MB asset cap keeps this far below it (63 parts).
+const MAX_MULTIPART_PARTS = 10000;
+// Part URLs outlive the whole transfer (hours on a slow link), so they carry
+// their own long expiry. They are scoped to one part of one upload id under
+// the user's own key prefix.
+const PART_UPLOAD_EXPIRY_SECONDS = 6 * 60 * 60;
 // Extension → MIME map lives in @/lib/media-asset-content-types (shared with
 // the complete route, which enforces it). The presigned PUT itself does NOT
 // sign the content type — the SDK presigner only signs `host` — so the pin is
@@ -72,6 +84,35 @@ export async function POST(request: NextRequest) {
     // object and rejects anything whose stored content type differs from this
     // pin. The client must PUT with exactly this Content-Type.
     const pinnedContentType = EXT_CONTENT_TYPES[ext];
+
+    // Large files upload as multipart (see MULTIPART_THRESHOLD_BYTES above).
+    // The complete route assembles the parts before its HEAD verification, so
+    // every downstream check (MIME pin, quota accounting) applies unchanged.
+    if (sizeBytes > MULTIPART_THRESHOLD_BYTES) {
+      const partCount = Math.ceil(sizeBytes / MULTIPART_PART_SIZE_BYTES);
+      if (partCount > MAX_MULTIPART_PARTS) {
+        return NextResponse.json({ error: 'File too large' }, { status: 413 });
+      }
+      const uploadId = await createMultipartUpload(r2Key, pinnedContentType);
+      const partUrls = await Promise.all(
+        Array.from({ length: partCount }, (_, i) =>
+          signUploadPartUrl(r2Key, uploadId, i + 1, PART_UPLOAD_EXPIRY_SECONDS),
+        ),
+      );
+      return NextResponse.json({
+        ok: true,
+        r2Key,
+        contentType: pinnedContentType,
+        multipart: {
+          uploadId,
+          partSize: MULTIPART_PART_SIZE_BYTES,
+          partCount,
+          partUrls,
+          expiresIn: PART_UPLOAD_EXPIRY_SECONDS,
+        },
+      });
+    }
+
     const uploadUrl = await getSignedUploadUrl(r2Key, pinnedContentType, DEFAULT_UPLOAD_EXPIRY_SECONDS);
 
     return NextResponse.json({

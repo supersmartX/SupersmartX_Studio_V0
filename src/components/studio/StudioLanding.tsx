@@ -9,6 +9,7 @@ import { useShell } from '@/components/shell/ShellContext';
 import { listLocalProjects, saveLocalProject } from '@/lib/local-projects-store';
 import { getAllRecordings } from '@/lib/recording-store';
 import { mediaTypeOfFile, probeMediaDuration } from '@/lib/media-import';
+import { uploadMediaToStorage } from '@/lib/media-upload';
 import { validateUploadFile } from '@/lib/upload-validation';
 import { createDefaultTimeline } from '@/lib/project-compositions';
 import { formatTime, formatDate } from '@/utils/format';
@@ -180,39 +181,30 @@ export function StudioLanding() {
       // everywhere they sign in. Free plan presigns 403 → device project.
       if (isAuthenticated) {
         try {
-          // Upload BEFORE creating the project: presign → PUT → complete.
+          // Upload BEFORE creating the project: upload → complete.
           // A failed upload then leaves no empty cloud project behind (there
           // is no project-delete endpoint to clean one up afterwards), and
           // free-plan 403s surface at presign, before anything is created.
-          const presignRes = await fetch('/api/media-assets/presign', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ fileName: file.name, contentType: file.type || 'application/octet-stream', sizeBytes: file.size }),
+          const upload = await uploadMediaToStorage(file, {
+            fileName: file.name,
+            contentType: file.type || 'application/octet-stream',
           });
-          const presign = await presignRes.json().catch(() => ({}));
-          if (presignRes.ok && presign?.uploadUrl) {
-            // The presign route pins the content type; the PUT must match
-            // the signed constraint exactly.
-            const putRes = await fetch(presign.uploadUrl, {
-              method: 'PUT',
-              headers: { 'Content-Type': presign.contentType || file.type || 'application/octet-stream' },
-              body: file,
-            });
-            if (!putRes.ok) throw new Error('Upload to storage failed');
+          if (upload.r2Key) {
             const completeRes = await fetch('/api/media-assets/complete', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                r2Key: String(presign.r2Key),
+                r2Key: upload.r2Key,
                 name: file.name,
-                // The presign response's content type is authoritative — some
+                // The upload's content type is authoritative — some
                 // browsers send an empty file.type for valid files, and
                 // registering them as application/octet-stream would break
                 // later MIME checks against the stored object.
-                mimeType: presign.contentType || file.type || 'application/octet-stream',
+                mimeType: upload.contentType,
                 type,
                 sizeBytes: file.size,
                 durationSeconds,
+                uploadId: upload.uploadId ?? undefined,
                 metadata: { source: 'studio-import' },
               }),
             });

@@ -11,6 +11,7 @@ import { ArrowRightIcon, CameraIcon, ProjectsIcon } from '@/components/icons';
 import { getAllRecordings, type StoredRecording } from '@/lib/recording-store';
 import { VideoEditor } from '@/components/editor/VideoEditor';
 import { validateUploadFile } from '@/lib/upload-validation';
+import { uploadMediaToStorage } from '@/lib/media-upload';
 
 type ProjectStatus = 'draft' | 'active' | 'archived';
 type ProjectRecordingRef = {
@@ -211,12 +212,10 @@ export default function ProjectDetailPage() {
     if (validationError) { setError(validationError); return; }
     setUploadingMedia(true); setError(null);
     try {
-      const presign = await api<{ r2Key: string; uploadUrl: string; contentType: string }>('/api/media-assets/presign', {
-        method: 'POST',
-        body: JSON.stringify({ fileName: file.name, contentType: file.type || 'application/octet-stream', sizeBytes: file.size }),
+      const upload = await uploadMediaToStorage(file, {
+        fileName: file.name,
+        contentType: file.type || 'application/octet-stream',
       });
-      const putRes = await fetch(presign.uploadUrl, { method: 'PUT', headers: { 'Content-Type': file.type || presign.contentType || 'application/octet-stream' }, body: file });
-      if (!putRes.ok) throw new Error('Upload to storage failed');
       const inferredType = file.type.startsWith('image/') ? 'image' : file.type.startsWith('audio/') ? 'audio' : file.type.startsWith('video/') ? 'video' : 'video';
       let durationSeconds: number | null = null; let width: number | null = null; let height: number | null = null;
       if (inferredType === 'video' || inferredType === 'audio') {
@@ -253,7 +252,7 @@ export default function ProjectDetailPage() {
       }
       const complete = await api<{ asset: ProjectMediaAsset }>('/api/media-assets/complete', {
         method: 'POST',
-        body: JSON.stringify({ r2Key: presign.r2Key, name: file.name, mimeType: file.type || presign.contentType, type: inferredType, sizeBytes: file.size, durationSeconds, width, height, metadata: { source: 'project-upload', projectId: project.id } }),
+        body: JSON.stringify({ r2Key: upload.r2Key, name: file.name, mimeType: upload.contentType, type: inferredType, sizeBytes: file.size, durationSeconds, width, height, uploadId: upload.uploadId ?? undefined, metadata: { source: 'project-upload', projectId: project.id } }),
       });
       await attachMediaAsset(complete.asset.id);
       setNotice('Asset uploaded and attached to project.');

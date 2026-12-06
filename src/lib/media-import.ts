@@ -1,3 +1,4 @@
+import { MediaUploadError, uploadMediaToStorage, type UploadedMediaRef } from '@/lib/media-upload';
 
 /**
  * Shared client helpers for bringing ORDINARY files into a project from
@@ -75,34 +76,26 @@ export async function uploadMediaFileToProject(
   const type = mediaTypeOfFile(file);
   if (!type) throw new Error(`Unsupported file type: ${file.name}`);
   const contentType = file.type || fallbackContentType(type);
-  const presignRes = await fetch('/api/media-assets/presign', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fileName: file.name, contentType, sizeBytes: file.size }),
-  });
-  const presign = await presignRes.json().catch(() => ({}));
-  if (presignRes.status === 403) {
-    throw new Error('Cloud media uploads need a paid plan. Upgrade to Creator to continue.');
+  let upload: UploadedMediaRef;
+  try {
+    upload = await uploadMediaToStorage(file, { fileName: file.name, contentType });
+  } catch (err) {
+    if (err instanceof MediaUploadError && err.status === 403) {
+      throw new Error('Cloud media uploads need a paid plan. Upgrade to Creator to continue.');
+    }
+    throw err;
   }
-  if (!presignRes.ok || !presign?.uploadUrl || !presign?.r2Key) {
-    throw new Error(presign?.error || `Could not prepare the upload for ${file.name}`);
-  }
-  const putRes = await fetch(presign.uploadUrl, {
-    method: 'PUT',
-    headers: { 'Content-Type': contentType },
-    body: file,
-  });
-  if (!putRes.ok) throw new Error(`Upload failed for ${file.name}`);
   const completeRes = await fetch('/api/media-assets/complete', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      r2Key: presign.r2Key,
+      r2Key: upload.r2Key,
       name: file.name,
-      mimeType: contentType,
+      mimeType: upload.contentType,
       type,
       sizeBytes: file.size,
       durationSeconds: options.durationSeconds ?? null,
+      uploadId: upload.uploadId ?? undefined,
       metadata: { source: 'create-import' },
     }),
   });

@@ -6,6 +6,7 @@ import { PLATFORM_PRESETS } from '@/constants';
 import { createDefaultTimeline, findMirroredVideoClip, getCompositionDurationMs, type CaptionStyle, type ClipTransform, type CompositionCaption, type CompositionClip, type CompositionTimeline, type FramingLayout, type TextOverlay } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 import { mediaTypeOfFile, probeMediaDuration } from '@/lib/media-import';
+import { MediaUploadError, uploadMediaToStorage, type UploadedMediaRef } from '@/lib/media-upload';
 import { renderCompositionToMp4 } from '@/lib/composition-renderer';
 import { createExportConfig } from '@/lib/export/export-config';
 import { getEntitlements, isPlatformLockedForUser } from '@/lib/entitlements';
@@ -1190,40 +1191,31 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         return;
       }
       // Same cloud-persistence contract as saveMasterToLinkedProject on the
-      // studio page: presign, PUT the bytes, complete (usage + quota are
-      // accounted server-side), then attach to the project. Free is
-      // local-only by contract (F-01): the presign route 403s.
+      // studio page: upload the bytes (single PUT or multipart), complete
+      // (usage + quota are accounted server-side), then attach to the
+      // project. Free is local-only by contract (F-01): the presign 403s.
       const contentType = file.type || 'application/octet-stream';
-      const presignRes = await fetch('/api/media-assets/presign', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileName: file.name, contentType, sizeBytes: file.size }),
-        signal,
-      });
-      const presign = await presignRes.json().catch(() => ({}));
-      if (!presignRes.ok || !presign?.uploadUrl) {
-        if (presignRes.status === 403) {
+      let upload: UploadedMediaRef;
+      try {
+        upload = await uploadMediaToStorage(file, { fileName: file.name, contentType, signal });
+      } catch (err) {
+        if (err instanceof MediaUploadError && err.status === 403) {
           showNotice('Cloud storage needs the Creator plan. Upload this file from the project page instead — it stores it with your project.', 6000);
-        } else {
-          throw new Error(presign?.error || `Upload permission failed (${presignRes.status})`);
+          return;
         }
-        return;
+        throw err;
       }
-      // The presign route pins the content type; the PUT must match the
-      // signed constraint exactly.
-      const putContentType = presign.contentType || contentType;
-      const putRes = await fetch(presign.uploadUrl, { method: 'PUT', headers: { 'Content-Type': putContentType }, body: file, signal });
-      if (!putRes.ok || !presign.r2Key) throw new Error('Upload to storage failed');
       const completeRes = await fetch('/api/media-assets/complete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          r2Key: String(presign.r2Key),
+          r2Key: upload.r2Key,
           name: file.name,
-          mimeType: putContentType,
-          type: putContentType.startsWith('video/') ? 'video' : putContentType.startsWith('audio/') ? 'audio' : putContentType.startsWith('image/') ? 'image' : 'video',
+          mimeType: upload.contentType,
+          type: upload.contentType.startsWith('video/') ? 'video' : upload.contentType.startsWith('audio/') ? 'audio' : upload.contentType.startsWith('image/') ? 'image' : 'video',
           sizeBytes: file.size,
           durationSeconds,
+          uploadId: upload.uploadId ?? undefined,
           metadata: { source: 'editor' },
         }),
         signal,

@@ -5,7 +5,7 @@ import { atomicIncrementUploadCount, atomicRevertUploadCount, findUserById } fro
 import { getEntitlements, isPlanActive } from '@/lib/entitlements';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import { createMediaAsset, getMediaAssetIdByR2Key, inferMediaAssetType, isMediaAssetType } from '@/lib/media-assets';
-import { deleteFile, headObject } from '@/lib/r2';
+import { deleteFile, headObject, completeMultipartUpload, listMultipartParts } from '@/lib/r2';
 import { pinnedContentTypeForKey } from '@/lib/media-asset-content-types';
 import type { PlanType } from '@/types/db';
 
@@ -52,6 +52,27 @@ export async function POST(request: NextRequest) {
 
     if (!r2Key.startsWith(`media/${session.user.id}/`)) {
       return NextResponse.json({ error: 'Invalid r2Key' }, { status: 400 });
+    }
+
+    // Multipart uploads arrive as an upload id (no client-trusted part list:
+    // the browser cannot read part ETags, so they are not a usable client
+    // input). The parts R2 actually holds are listed server-side and the
+    // object assembled here, so the HEAD verification below applies to
+    // multipart and single-PUT uploads identically.
+    if (body.uploadId !== undefined) {
+      const uploadId = String(body.uploadId);
+      if (uploadId.length === 0 || uploadId.length > 256) {
+        return NextResponse.json({ error: 'Invalid multipart upload id' }, { status: 400 });
+      }
+      try {
+        const parts = await listMultipartParts(r2Key, uploadId);
+        if (parts.length === 0) {
+          return NextResponse.json({ error: 'Uploaded file not found in storage' }, { status: 400 });
+        }
+        await completeMultipartUpload(r2Key, uploadId, parts);
+      } catch {
+        return NextResponse.json({ error: 'Uploaded parts could not be assembled' }, { status: 400 });
+      }
     }
 
     // Verify object exists in R2
