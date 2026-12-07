@@ -153,16 +153,34 @@ describe('POST /api/exports/complete multipart assembly (M1)', () => {
     const res = await POST(completeRequest({ ...BASE_BODY, uploadId: 'mpu-123' }));
     expect(res.status).toBe(400);
     const data = await res.json();
-    expect(data.error).toMatch(/could not be assembled/i);
+    // The HEAD is authoritative: an empty part list proves only that this
+    // upload id holds nothing, so the reject names the missing object.
+    expect(data.error).toBe('Object not found, upload first');
     expect(completeMultipartUpload).not.toHaveBeenCalled();
     // No quota or finalization side effects on a failed assembly.
     expect(atomicFinalizeExport).not.toHaveBeenCalled();
     expect(atomicIncrementUploadCount).not.toHaveBeenCalled();
   });
 
+  it('recovers when a re-sent uploadId has already been assembled (502 retry)', async () => {
+    // The client re-sends `uploadId` on a retry after a 502 mid-finalization.
+    // R2 reports no parts for it - the parts are gone precisely because the
+    // upload was already completed - so the route must not fail on that
+    // signal; the staged object is what a retry has to finalize.
+    vi.mocked(listMultipartParts).mockResolvedValueOnce([] as never);
+
+    const res = await POST(completeRequest({ ...BASE_BODY, uploadId: 'mpu-assembled' }));
+    expect(res.status).toBe(200);
+    expect(completeMultipartUpload).not.toHaveBeenCalled();
+    expect(headObject).toHaveBeenCalledWith(STAGING_KEY);
+    expect(atomicFinalizeExport).toHaveBeenCalledTimes(1);
+  });
+
   it('falls back to the staged single-PUT object when parts listing fails mid-flight (502 recovery)', async () => {
-    // The client completed the single-PUT moments before a transient
-    // assembly failure; complete() must still succeed against the object.
+    // A transient ListParts failure says nothing about the stored object. The
+    // client may have finished as a single presigned PUT (or the parts may
+    // already be assembled), so complete() must proceed to the authoritative
+    // HEAD instead of surfacing the listing error as a 500.
     vi.mocked(listMultipartParts).mockRejectedValueOnce(new Error('ListParts 502'));
 
     const res = await POST(completeRequest({ ...BASE_BODY, uploadId: 'mpu-123' }));

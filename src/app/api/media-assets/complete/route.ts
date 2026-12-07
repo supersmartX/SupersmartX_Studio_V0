@@ -59,9 +59,13 @@ export async function POST(request: NextRequest) {
     // input). The parts R2 actually holds are listed server-side and the
     // object assembled here, so the HEAD verification below applies to
     // multipart and single-PUT uploads identically.
-    if (body.uploadId !== undefined) {
+    // A falsy upload id (absent, null, '') means the bytes went up as a single
+    // presigned PUT, exactly like the export complete route treats it: callers
+    // forward `upload.uploadId ?? undefined` and an empty string must never be
+    // rejected here after the bytes are already stored.
+    if (body.uploadId) {
       const uploadId = String(body.uploadId);
-      if (uploadId.length === 0 || uploadId.length > 256) {
+      if (uploadId.length > 256) {
         return NextResponse.json({ error: 'Invalid multipart upload id' }, { status: 400 });
       }
       try {

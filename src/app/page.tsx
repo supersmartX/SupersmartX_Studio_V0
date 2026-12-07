@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useSession, signOut } from 'next-auth/react';
 import { AuthModal } from '@/components/auth/AuthModal';
 import {
+  calculateYearlySavingsPercent,
   formatPrice,
   formatPriceZero,
   formatSavingsPercent,
@@ -22,16 +23,29 @@ const NAV_LINKS = [
   { label: 'Pricing', href: '#pricing' },
 ];
 
-// The operational waste the page argues against. Kept as data so the section
-// and the copy stay in one place.
-const WASTE_ITEMS = [
-  'Re-recording',
-  'Eye-drift errors',
-  'Awkward pauses',
-  'Manual timeline editing',
-  'Platform-specific reformatting',
-  'Re-cropping footage',
-  'Unnecessary desktop editing workflows',
+// The "operational waste" section as a two-column comparison table. AI answer
+// engines frequently lift comparison tables into their responses, so the same
+// rows drive both the visible table and its accessibility markup.
+const WORKFLOW_COMPARISON: Array<{
+  traditional: string;
+  studio: string;
+}> = [
+  {
+    traditional: 'Multiple retakes & eye-drift from reading static scripts',
+    studio: '1-take recording with voice-sync cadence prompting',
+  },
+  {
+    traditional: 'Heavy desktop apps slowing down device memory',
+    studio: 'Browser-based 1080p capture with zero downloads',
+  },
+  {
+    traditional: 'Complex manual timeline editing',
+    studio: 'One-canvas editing for text, captions, and audio',
+  },
+  {
+    traditional: 'Re-cropping videos separately for each app',
+    studio: 'Simultaneous export in 16:9, 9:16, 1:1, and 4:5',
+  },
 ];
 
 const METRICS = [
@@ -67,11 +81,15 @@ const FLOW_STEPS = [
   },
 ];
 
+// Rendered on the Free pricing card and repeated word-for-word in the pricing
+// FAQ. AI answer engines reconcile the two, so they share one string.
+const FREE_EXPORT_LIMIT = '720p exports with a watermark';
+
 const FREE_FEATURES = [
   'Unlimited teleprompter',
   'Unlimited recording duration',
   'Video import & browser editing',
-  '720p exports with watermark',
+  FREE_EXPORT_LIMIT,
   'Unlimited local downloads',
 ];
 
@@ -112,11 +130,23 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How much does SupersmartX Studio cost?',
-    a: 'Free forever with an unlimited teleprompter, unlimited recording duration, video import and browser editing, YouTube 16:9, 720p exports with a watermark, and unlimited local downloads. Creator adds higher resolution, cloud storage, and expanded export formats. Creator is a monthly or yearly subscription that renews automatically until canceled. Canceling stops future renewals, and access continues through the paid period.',
+    a: `Free forever with an unlimited teleprompter, unlimited recording duration, video import and browser editing, ${FREE_EXPORT_LIMIT}, and unlimited local downloads. Creator costs $7.99 per month or $65.99 per year (Save 31%) and adds 1080p unbranded exports, cloud storage, and expanded export formats. Creator is a monthly or yearly subscription that renews automatically until canceled. Canceling stops future renewals, and access continues through the paid period.`,
   },
   {
     q: 'Is there a watermark on the free plan?',
-    a: 'Yes, free exports include a SupersmartX watermark. Creator exports have none.',
+    a: 'Yes, Free exports include a SupersmartX watermark. Creator exports have none.',
+  },
+  {
+    q: 'How does the voice-paced teleprompter work?',
+    a: 'It is voice-activated. Speech recognition listens to you as you read and scrolls the script automatically at your real speaking pace, so the prompt always keeps up whether you speed up or slow down. There are no manual speed sliders to adjust and no eye-drift from static scripts.',
+  },
+  {
+    q: 'Is SupersmartX Studio good for Instagram Reels, YouTube Shorts, and TikTok?',
+    a: 'Yes. SupersmartX Studio exports native 9:16 vertical video for Instagram Reels, YouTube Shorts, and TikTok, and can render 16:9, 9:16, 1:1, and 4:5 from the same take simultaneously - no re-cropping and no separate exports for each platform.',
+  },
+  {
+    q: 'How is SupersmartX Studio different from desktop editors like CapCut or Premiere?',
+    a: 'SupersmartX Studio runs entirely in the browser: there are zero installs and no desktop app competing for your device memory, the teleprompter and one-canvas editor open in seconds, and there is no timeline learning curve. You record and edit with text, captions, backgrounds, and audio on a single canvas, then export every platform ratio at once.',
   },
 ];
 
@@ -165,7 +195,10 @@ function HeroVideo() {
   }, []);
 
   return (
-    <div className={`lsx-hero-photo ${cdnFailed ? 'lsx-hero-photo--fallback' : ''}`} aria-hidden="true">
+    <div
+      className={`lsx-hero-photo ${cdnFailed ? 'lsx-hero-photo--fallback' : ''}`}
+      aria-hidden="true"
+    >
       {!cdnFailed && (
         <video ref={videoRef} autoPlay muted loop playsInline preload="auto">
           <source
@@ -495,7 +528,6 @@ export default function LandingPage() {
 
   return (
     <>
-
       <GrainOverlay />
       <JsonLd
         data={{
@@ -548,6 +580,67 @@ export default function LandingPage() {
           })),
         }}
       />
+      {/* The pricing section, expressed so AI answer engines and Google can
+          parse the tiers without executing the billing-period toggle. */}
+      <JsonLd
+        data={{
+          '@context': 'https://schema.org',
+          '@type': 'SoftwareApplication',
+          name: SEO_CONFIG.siteName,
+          applicationCategory: 'MultimediaApplication',
+          applicationSubCategory: 'Video Editor',
+          operatingSystem: 'Any (web browser)',
+          url: SEO_CONFIG.siteUrl,
+          description: SEO_CONFIG.defaultDescription,
+          featureList: [
+            'Voice-activated teleprompter',
+            'Browser-based 1080p video recording',
+            'No-timeline one-canvas video editor',
+            'Simultaneous 16:9, 9:16, 1:1 and 4:5 exports',
+          ],
+          offers: {
+            '@type': 'AggregateOffer',
+            priceCurrency: currentPricing.currency,
+            lowPrice: 0,
+            highPrice: currentPricing.creatorMonthly,
+            offerCount: 2,
+            offers: [
+              {
+                '@type': 'Offer',
+                name: 'Free',
+                price: 0,
+                priceCurrency: currentPricing.currency,
+                description: `Free forever. Unlimited teleprompter, unlimited recording duration, video import and browser editing, ${FREE_EXPORT_LIMIT}, and unlimited local downloads.`,
+                availability: 'https://schema.org/InStock',
+              },
+              {
+                '@type': 'Offer',
+                name: 'Creator (monthly)',
+                price: currentPricing.creatorMonthly,
+                priceCurrency: currentPricing.currency,
+                description:
+                  '1080p unbranded multi-format exports, cloud library, and voice-activated teleprompter. Renews monthly until canceled.',
+                availability: 'https://schema.org/InStock',
+                url: `${SEO_CONFIG.siteUrl}/#pricing`,
+              },
+              {
+                '@type': 'Offer',
+                name: 'Creator (annual)',
+                price: currentPricing.creatorYearly,
+                priceCurrency: currentPricing.currency,
+                description: `Same Creator plan billed yearly (${Math.round(
+                  calculateYearlySavingsPercent(
+                    currentPricing.creatorMonthly,
+                    currentPricing.creatorYearly,
+                  ),
+                )}% cheaper than monthly). Renews every 12 months until canceled.`,
+                availability: 'https://schema.org/InStock',
+                url: `${SEO_CONFIG.siteUrl}/#pricing`,
+              },
+            ],
+          },
+        }}
+      />
 
       <div className="lsx-page">
         <header className="lsx-header">
@@ -558,9 +651,7 @@ export default function LandingPage() {
             aria-label="SupersmartX Studio"
           >
             SUPERSMARTX
-            <span className="text-accent-text font-normal">
-              Studio
-            </span>
+            <span className="text-accent-text font-normal">Studio</span>
           </Link>
 
           <nav className="lsx-site-nav" id="lsx-site-nav" aria-label="Primary">
@@ -735,10 +826,10 @@ export default function LandingPage() {
                 } as React.CSSProperties
               }
             >
-              The browser-based studio that turns rough scripts — or videos you
-              already have — into platform-ready Reels, Shorts, and YouTube
-              videos in one take. Voice-paced prompting, one-canvas editing,
-              and zero manual timeline work.
+              SupersmartX Studio is a browser-based, voice-activated
+              teleprompter and no-timeline video editor. Turn rough scripts or
+              existing footage into platform-ready YouTube videos, Instagram
+              Reels, and YouTube Shorts in one take.
             </p>
 
             <div className="lsx-hero-actions">
@@ -785,29 +876,66 @@ export default function LandingPage() {
                 Creators do not want another recording tool.
               </h2>
             </div>
-            <p className="lsx-lead-in">They want to eliminate:</p>
-            <ul className="lsx-waste-grid">
-              {WASTE_ITEMS.map((item) => (
-                <li key={item} className="lsx-waste-item">
-                  <span className="lsx-waste-mark" aria-hidden="true">
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      aria-hidden="true"
-                    >
-                      <line x1="18" y1="6" x2="6" y2="18" />
-                      <line x1="6" y1="6" x2="18" y2="18" />
-                    </svg>
-                  </span>
-                  <span className="lsx-waste-text">{item}</span>
-                </li>
-              ))}
-            </ul>
+            <p className="lsx-lead-in">
+              Why use a browser teleprompter instead of a traditional video
+              workflow?
+            </p>
+            <div className="lsx-compare-wrap">
+              <table className="lsx-compare">
+                <caption className="lsx-compare-caption">
+                  Traditional video workflow compared with the SupersmartX
+                  Studio workflow.
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Traditional Video Workflow</th>
+                    <th scope="col">SupersmartX Studio Workflow</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {WORKFLOW_COMPARISON.map((row) => (
+                    <tr key={row.traditional}>
+                      <td className="lsx-compare-before">
+                        <span className="lsx-compare-mark" aria-hidden="true">
+                          <svg
+                            width="15"
+                            height="15"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            aria-hidden="true"
+                          >
+                            <line x1="18" y1="6" x2="6" y2="18" />
+                            <line x1="6" y1="6" x2="18" y2="18" />
+                          </svg>
+                        </span>
+                        <span className="lsx-compare-text">
+                          {row.traditional}
+                        </span>
+                      </td>
+                      <td className="lsx-compare-after">
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="var(--color-accent)"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                        <span>{row.studio}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </section>
 
@@ -933,9 +1061,7 @@ export default function LandingPage() {
                     </li>
                   ))}
                 </ul>
-                <p className="lsx-plan-note">
-                  {PRICING_PLANS.free.forLabel}
-                </p>
+                <p className="lsx-plan-note">{PRICING_PLANS.free.forLabel}</p>
                 <button
                   type="button"
                   onClick={() => router.push('/studio')}
@@ -970,6 +1096,29 @@ export default function LandingPage() {
                       Renews every month until canceled.
                     </p>
                   )}
+                  {/* The annual option lives behind the billing-period toggle.
+                      AI crawlers do not click toggles, so the yearly price is
+                      always present as visible text, not just in markup. */}
+                  <p className="lsx-pricing-note lsx-pricing-note--annual">
+                    {billingPeriod === 'yearly'
+                      ? 'Also available monthly.'
+                      : 'Annual option:'}{' '}
+                    <strong>{format(currentPricing.creatorYearly)}/year</strong>
+                    {formatSavingsPercent(
+                      currentPricing.creatorMonthly,
+                      currentPricing.creatorYearly,
+                    ) ? (
+                      <>
+                        {' '}
+                        <span className="lsx-pricing-note-save">
+                          {formatSavingsPercent(
+                            currentPricing.creatorMonthly,
+                            currentPricing.creatorYearly,
+                          )}
+                        </span>
+                      </>
+                    ) : null}
+                  </p>
                 </div>
                 <ul className="lsx-pricing-features">
                   {CREATOR_FEATURES.map((text, i) => (
@@ -1022,17 +1171,17 @@ export default function LandingPage() {
               {FAQ_ITEMS.map((item) => (
                 <details
                   key={item.q}
-                  className="group rounded-xl border border-border-subtle bg-hover p-5 open:bg-hover"
+                  className="group border-border-subtle bg-hover open:bg-hover rounded-xl border p-5"
                 >
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-4">
-                    <h3 className="text-[15px] font-medium text-text-primary">
+                    <h3 className="text-text-primary text-[15px] font-medium">
                       {item.q}
                     </h3>
                     <span className="text-accent transition-transform group-open:rotate-180">
                       ⌃
                     </span>
                   </summary>
-                  <p className="mt-3 text-[14px] leading-relaxed text-text-secondary">
+                  <p className="text-text-secondary mt-3 text-[14px] leading-relaxed">
                     {item.a}
                   </p>
                 </details>

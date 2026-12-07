@@ -162,14 +162,23 @@ export async function POST(request: NextRequest) {
       try {
         const parts = await listMultipartParts(stagingKey, uploadIdStr);
         if (parts.length === 0) {
-          // Upload ID consumed/expired — fall through to HEAD to find already-assembled object
+          // Upload ID consumed/expired — fall through to HEAD to find
+          // already-assembled object (retry path or prior completion).
         } else {
           await completeMultipartUpload(stagingKey, uploadIdStr, parts);
         }
       } catch (err) {
-        // NoSuchUpload or other: fall through to HEAD to find already-assembled object
-        // Other errors propagate as 500 from outer handler
-        if (!(err instanceof Error && err.name === 'NoSuchUpload')) throw err;
+        // NoSuchUpload — or any ListParts failure — falls through to HEAD, which
+        // is the authoritative check: a retry whose parts were already assembled
+        // finds the staging object and finalizes; a genuinely missing object is
+        // rejected right below with 'Object not found, upload first'. This
+        // mirrors POST /api/media-assets/complete, so both upload pipelines
+        // recover from the same transient R2 failures.
+        if (!(err instanceof Error && (err.name === 'NoSuchUpload' || err.message.includes('NoSuchUpload')))) {
+          // Preserved for diagnostics: the fall-through is expected on a retry,
+          // so this is not an error unless the HEAD below also fails.
+          console.warn('complete: ListParts failed, falling back to the staged object:', err instanceof Error ? err.message : err);
+        }
       }
     }
 

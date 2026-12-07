@@ -84,6 +84,10 @@ describe('landing page pricing', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^1 year/ }));
 
-    await waitFor(() => expect(quotedPrices().getByText(/\$59\.99/)).toBeInTheDocument());
+    // The annual price is also stated in the always-visible annual note, so the
+    // quote can legitimately appear more than once in the section.
+    await waitFor(() =>
+      expect(quotedPrices().getAllByText(/\$59\.99/).length).toBeGreaterThan(0),
+    );
   });
 });

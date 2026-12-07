@@ -186,11 +186,16 @@ export async function uploadMediaToStorage(
       // Best effort: dropped parts keep billing as incomplete multipart
       // storage until aborted server-side.
       try {
-        await fetch('/api/media-assets/abort', {
+        const abortRes = await fetch('/api/media-assets/abort', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ r2Key: p.r2Key, uploadId }),
         });
+        // NoSuchUpload means the session is already gone (aborted elsewhere or
+        // expired); anything else is a real server failure worth surfacing.
+        if (abortRes.status >= 500) {
+          console.error(`Failed to abort multipart upload (${abortRes.status})`);
+        }
       } catch { /* nothing user-facing depends on this */ }
       throw err;
     }

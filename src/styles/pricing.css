@@ -112,6 +112,21 @@
   color: var(--color-text-secondary, #A1A1AA);
   margin-top: 6px;
 }
+/* The annual price is stated in plain text on every render, not only when the
+   billing-period toggle selects yearly, so crawlers that never run JavaScript
+   interactions still read it. */
+.lsx-pricing-note--annual {
+  margin-top: 10px;
+  font-size: 12.5px;
+}
+.lsx-pricing-note--annual strong {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.lsx-pricing-note-save {
+  color: var(--color-success);
+  font-weight: 600;
+}
 .lsx-pricing-features {
   list-style: none;
   padding: 0;

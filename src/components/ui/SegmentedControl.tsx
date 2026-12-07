@@ -6,7 +6,14 @@ export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
   icon?: ReactNode;
+  /** Inert: rendered disabled, receives no clicks, announced as unavailable. */
   disabled?: boolean;
+  /**
+   * Gated: announced as unavailable but still clickable, so the caller can
+   * route the intent to an upgrade path. Use this instead of `disabled` for
+   * a choice the caller wants to know was attempted.
+   */
+  gated?: boolean;
   /** Accessible label when it must differ from the visible label. */
   ariaLabel?: string;
 }
@@ -45,12 +52,17 @@ export function SegmentedControl<T extends string>({
     >
       {options.map((option) => {
         const active = option.value === value;
+        // A gated segment must still receive its click (upgrade path), so it
+        // carries aria-disabled — which does not swallow events — while an
+        // inert one keeps the real attribute.
+        const unavailable = option.disabled || option.gated;
         return (
           <button
             key={option.value}
             type="button"
             onClick={() => onChange(option.value)}
             disabled={option.disabled}
+            aria-disabled={option.gated || undefined}
             aria-pressed={active}
             aria-label={option.ariaLabel ?? option.label}
             title={option.ariaLabel ?? option.label}
@@ -59,7 +71,7 @@ export function SegmentedControl<T extends string>({
               'inline-flex items-center gap-1.5 rounded-full font-medium transition-all duration-150',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
               size === 'sm' ? 'h-7 px-3 text-[12px]' : 'h-8 px-3.5 text-[13px]',
-              option.disabled
+              unavailable
                 ? 'cursor-not-allowed opacity-40 text-text-muted'
                 : active
                   ? 'bg-ivory text-ink shadow-sm'

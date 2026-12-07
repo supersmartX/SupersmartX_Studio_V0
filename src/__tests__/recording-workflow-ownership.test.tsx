@@ -301,8 +301,8 @@ describe('TEST 3 & 4 — changing platform never forks the master', () => {
 
     // Change Platform, then pick a different one.
     fireEvent.click(screen.getByRole('button', { name: 'Change Platform' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /TikTok/ })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /TikTok/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Vertical/ })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Vertical/ }));
 
     expect(rowCount(), 'previewing another platform must not create a recording').toBe(1);
 
@@ -314,7 +314,7 @@ describe('TEST 3 & 4 — changing platform never forks the master', () => {
     expect(rowCount()).toBe(1);
   });
 
-  it('YouTube then TikTok exports leave one master recording, not duplicates', async () => {
+  it('two exports for different formats leave one master recording, not duplicates', async () => {
     await db.save(storedRow('master-A', TAKE_A, '2026-01-01T00:00:00.000Z'));
     let masterId: string | undefined;
     render(<LibraryHarness onMaster={(id) => { masterId = id; }} />);
@@ -325,10 +325,12 @@ describe('TEST 3 & 4 — changing platform never forks the master', () => {
     fireEvent.click(exportButton);
     await waitFor(() => expect(masterId).toBe('master-A'));
 
-    // Change to TikTok and export again.
-    fireEvent.click(screen.getByRole('button', { name: /Preview video/i }));
+    // Change to the vertical format and export again.
+    const preview = await screen.findByRole('button', { name: /Preview video/i });
+    fireEvent.click(preview);
     fireEvent.click(await screen.findByRole('button', { name: 'Change Platform' }));
-    fireEvent.click(await screen.findByRole('button', { name: /TikTok/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Vertical/ }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Vertical/ })).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: /Export video/i }));
 
     await waitFor(() => expect(masterId).toBe('master-A'));
@@ -408,7 +410,9 @@ describe('TEST 6 — Free/Creator platform locks are unchanged', () => {
     fireEvent.click(screen.getByRole('button', { name: /Preview video/i }));
     fireEvent.click(await screen.findByRole('button', { name: 'Change Platform' }));
 
-    fireEvent.click(await screen.findByRole('button', { name: /Reels/ }));
+    // Square and Vertical are Creator-only on Free: picking either must route
+    // to the upgrade path instead of silently selecting it.
+    fireEvent.click(await screen.findByRole('button', { name: /Square/ }));
     // A locked format must never be silently selected on Free.
     expect(onLockedPlatformClick).toHaveBeenCalled();
   });

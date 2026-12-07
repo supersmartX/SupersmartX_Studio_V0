@@ -516,36 +516,81 @@
   color: var(--color-text-secondary);
   margin: -28px 0 30px;
 }
-.lsx-waste-grid {
-  list-style: none;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  max-width: 780px;
+/* Comparison table: answer engines lift these rows verbatim, so the markup is
+   a real <table> rather than a styled grid of divs. */
+.lsx-compare-wrap {
+  max-width: 900px;
   margin: 0 auto;
-  padding: 0;
-}
-.lsx-waste-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 15px 18px;
+  overflow: hidden;
   border: 1px solid var(--color-border-subtle);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--color-surface);
-  font-size: 14.5px;
-  line-height: 1.35;
-  color: var(--color-text-secondary);
 }
-.lsx-waste-mark {
+.lsx-compare {
+  width: 100%;
+  border-collapse: collapse;
+  /* Fixed layout keeps the two columns equal even when one row is much longer. */
+  table-layout: fixed;
+}
+.lsx-compare-caption {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-canvas);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  color: var(--color-text-muted);
+}
+.lsx-compare th {
+  padding: 15px 18px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: left;
+  color: var(--color-text-primary);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.lsx-compare th + th,
+.lsx-compare td + td {
+  border-left: 1px solid var(--color-border-subtle);
+}
+.lsx-compare th:last-child {
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+  color: var(--color-accent-text);
+}
+.lsx-compare td {
+  padding: 15px 18px;
+  font-size: 14.5px;
+  line-height: 1.4;
+  vertical-align: top;
+  color: var(--color-text-secondary);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.lsx-compare tbody tr:last-child td {
+  border-bottom: none;
+}
+.lsx-compare-before {
+  display: table-cell;
+}
+.lsx-compare-before .lsx-compare-mark {
   display: inline-flex;
   flex-shrink: 0;
+  margin-right: 10px;
   color: color-mix(in srgb, var(--color-error) 70%, transparent);
 }
-.lsx-waste-text {
+.lsx-compare-text {
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--color-error) 50%, transparent);
   text-decoration-thickness: 1px;
+}
+.lsx-compare-after {
+  color: var(--color-text-primary);
+  background: color-mix(in srgb, var(--color-accent) 5%, transparent);
+}
+.lsx-compare-after svg {
+  flex-shrink: 0;
+  margin-right: 10px;
+  vertical-align: -3px;
 }
 
 /* ── Value engine ──────────────────────────────────────────────────────── */
@@ -721,7 +766,10 @@
 @media (max-width: 900px) {
   .lsx-section { padding: 76px 20px; }
   .lsx-section-header { margin-bottom: 40px; }
-  .lsx-waste-grid { grid-template-columns: 1fr; gap: 10px; }
+  .lsx-compare { table-layout: auto; }
+  .lsx-compare th,
+  .lsx-compare td { padding: 12px 14px; }
+  .lsx-compare th { font-size: 12px; }
   .lsx-metrics { padding: 56px 20px; }
   .lsx-metrics-grid { grid-template-columns: 1fr; gap: 32px; }
   .lsx-flow-steps { grid-template-columns: 1fr; gap: 34px; }

@@ -60,7 +60,9 @@ export function PlatformPreviewSwitcher({
             value: f.value,
             label: `${f.label} · ${f.sublabel}`,
             ariaLabel: locked ? `${f.label} ${f.sublabel} — Creator plan required` : `${f.label} ${f.sublabel}`,
-            disabled: locked,
+            // A locked format is gated, not inert: the click must reach
+            // onLockedClick so the upgrade path opens.
+            gated: locked,
           };
         })}
         value={selectedFormat.value}
