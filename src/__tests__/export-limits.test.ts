@@ -11,7 +11,7 @@ vi.mock('@/lib/r2', () => ({
   getR2ConfigurationError: () => (r2State.configured ? null : 'R2_ACCOUNT_ID is not set'),
   getSignedUploadUrl: vi.fn(async () => 'https://signed.example/upload'),
   generateExportKey: (userId: string) => `exports/${userId}/generated.mp4`,
-  generateExportStagingKey: (userId: string, jobId: string) => `staging/${userId}/${jobId}-staging.mp4`,
+  generateExportStagingKey: (userId: string, jobId: string) => `exports/${userId}/${jobId}-staging.mp4`,
   createMultipartUpload: vi.fn(async () => 'upload-id'),
   signUploadPartUrl: vi.fn(async () => 'https://signed.example/part'),
 }));

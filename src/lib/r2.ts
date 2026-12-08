@@ -269,9 +269,11 @@ export function generateExportKey(userId: string): string {
 }
 
 export function generateExportStagingKey(userId: string, jobId: string): string {
-  // Staging lives under its own prefix: an unverified upload must never share
-  // the final namespace, and complete() only ever finalizes staging/ keys.
-  return `staging/${userId}/${jobId}-staging.mp4`;
+  // Staging uses exports/ prefix so the browser PUT is covered by the production
+  // CORS policy (which only allows exports/*). The staging key is still
+  // distinguishable by the -staging suffix; /api/exports/complete only finalizes
+  // keys matching this exact pattern pinned on the job row.
+  return `exports/${userId}/${jobId}-staging.mp4`;
 }
 
 export function generateFinalExportKey(userId: string, jobId: string): string {
