@@ -1,8 +1,7 @@
 'use client';
 
 import { BACKUP_SESSIONS_STORE, LOCAL_MEDIA_STORE, openStudioDatabase } from '@/lib/studio-db';
-import { uploadBlobParts } from '@/lib/media-upload';
-import { MediaUploadError } from '@/lib/media-upload';
+import { MediaUploadError, uploadBlobParts, xhrPut } from '@/lib/media-upload';
 
 export interface BackupSession {
   mediaId: string;
@@ -31,6 +30,15 @@ interface BackupQueueItem {
 }
 
 const BACKUP_QUEUE_KEY = 'media-backup-queue';
+
+// Single-PUT retries mirror uploadBlobParts' per-part policy: 3 attempts with
+// linear backoff, transport/5xx errors only — a 4xx presigned-URL rejection
+// will not heal by re-sending the same request.
+const PUT_ATTEMPTS = 3;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function getQueue(): BackupQueueItem[] {
   if (typeof window === 'undefined') return [];
@@ -185,7 +193,6 @@ export function getMediaBackupProgress(session: BackupSession | null): number {
 }
 
 let isProcessingQueue = false;
-let activeWorkerMediaId: string | null = null;
 
 async function processQueueItem(item: BackupQueueItem): Promise<void> {
   const { session, mediaId, fileName, contentType, metadata } = item;
@@ -245,7 +252,7 @@ async function processQueueItem(item: BackupQueueItem): Promise<void> {
         }
         throw err;
       }
-      if (!presign.r2Key) {
+      if (!presign.r2Key || !presign.uploadUrl) {
         throw new MediaUploadError('Could not prepare upload');
       }
 
@@ -276,11 +283,31 @@ async function processQueueItem(item: BackupQueueItem): Promise<void> {
           },
         });
       } else {
-        await fetch(presign.uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': presign.contentType },
-          body: await getBlobForMediaId(mediaId),
-        });
+        // Single presigned PUT. xhrPut checks the response status: the bare
+        // fetch() that used to live here resolved even on 4xx/5xx, so the
+        // queue went on to report 100% and call /complete with an upload that
+        // never landed — the user saw a fake finish and a misleading
+        // "Complete failed" instead of the real storage error. Transient
+        // failures are retried with backoff, exactly like uploadBlobParts'
+        // per-part retries.
+        const blob = await getBlobForMediaId(mediaId);
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await xhrPut(presign.uploadUrl, blob, presign.contentType, undefined, (loaded, total) => {
+              session.progress = Math.round((loaded / total) * 100);
+              session.updatedAt = new Date().toISOString();
+              saveSession(session);
+            });
+            break;
+          } catch (err) {
+            const retryable =
+              !(err instanceof MediaUploadError) ||
+              !err.status || // network-level failure: no HTTP status
+              err.status >= 500;
+            if (!retryable || attempt >= PUT_ATTEMPTS) throw err;
+            await delay(1000 * attempt);
+          }
+        }
       }
     }
 
@@ -346,18 +373,22 @@ async function processQueue(): Promise<void> {
       if (currentQueue.length === 0) break;
       
       const item = currentQueue[0];
-      activeWorkerMediaId = item.mediaId;
       
       try {
         await processQueueItem(item);
         removeFromQueue(item.mediaId);
       } catch {
-        // Error already persisted in session; queue drain will retry on next tick
+        // The session already carries needs-attention and the error message.
+        // Stop the drain here: the old loop re-picked this same failed item
+        // immediately, with no delay, and hammered presign/PUT/complete until
+        // the error cleared — forever, for a permanent failure. The item
+        // stays queued — resumePendingBackups, the next enqueueDeviceBackup,
+        // and the editor's Retry action drain it again.
+        break;
       }
     }
   } finally {
     isProcessingQueue = false;
-    activeWorkerMediaId = null;
   }
 }
 
