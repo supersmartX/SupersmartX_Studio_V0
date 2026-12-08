@@ -50,6 +50,12 @@ export type WorkspaceHeaderConfig = {
   onTitleChange?: (title: string) => void;
   /** Accessible label for the editable title input. */
   titleEditLabel?: string;
+  /**
+   * Small status pill rendered beside the workspace title (the editor's
+   * "Beta"). Plain text — the top bar owns the pill styling, exactly like
+   * saveStatus, so every workspace's badge looks the same.
+   */
+  titleBadge?: string;
 };
 
 type ShellContextValue = {

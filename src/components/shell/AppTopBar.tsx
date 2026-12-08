@@ -180,6 +180,14 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
               ) : (
                 <h1 className="text-[14px] font-semibold text-text-primary truncate">{title}</h1>
               ))}
+              {workspaceHeader?.titleBadge && (
+                <span
+                  data-testid="workspace-title-badge"
+                  className="shrink-0 rounded-full border border-accent/30 bg-accent/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase leading-none tracking-wide text-accent"
+                >
+                  {workspaceHeader.titleBadge}
+                </span>
+              )}
               {subtitle && (
                 <span className="hidden sm:inline text-xs text-text-muted truncate">{subtitle}</span>
               )}

@@ -6,6 +6,12 @@ export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
   icon?: ReactNode;
+  /**
+   * Small trailing status pill (e.g. "Beta") shown after the label. It joins
+   * the segment's accessible name and hover title, so the status is announced
+   * rather than only seen. Hidden with the label in compact phone mode.
+   */
+  badge?: string;
   /** Inert: rendered disabled, receives no clicks, announced as unavailable. */
   disabled?: boolean;
   /**
@@ -64,6 +70,12 @@ export function SegmentedControl<T extends string>({
         // carries aria-disabled — which does not swallow events — while an
         // inert one keeps the real attribute.
         const unavailable = option.disabled || option.gated;
+        // The badge is visible text, so it belongs in the accessible name
+        // and the hover title too. An explicit ariaLabel still wins — it
+        // exists for names the visible label cannot express (e.g.
+        // "Edit — no project linked yet").
+        const name =
+          option.ariaLabel ?? (option.badge ? `${option.label} ${option.badge}` : option.label);
         return (
           <button
             key={option.value}
@@ -72,8 +84,8 @@ export function SegmentedControl<T extends string>({
             disabled={option.disabled}
             aria-disabled={option.gated || undefined}
             aria-pressed={active}
-            aria-label={option.ariaLabel ?? option.label}
-            title={option.ariaLabel ?? option.label}
+            aria-label={name}
+            title={name}
             data-testid={`segmented-option-${option.value}`}
             className={[
               'inline-flex items-center gap-1.5 rounded-full font-medium transition-all duration-150',
@@ -89,6 +101,16 @@ export function SegmentedControl<T extends string>({
           >
             {option.icon}
             <span className={compact ? 'hidden sm:inline' : ''}>{option.label}</span>
+            {option.badge ? (
+              <span
+                className={[
+                  'rounded-full bg-accent/20 px-1 py-px text-[9px] font-semibold uppercase leading-none tracking-wide text-accent',
+                  compact ? 'hidden sm:inline' : '',
+                ].join(' ')}
+              >
+                {option.badge}
+              </span>
+            ) : null}
           </button>
         );
       })}

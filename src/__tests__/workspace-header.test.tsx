@@ -66,6 +66,15 @@ describe('workspace header', () => {
     expect(screen.getByText('On this device')).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Projects');
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).not.toHaveTextContent('Product demo');
+    // No badge unless the workspace publishes one.
+    expect(screen.queryByTestId('workspace-title-badge')).toBeNull();
+  });
+
+  it('renders the workspace title badge beside the title', () => {
+    renderHeader({ title: 'Product demo', titleBadge: 'Beta' });
+
+    expect(screen.getByTestId('workspace-title-badge')).toHaveTextContent('Beta');
+    expect(screen.getByRole('heading', { name: 'Product demo' })).toBeInTheDocument();
   });
 
   it('keeps the page title once while retaining useful ancestor navigation', () => {

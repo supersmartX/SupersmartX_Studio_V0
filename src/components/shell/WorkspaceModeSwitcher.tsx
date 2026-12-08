@@ -70,11 +70,17 @@ export function WorkspaceModeSwitcher({
           value: 'edit',
           label: 'Edit',
           icon: <FilmIcon className="h-3.5 w-3.5" />,
+          // The editor ships as a beta: the tag rides the Edit segment in
+          // every workspace (record and editor) so users see the status
+          // before they enter.
+          badge: 'Beta',
           disabled: editDisabled && !onEditFallback,
+          // Only override the name when it must explain a disabled state;
+          // otherwise the accessible name is "Edit Beta" (label + badge).
           ariaLabel:
             editDisabled && !onEditFallback
               ? 'Edit — no project linked yet'
-              : 'Edit',
+              : undefined,
         },
       ]}
     />

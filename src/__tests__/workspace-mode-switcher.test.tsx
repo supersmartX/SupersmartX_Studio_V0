@@ -30,7 +30,7 @@ describe('WorkspaceModeSwitcher', () => {
         onEditFallback={onEditFallback}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Beta' }));
     expect(onEditFallback).toHaveBeenCalledTimes(1);
     expect(push).not.toHaveBeenCalled();
   });
@@ -47,7 +47,7 @@ describe('WorkspaceModeSwitcher', () => {
     render(
       <WorkspaceModeSwitcher mode="record" recordHref="/studio/record?project=p1" editHref="/studio/editor/p1" />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Beta' }));
     expect(push).toHaveBeenCalledWith('/studio/editor/p1');
   });
 
@@ -57,5 +57,16 @@ describe('WorkspaceModeSwitcher', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Record' }));
     expect(push).toHaveBeenCalledWith('/studio/record?project=p1');
+  });
+
+  it('marks the Edit segment as Beta and leaves Record plain', () => {
+    render(
+      <WorkspaceModeSwitcher mode="record" recordHref="/studio/record" editHref="/studio/editor/p1" />,
+    );
+    const edit = screen.getByTestId('segmented-option-edit');
+    expect(edit.textContent).toContain('Beta');
+    expect(screen.getByTestId('segmented-option-record').textContent).not.toContain('Beta');
+    // The tag is part of what the button announces, not visual decoration.
+    expect(edit.getAttribute('aria-label')).toBe('Edit Beta');
   });
 });

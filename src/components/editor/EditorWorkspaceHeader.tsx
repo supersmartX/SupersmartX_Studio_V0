@@ -63,6 +63,9 @@ export function EditorWorkspaceHeader({
   useLayoutEffect(() => {
     setWorkspaceHeader({
       title,
+      // The editor is a beta; the badge sits beside the project title in
+      // the one shared workspace header.
+      titleBadge: 'Beta',
       subtitle: isGuest ? 'On this device' : undefined,
       breadcrumbs: [{ label: 'Studio', href: '/studio' }, { label: title }],
       onTitleChange,
