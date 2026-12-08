@@ -491,10 +491,6 @@ function StudioWorkspace() {
   // 'register' (default) for every purchase/guard flow, set at open time.
   const [authIntent, setAuthIntent] = useState<'register' | 'login'>('register');
 
-  const handlePricingClick = useCallback(() => {
-    ui.setIsPricingModalOpen(true);
-  }, [ui]);
-
   const handleUpgradeClick = useCallback(() => {
     ui.setIsPricingModalOpen(true);
   }, [ui]);
@@ -2004,11 +2000,9 @@ function StudioWorkspace() {
         onToggleInspector={handleToggleInspector}
         isInspectorOpen={isReview ? ui.isDrawerVisible : isInspectorOpen}
         onSignIn={() => { setAuthIntent('login'); ui.handleAuthRequired(); }}
-        userPlan={userPlan}
-        onPricingClick={handlePricingClick}
       />
     </div>
-  ), [masterRecordingData, ui, share, handleToggleInspector, isReview, isInspectorOpen, setAuthIntent, userPlan, handlePricingClick]);
+  ), [masterRecordingData, ui, share, handleToggleInspector, isReview, isInspectorOpen, setAuthIntent]);
 
   const transportControls = (
     <TransportBar
