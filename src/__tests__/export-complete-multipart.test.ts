@@ -190,12 +190,31 @@ describe('POST /api/exports/complete multipart assembly (M1)', () => {
     expect(atomicFinalizeExport).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects an invalid multipart upload id without touching R2', async () => {
-    const res = await POST(completeRequest({ ...BASE_BODY, uploadId: 'x'.repeat(257) }));
+  it('rejects an oversized uploadId without touching R2', async () => {
+    // Regression: R2 upload ids exceed 256 chars, so the cap lives at the
+    // shared MAX_UPLOAD_ID_LENGTH (1024) — anything past that is still refused.
+    const res = await POST(completeRequest({ ...BASE_BODY, uploadId: 'x'.repeat(1025) }));
     expect(res.status).toBe(400);
     expect(listMultipartParts).not.toHaveBeenCalled();
     expect(completeMultipartUpload).not.toHaveBeenCalled();
     expect(headObject).not.toHaveBeenCalled();
+  });
+
+  // Regression (production 400 'Invalid multipart upload id'): R2 issues upload
+  // ids well past the old 256-char cap, so every multipart export was rejected
+  // before R2 was ever consulted. A long, R2-shaped id must assemble normally.
+  it('accepts an R2-style uploadId longer than 256 chars', async () => {
+    const r2StyleUploadId = `${'a'.repeat(400)}/b+c~d`;
+    vi.mocked(listMultipartParts).mockResolvedValueOnce([
+      { PartNumber: 1, ETag: 'e1' },
+    ] as never);
+
+    const res = await POST(completeRequest({ ...BASE_BODY, uploadId: r2StyleUploadId }));
+    expect(res.status).toBe(200);
+    expect(listMultipartParts).toHaveBeenCalledWith(STAGING_KEY, r2StyleUploadId);
+    expect(completeMultipartUpload).toHaveBeenCalledWith(STAGING_KEY, r2StyleUploadId, [
+      { PartNumber: 1, ETag: 'e1' },
+    ]);
   });
 
   it('omits uploadId entirely for legacy single-PUT completes', async () => {

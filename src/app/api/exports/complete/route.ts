@@ -39,6 +39,7 @@ import { collectMp4Metadata, describeArtifactFailure, normalizeClaimedDuration, 
 import { MAX_EXPORT_SIZE_BYTES, MAX_EXPORT_SIZE_MB } from '@/lib/export/export-limits';
 import { isExportStagingKeyForUser } from '@/lib/export/staging-keys';
 import { rateLimitDistributed } from '@/lib/rate-limit';
+import { isAcceptableUploadId } from '@/lib/upload-id';
 import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
 import type { PlanType } from '@/types/db';
 import type { PlatformId } from '@/types';
@@ -162,7 +163,9 @@ export async function POST(request: NextRequest) {
     // 'Object not found, upload first'.
     if (uploadId !== undefined) {
       const uploadIdStr = String(uploadId);
-      if (uploadIdStr.length === 0 || uploadIdStr.length > 256) {
+      // R2 upload ids routinely exceed 256 chars — validate against the shared
+      // bound so a real multipart session is never rejected (see @/lib/upload-id).
+      if (!isAcceptableUploadId(uploadIdStr)) {
         return NextResponse.json({ error: 'Invalid multipart upload id' }, { status: 400 });
       }
       try {

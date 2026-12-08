@@ -102,6 +102,7 @@ describe('POST /api/media-assets/resume (Stage 2)', () => {
   it('refuses an invalid uploadId or partCount without touching R2', async () => {
     for (const body of [
       { r2Key: `media/${USER_ID}/x.webm`, uploadId: '', partCount: 2 },
+      { r2Key: `media/${USER_ID}/x.webm`, uploadId: 'x'.repeat(1025), partCount: 2 },
       { r2Key: `media/${USER_ID}/x.webm`, uploadId: 'mpu-1', partCount: 0 },
       { r2Key: `media/${USER_ID}/x.webm`, uploadId: 'mpu-1', partCount: 10001 },
       { r2Key: `media/${USER_ID}/x.webm`, uploadId: 'mpu-1', partCount: 1.5 },
@@ -110,6 +111,18 @@ describe('POST /api/media-assets/resume (Stage 2)', () => {
       expect(res.status).toBe(400);
     }
     expect(listMultipartParts).not.toHaveBeenCalled();
+  });
+
+  // Regression (production 400 'Invalid uploadId'): R2 upload ids exceed the
+  // old 256-char cap, which broke resumption of every interrupted backup.
+  it('resumes a session whose R2-style uploadId is longer than 256 chars', async () => {
+    const r2StyleUploadId = `${'a'.repeat(400)}/b+c~d`;
+    vi.mocked(listMultipartParts).mockResolvedValue([{ PartNumber: 1, ETag: 'e1' }]);
+    vi.mocked(signUploadPartUrl).mockImplementation(async (_key, _id, partNumber) => `https://r2.example/part${partNumber}`);
+
+    const res = await POST(resumeRequest({ r2Key: `media/${USER_ID}/x.webm`, uploadId: r2StyleUploadId, partCount: 2 }));
+    expect(res.status).toBe(200);
+    expect(listMultipartParts).toHaveBeenCalledWith(`media/${USER_ID}/x.webm`, r2StyleUploadId);
   });
 
   it('keeps F-01: Free plan is local-only, even with a valid session pointer', async () => {

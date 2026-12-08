@@ -7,6 +7,7 @@ import { rateLimitDistributed } from '@/lib/rate-limit';
 import { createMediaAsset, getMediaAssetIdByR2Key, inferMediaAssetType, isMediaAssetType } from '@/lib/media-assets';
 import { deleteFile, headObject, completeMultipartUpload, listMultipartParts } from '@/lib/r2';
 import { pinnedContentTypeForKey } from '@/lib/media-asset-content-types';
+import { isAcceptableUploadId } from '@/lib/upload-id';
 import type { PlanType } from '@/types/db';
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -65,7 +66,9 @@ export async function POST(request: NextRequest) {
     // rejected here after the bytes are already stored.
     if (body.uploadId) {
       const uploadId = String(body.uploadId);
-      if (uploadId.length > 256) {
+      // R2 upload ids routinely exceed 256 chars — validate against the shared
+      // bound so a real multipart session is never rejected (see @/lib/upload-id).
+      if (!isAcceptableUploadId(uploadId)) {
         return NextResponse.json({ error: 'Invalid multipart upload id' }, { status: 400 });
       }
       try {

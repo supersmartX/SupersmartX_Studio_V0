@@ -83,6 +83,29 @@ describe('POST /api/exports/abort (M1)', () => {
     expect(abortMultipartUpload).not.toHaveBeenCalled();
   });
 
+  // Regression (production 400 'Invalid uploadId'): R2 issues upload ids well
+  // past the old 256-char cap, so the follow-up cleanup of a failed completion
+  // was rejected before R2 was consulted. A long, R2-shaped id must abort.
+  it('aborts a session whose R2-style uploadId is longer than 256 chars', async () => {
+    const r2StyleUploadId = `${'a'.repeat(400)}/b+c~d`;
+    const res = await POST(
+      abortRequest({ r2Key: `exports/${USER_ID}/job-1-staging.mp4`, uploadId: r2StyleUploadId }),
+    );
+    expect(res.status).toBe(200);
+    expect(abortMultipartUpload).toHaveBeenCalledWith(
+      `exports/${USER_ID}/job-1-staging.mp4`,
+      r2StyleUploadId,
+    );
+  });
+
+  it('refuses an oversized uploadId without touching R2', async () => {
+    const res = await POST(
+      abortRequest({ r2Key: `exports/${USER_ID}/job-1-staging.mp4`, uploadId: 'x'.repeat(1025) }),
+    );
+    expect(res.status).toBe(400);
+    expect(abortMultipartUpload).not.toHaveBeenCalled();
+  });
+
   it('refuses an invalid uploadId without touching R2', async () => {
     const res = await POST(
       abortRequest({ r2Key: `staging/${USER_ID}/job-1-staging.mp4`, uploadId: '' }),

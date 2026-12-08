@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { readBoundedBody } from '@/lib/request-body';
 import { abortMultipartUpload } from '@/lib/r2';
+import { isAcceptableUploadId } from '@/lib/upload-id';
 
 const MAX_BODY_BYTES = 4 * 1024;
 
@@ -28,7 +29,9 @@ export async function POST(request: NextRequest) {
     if (!r2Key.startsWith(`media/${session.user.id}/`) || r2Key.length > 512) {
       return NextResponse.json({ error: 'Invalid r2Key' }, { status: 400 });
     }
-    if (uploadId.length === 0 || uploadId.length > 256) {
+    // R2 upload ids are routinely longer than 256 chars — validate against the
+    // shared bound so this can never reject a real session (see @/lib/upload-id).
+    if (!isAcceptableUploadId(uploadId)) {
       return NextResponse.json({ error: 'Invalid uploadId' }, { status: 400 });
     }
 

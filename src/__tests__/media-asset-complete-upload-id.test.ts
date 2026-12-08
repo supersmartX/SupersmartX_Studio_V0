@@ -6,7 +6,8 @@ import { NextRequest } from 'next/server';
 // from the shared client helper, which returns null for the single-PUT leg, so
 // the complete route must treat a falsy uploadId exactly like the export route
 // does: no multipart assembly, just HEAD verification. Only a genuinely
-// oversized (>256 chars) id is a bad request.
+// oversized (>MAX_UPLOAD_ID_LENGTH, 1024 chars) id is a bad request — R2
+// upload ids are routinely longer than 256 chars.
 vi.mock('@/auth', () => ({ auth: vi.fn() }));
 vi.mock('@/lib/rate-limit', () => ({
   rateLimitDistributed: vi.fn(async () => ({ allowed: true, retryAfterMs: 0 })),
@@ -93,10 +94,22 @@ describe('POST /api/media-assets/complete uploadId handling', () => {
   });
 
   it('rejects an oversized uploadId without touching R2', async () => {
-    const res = await POST(completeRequest({ uploadId: 'x'.repeat(257) }));
+    const res = await POST(completeRequest({ uploadId: 'x'.repeat(1025) }));
     expect(res.status).toBe(400);
     expect((await res.json()).error).toBe('Invalid multipart upload id');
     expect(listMultipartParts).not.toHaveBeenCalled();
     expect(completeMultipartUpload).not.toHaveBeenCalled();
+  });
+
+  // Regression (production 400 'Invalid multipart upload id'): R2 upload ids
+  // exceed the old 256-char cap, which rejected every multipart media backup
+  // before R2 was consulted. A long, R2-shaped id must assemble normally.
+  it('assembles a multipart upload with an R2-style uploadId longer than 256 chars', async () => {
+    const r2StyleUploadId = `${'a'.repeat(400)}/b+c~d`;
+    vi.mocked(listMultipartParts).mockResolvedValue([{ PartNumber: 1, ETag: 'e1' }]);
+    const res = await POST(completeRequest({ uploadId: r2StyleUploadId }));
+    expect(res.status).toBe(201);
+    expect(listMultipartParts).toHaveBeenCalledWith(R2_KEY, r2StyleUploadId);
+    expect(completeMultipartUpload).toHaveBeenCalledWith(R2_KEY, r2StyleUploadId, [{ PartNumber: 1, ETag: 'e1' }]);
   });
 });

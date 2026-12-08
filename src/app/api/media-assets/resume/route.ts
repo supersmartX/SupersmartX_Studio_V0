@@ -5,6 +5,7 @@ import { findUserById } from '@/lib/db';
 import { isPlanActive } from '@/lib/entitlements';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import { listMultipartParts, signUploadPartUrl, MULTIPART_PART_SIZE_BYTES, MULTIPART_PART_URL_EXPIRY_SECONDS } from '@/lib/r2';
+import { isAcceptableUploadId } from '@/lib/upload-id';
 
 const MAX_BODY_BYTES = 4 * 1024;
 const RESUME_RATE_LIMIT_MAX = 60;
@@ -43,7 +44,9 @@ export async function POST(request: NextRequest) {
     if (!r2Key.startsWith(`media/${session.user.id}/`) || r2Key.length > 512) {
       return NextResponse.json({ error: 'Invalid r2Key' }, { status: 400 });
     }
-    if (uploadId.length === 0 || uploadId.length > 256) {
+    // R2 upload ids are routinely longer than 256 chars — validate against the
+    // shared bound so this can never reject a real session (see @/lib/upload-id).
+    if (!isAcceptableUploadId(uploadId)) {
       return NextResponse.json({ error: 'Invalid uploadId' }, { status: 400 });
     }
     if (!Number.isInteger(partCount) || partCount <= 0 || partCount > 10000) {

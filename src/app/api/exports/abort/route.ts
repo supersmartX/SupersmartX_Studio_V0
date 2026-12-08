@@ -4,6 +4,7 @@ import { readBoundedBody } from '@/lib/request-body';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import { abortMultipartUpload } from '@/lib/r2';
 import { isExportStagingKeyForUser } from '@/lib/export/staging-keys';
+import { isAcceptableUploadId } from '@/lib/upload-id';
 
 const MAX_BODY_BYTES = 4 * 1024;
 // Multipart export uploads that the client gives up on must be aborted
@@ -42,7 +43,9 @@ export async function POST(request: NextRequest) {
     if (!isExportStagingKeyForUser(r2Key, session.user.id) || r2Key.length > 512) {
       return NextResponse.json({ error: 'Invalid r2Key' }, { status: 400 });
     }
-    if (uploadId.length === 0 || uploadId.length > 256) {
+    // R2 upload ids are routinely longer than 256 chars — validate against the
+    // shared bound so this can never reject a real session (see @/lib/upload-id).
+    if (!isAcceptableUploadId(uploadId)) {
       return NextResponse.json({ error: 'Invalid uploadId' }, { status: 400 });
     }
 
