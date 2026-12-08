@@ -3,6 +3,7 @@ import { auth } from '@/auth';
 import { readBoundedBody } from '@/lib/request-body';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import { abortMultipartUpload } from '@/lib/r2';
+import { isExportStagingKeyForUser } from '@/lib/export/staging-keys';
 
 const MAX_BODY_BYTES = 4 * 1024;
 // Multipart export uploads that the client gives up on must be aborted
@@ -35,8 +36,10 @@ export async function POST(request: NextRequest) {
     const r2Key = String(body.r2Key || '');
     const uploadId = String(body.uploadId || '');
     // Same key-ownership rule as /complete: a user may only abort uploads
-    // under their own staging prefix.
-    if (!r2Key.startsWith(`staging/${session.user.id}/`) || r2Key.length > 512) {
+    // staged under their own namespace — either shape (exports/…-staging.mp4
+    // or legacy staging/), never anyone else's and never a final key. See
+    // @/lib/export/staging-keys.
+    if (!isExportStagingKeyForUser(r2Key, session.user.id) || r2Key.length > 512) {
       return NextResponse.json({ error: 'Invalid r2Key' }, { status: 400 });
     }
     if (uploadId.length === 0 || uploadId.length > 256) {

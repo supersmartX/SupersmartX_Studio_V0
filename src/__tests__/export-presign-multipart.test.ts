@@ -80,7 +80,9 @@ describe('POST /api/exports/presigned-put multipart branch (M1)', () => {
     expect(data.multipart).toBeDefined();
     expect(data.uploadUrl).toBeUndefined();
     expect(data.jobId).toBe('job-1');
-    expect(data.key).toBe(`staging/${USER_ID}/job-1-staging.mp4`);
+    // The staging key must live under exports/ so the browser's PUT is covered
+    // by the R2 CORS policy (exports/* only) — see generateExportStagingKey.
+    expect(data.key).toBe(`exports/${USER_ID}/job-1-staging.mp4`);
     expect(data.multipart.uploadId).toBe('upload-id-1');
     expect(data.multipart.partSize).toBe(MULTIPART_PART_SIZE_BYTES);
     const expectedParts = Math.ceil(sizeBytes / MULTIPART_PART_SIZE_BYTES);

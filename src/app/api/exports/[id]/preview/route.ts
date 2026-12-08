@@ -3,6 +3,7 @@ import { auth } from '@/auth';
 import { findExportByIdAndUser, findUserById } from '@/lib/db';
 import { getEntitlements, isPlanActive } from '@/lib/entitlements';
 import { getSignedDownloadUrl, isR2Configured, getR2ConfigurationError } from '@/lib/r2';
+import { isExportStagingKey } from '@/lib/export/staging-keys';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import type { PlanType } from '@/types/db';
 
@@ -34,11 +35,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (exp.status !== 'completed') return NextResponse.json({ error: 'Export not ready' }, { status: 404 });
     // Same namespace rule as download: only a finished object inside this
     // user's final prefix may be signed. `local/` rows have no R2 object,
-    // `staging/` objects are unverified uploads, and any other prefix must
-    // never become an access URL — all answer like a missing export.
+    // staging objects are unverified uploads (either shape: legacy `staging/`
+    // or `exports/…-staging.mp4`), and any other prefix must never become an
+    // access URL — all answer like a missing export.
     if (
       exp.r2Key.startsWith('local/') ||
-      exp.r2Key.startsWith('staging/') ||
+      isExportStagingKey(exp.r2Key) ||
       (exp.r2Key.startsWith('exports/') && !exp.r2Key.startsWith(`exports/${session.user.id}/`))
     ) {
       return NextResponse.json({ error: 'Export not found' }, { status: 404 });

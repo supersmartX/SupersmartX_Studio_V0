@@ -37,6 +37,7 @@ import {
 } from '@/lib/r2';
 import { collectMp4Metadata, describeArtifactFailure, normalizeClaimedDuration, normalizeClaimedHasAudio, verifyExportArtifact } from '@/lib/export/artifact-verification';
 import { MAX_EXPORT_SIZE_BYTES, MAX_EXPORT_SIZE_MB } from '@/lib/export/export-limits';
+import { isExportStagingKeyForUser } from '@/lib/export/staging-keys';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
 import type { PlanType } from '@/types/db';
@@ -121,7 +122,12 @@ export async function POST(request: NextRequest) {
     // enter the staging flow, even when it sits under this user's prefix.
     const stagingKey = job.stagingR2Key;
     if (!stagingKey || stagingKey !== key) return NextResponse.json({ error: 'Key mismatch' }, { status: 403 });
-    if (!stagingKey.startsWith(`staging/${session.user.id}/`)) {
+    // Ownership/shape: the pinned key must be a staging key for THIS user.
+    // Both shapes are accepted (exports/…-staging.mp4 for jobs created after
+    // the CORS prefix move, legacy staging/ for in-flight jobs) — see
+    // @/lib/export/staging-keys. A final exports/ key never ends in
+    // -staging.mp4, so it still cannot pass.
+    if (!isExportStagingKeyForUser(stagingKey, session.user.id)) {
       return NextResponse.json({ error: 'Invalid key' }, { status: 403 });
     }
 

@@ -205,4 +205,50 @@ describe('POST /api/exports/complete multipart assembly (M1)', () => {
     expect(completeMultipartUpload).not.toHaveBeenCalled();
     expect(headObject).toHaveBeenCalledWith(STAGING_KEY);
   });
+
+  // Regression (1085e26): presign issues exports/{uid}/{job}-staging.mp4 so the
+  // browser PUT matches the R2 CORS policy, but the ownership guard still
+  // required the staging/ prefix — production completions answered
+  // 403 'Invalid key' for every export. Both shapes must finalize.
+  it('finalizes a current exports/-shaped staging key (CORS prefix move)', async () => {
+    const currentKey = `exports/${USER_ID}/job-1-staging.mp4`;
+    vi.mocked(findExportJobByIdAndUser).mockResolvedValue({
+      id: 'job-1',
+      userId: USER_ID,
+      status: 'uploading',
+      stagingR2Key: currentKey,
+      configJson: JSON.stringify({
+        platformId: 'youtube-landscape',
+        duration: 60,
+        hasAudio: true,
+      }),
+    } as never);
+
+    const res = await POST(completeRequest({ ...BASE_BODY, key: currentKey }));
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.exportId).toBe('exp-1');
+    expect(headObject).toHaveBeenCalledWith(currentKey);
+    expect(atomicFinalizeExport).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a final (non-staging) export key pinned on the job', async () => {
+    // Defense in depth: only -staging.mp4 keys may enter the staging flow —
+    // a final exports/{uid}/{job}.mp4 key must never be finalized again.
+    const finalKey = `exports/${USER_ID}/job-1.mp4`;
+    vi.mocked(findExportJobByIdAndUser).mockResolvedValue({
+      id: 'job-1',
+      userId: USER_ID,
+      status: 'uploading',
+      stagingR2Key: finalKey,
+      configJson: JSON.stringify({ platformId: 'youtube-landscape', duration: 60 }),
+    } as never);
+
+    const res = await POST(completeRequest({ ...BASE_BODY, key: finalKey }));
+    expect(res.status).toBe(403);
+    const data = await res.json();
+    expect(data.error).toBe('Invalid key');
+    expect(headObject).not.toHaveBeenCalled();
+    expect(atomicFinalizeExport).not.toHaveBeenCalled();
+  });
 });

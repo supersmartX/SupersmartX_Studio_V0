@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { getSignedDownloadUrl, isR2Configured, getR2ConfigurationError } from '@/lib/r2';
+import { isExportStagingKey } from '@/lib/export/staging-keys';
 import { findExportByIdAndUser, findUserById, atomicIncrementDownloadCount, ensureUserStatsRow } from '@/lib/db';
 import { getEntitlements, isPlanActive } from '@/lib/entitlements';
 import { rateLimitDistributed } from '@/lib/rate-limit';
@@ -70,14 +71,15 @@ export async function GET(request: NextRequest) {
 
     // Phase 2.4/2.5: never sign a key that is not a finished cloud object
     // inside this user's namespace. `local/` rows have no R2 object (their
-    // signed URL only 404s at the bucket), `staging/` objects are unverified
-    // uploads, and an exports/ key under any other user's prefix must never
-    // be turned into an access URL — all answer like a missing export so no
-    // cross-user existence is revealed.
+    // signed URL only 404s at the bucket), staging objects are unverified
+    // uploads (either shape: legacy `staging/` or `exports/…-staging.mp4`),
+    // and an exports/ key under any other user's prefix must never be turned
+    // into an access URL — all answer like a missing export so no cross-user
+    // existence is revealed.
     const key = exportRecord.r2Key;
     if (
       key.startsWith('local/') ||
-      key.startsWith('staging/') ||
+      isExportStagingKey(key) ||
       (key.startsWith('exports/') && !key.startsWith(`exports/${session.user.id}/`))
     ) {
       return NextResponse.json({ error: 'Export not found' }, { status: 404 });

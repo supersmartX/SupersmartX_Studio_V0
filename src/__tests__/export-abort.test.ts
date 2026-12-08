@@ -51,6 +51,32 @@ describe('POST /api/exports/abort (M1)', () => {
     );
   });
 
+  // Regression (1085e26): presign now issues exports/{uid}/{job}-staging.mp4
+  // so browser PUTs match the R2 CORS policy; abort must accept that shape or
+  // every failed export completion follows its 403 with a bogus 400 here.
+  it('aborts a multipart session under the caller’s current exports/-shaped staging key', async () => {
+    const res = await POST(
+      abortRequest({ r2Key: `exports/${USER_ID}/job-1-staging.mp4`, uploadId: 'mpu-1' }),
+    );
+    expect(res.status).toBe(200);
+    expect(abortMultipartUpload).toHaveBeenCalledWith(
+      `exports/${USER_ID}/job-1-staging.mp4`,
+      'mpu-1',
+    );
+  });
+
+  it('refuses a current-shaped key belonging to another user', async () => {
+    const res = await POST(abortRequest({ r2Key: 'exports/other-user/job-1-staging.mp4', uploadId: 'mpu-1' }));
+    expect(res.status).toBe(400);
+    expect(abortMultipartUpload).not.toHaveBeenCalled();
+  });
+
+  it('refuses a final (non-staging) export key under the caller’s own prefix', async () => {
+    const res = await POST(abortRequest({ r2Key: `exports/${USER_ID}/job-1.mp4`, uploadId: 'mpu-1' }));
+    expect(res.status).toBe(400);
+    expect(abortMultipartUpload).not.toHaveBeenCalled();
+  });
+
   it('refuses a foreign staging key without touching R2', async () => {
     const res = await POST(abortRequest({ r2Key: 'staging/other-user/x.mp4', uploadId: 'mpu-1' }));
     expect(res.status).toBe(400);
