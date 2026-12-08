@@ -25,6 +25,13 @@ interface SegmentedControlProps<T extends string> {
   'ariaLabel': string;
   /** Compact density for tight headers. */
   size?: 'sm' | 'md';
+  /**
+   * Hide the visible labels below `sm` and let the icons carry the choice.
+   * The accessible name is unchanged (it comes from `ariaLabel`/`label`), so
+   * a phone header saves the ~80px two labelled pills cost without losing the
+   * control or its announcement.
+   */
+  compact?: boolean;
   className?: string;
 }
 
@@ -41,6 +48,7 @@ export function SegmentedControl<T extends string>({
   onChange,
   'ariaLabel': ariaLabel,
   size = 'md',
+  compact = false,
   className = '',
 }: SegmentedControlProps<T>) {
   return (
@@ -71,6 +79,7 @@ export function SegmentedControl<T extends string>({
               'inline-flex items-center gap-1.5 rounded-full font-medium transition-all duration-150',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
               size === 'sm' ? 'h-7 px-3 text-[12px]' : 'h-8 px-3.5 text-[13px]',
+              compact ? 'max-sm:px-2.5' : '',
               unavailable
                 ? 'cursor-not-allowed opacity-40 text-text-muted'
                 : active
@@ -79,7 +88,7 @@ export function SegmentedControl<T extends string>({
             ].join(' ')}
           >
             {option.icon}
-            <span>{option.label}</span>
+            <span className={compact ? 'hidden sm:inline' : ''}>{option.label}</span>
           </button>
         );
       })}

@@ -1,7 +1,9 @@
 {
   "name": "SupersmartX Studio",
   "short_name": "SupersmartX",
-  "start_url": "/",
+  "id": "/",
+  "start_url": "/home",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#111820",
   "theme_color": "#111820",

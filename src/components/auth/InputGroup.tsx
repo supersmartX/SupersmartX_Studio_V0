@@ -16,9 +16,30 @@ interface InputGroupProps {
    * Only one field per dialog should ever set this.
    */
   autoFocus?: boolean;
+  /**
+   * Mobile keyboards and password managers rely on these hints: without
+   * `autoComplete` iOS and Android offer neither saved credentials nor
+   * autofill, and without `inputMode` an email field opens a keyboard with no
+   * `@`. Both are invisible on desktop, so they cost nothing there.
+   */
+  autoComplete?: string;
+  inputMode?: 'text' | 'email' | 'tel' | 'numeric' | 'decimal' | 'url' | 'search' | 'none';
+  enterKeyHint?: 'enter' | 'done' | 'go' | 'next' | 'previous' | 'search' | 'send';
 }
 
-export function InputGroup({ label, placeholder, type = 'text', value, onChange, rightElement, helperText, autoFocus = false }: InputGroupProps) {
+export function InputGroup({
+  label,
+  placeholder,
+  type = 'text',
+  value,
+  onChange,
+  rightElement,
+  helperText,
+  autoFocus = false,
+  autoComplete,
+  inputMode,
+  enterKeyHint,
+}: InputGroupProps) {
   const inputId = `input-${label.replace(/\s+/g, '-').toLowerCase()}`;
   return (
     <div className="flex flex-col gap-1.5">
@@ -31,6 +52,9 @@ export function InputGroup({ label, placeholder, type = 'text', value, onChange,
           value={value}
           onChange={(e) => onChange(e.target.value)}
           autoFocus={autoFocus}
+          autoComplete={autoComplete}
+          inputMode={inputMode}
+          enterKeyHint={enterKeyHint}
           className="w-full bg-elevated border border-border-subtle rounded-lg h-11 px-4 text-text-primary text-sm placeholder:text-text-muted focus:border-accent outline-none transition-all"
         />
         {rightElement && (

@@ -61,7 +61,7 @@ export function CanvasAddMenu({ point, width, height, media, uploading, onClose,
                 key={sticker}
                 type="button"
                 onClick={() => onAddSticker(sticker)}
-                className="flex h-8 w-8 items-center justify-center rounded border border-border-default bg-elevated text-base transition hover:border-accent/50 hover:bg-accent/10"
+                className="touch-target flex h-8 w-8 items-center justify-center rounded border border-border-default bg-elevated text-base transition hover:border-accent/50 hover:bg-accent/10"
                 aria-label={`Add ${sticker} sticker`}
               >
                 {sticker}

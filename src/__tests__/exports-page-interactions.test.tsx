@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('next-auth/react', () => ({
   useSession: () => ({ status: 'authenticated', data: null }),
@@ -52,16 +52,31 @@ describe('Exports page interactions', () => {
   it('uses pressed state for filters and confirms export deletion accessibly', async () => {
     render(<ExportsPage />);
 
-    expect(await screen.findByRole('table', { name: 'Completed exports' })).toBeInTheDocument();
+    const completedTable = await screen.findByRole('table', { name: 'Completed exports' });
+    expect(completedTable).toBeInTheDocument();
     const completedFilter = screen.getByRole('button', { name: /Completed/ });
     expect(screen.getByRole('button', { name: /All/ })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(completedFilter);
     expect(completedFilter).toHaveAttribute('aria-pressed', 'true');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    // Scoped to the table: the same row is also rendered as a card for the
+    // below-sm layout, so an unscoped query matches two real controls.
+    fireEvent.click(within(completedTable).getByRole('button', { name: 'Delete' }));
     expect(await screen.findByRole('alertdialog', { name: 'Delete export?' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Delete export' }));
 
     await waitFor(() => expect(screen.queryByRole('table', { name: 'Completed exports' })).not.toBeInTheDocument());
+  });
+
+  it('renders a stacked card list for viewports below sm instead of a scrolling table', async () => {
+    render(<ExportsPage />);
+
+    const cards = await screen.findByRole('list', { name: 'Completed exports' });
+    const card = within(cards).getAllByRole('listitem')[0];
+    // Same data and the same actions as the table row, so a phone can read and
+    // act on an export without panning a seven-column table sideways.
+    expect(within(card).getByText('export-1')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Download' })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Delete' })).toBeInTheDocument();
   });
 });

@@ -105,11 +105,18 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
   return (
     <header
       data-testid="shell-topbar"
-      className="h-14 shrink-0 border-b border-border-faint bg-canvas/70 backdrop-blur-sm flex items-center gap-3 px-3 sm:px-4"
+      // Two rows below sm (identity, then the workspace's own controls): at
+      // 320–430 the single row cannot hold the title, the mode switcher and
+      // Export, and the title collapsed to a few pixels under the switcher.
+      // Note the trap: a `max-*` variant also applies above `sm`, so a plain
+      // utility in the same class string out-ranks its `sm:` counterpart
+      // (index.css emits `max-*` first). Phone-only display rules therefore
+      // live only on the max- side.
+      className="shrink-0 border-b border-border-faint bg-canvas/70 backdrop-blur-sm flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 max-sm:min-h-[52px] sm:h-14 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-0"
     >
       <button
         onClick={() => setMobileNavOpen(true)}
-        className="md:hidden p-2 -ml-1 rounded-lg text-text-secondary hover:text-text-primary hover:bg-hover transition-colors"
+        className="md:hidden max-sm:order-1 p-2 -mr-1 rounded-lg text-text-secondary hover:text-text-primary hover:bg-hover transition-colors"
         aria-label="Open navigation"
         data-testid="shell-mobile-nav"
       >
@@ -117,8 +124,9 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
       </button>
 
       {/* Left / centre / right: the centre slot (workspace mode switcher)
-          stays visually centred no matter how wide the title or actions are. */}
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+          sits between the title and the actions, so once the header wraps on a
+          phone the second row reads mode switcher, then Export. */}
+      <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:order-2">
         <div className="min-w-0 flex-1 flex items-center gap-2">
           {showBackButton && (
             <button
@@ -133,7 +141,10 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
 
           <div className="min-w-0">
             {visibleBreadcrumbs && visibleBreadcrumbs.length > 0 ? (
-              <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs mb-0.5">
+              // With a visible back button the trail is redundant on a phone —
+              // the title and the back affordance already say where you are, and
+              // the second line is what squeezes the title to nothing at 360px.
+              <nav aria-label="Breadcrumb" className={`${showBackButton ? 'hidden sm:flex' : 'flex'} items-center gap-1.5 text-xs mb-0.5`}>
                 {visibleBreadcrumbs.map((crumb, index) => (
                   <span key={index} className="flex items-center gap-1.5">
                     {index > 0 && <ChevronRightIcon className="w-3 h-3 text-text-muted" />}
@@ -195,12 +206,17 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
           </div>
         </div>
 
-        {workspaceHeader?.center && (
-          <div className="flex shrink-0 items-center justify-center" data-testid="workspace-header-center">
-            {workspaceHeader.center}
-          </div>
-        )}
       </div>
+
+      {/* The centre slot is a sibling of the title block so it can fall to the
+          second row on phones instead of overlaying the title. It sits between
+          the title and the actions in the source order so the phone's second
+          row reads left to right: appearance, mode switcher, Export. */}
+      {workspaceHeader?.center && (
+        <div className="flex shrink-0 items-center justify-center max-sm:order-5 max-sm:basis-full" data-testid="workspace-header-center">
+          {workspaceHeader.center}
+        </div>
+      )}
 
       <button
         onClick={openCommandBar}
@@ -215,15 +231,7 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
         </kbd>
       </button>
 
-      <button
-        onClick={openCommandBar}
-        className={contextualOnly ? 'hidden' : 'sm:hidden p-2 rounded-lg text-text-secondary hover:text-text-primary hover:bg-hover transition-colors'}
-        aria-label="Open command bar"
-      >
-        <SearchIcon className="w-4 h-4" />
-      </button>
-
-      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 max-sm:order-3">
         {headerActions && (
           <div className="flex items-center gap-2" data-testid="workspace-header-actions">
             {headerActions}
@@ -251,18 +259,41 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
           </button>
         )))}
 
+      </div>
+
+      {/* Phone row one: menu, title, then this cluster pushed to the end by
+          the title's flex-1. Row two belongs to a workspace that publishes its
+          own actions (the editor), so there this shrinks to what a phone can
+          spare — appearance only; the title row already holds the back button
+          and Sign in is still in the navigation drawer. Desktop reads
+          centre → actions → appearance → account. */}
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 max-sm:order-4">
+        {/* Nothing to search from inside the editor, so the slot goes to the
+            workspace's own controls instead of to a dead magnifier. */}
+        {workspaceHeader?.center ? null : (
+          <button
+            onClick={openCommandBar}
+            className={contextualOnly
+              ? 'hidden'
+              : 'sm:hidden p-2 rounded-lg text-text-secondary hover:text-text-primary hover:bg-hover transition-colors'}
+            aria-label="Open command bar"
+            data-testid="shell-command-bar-mobile"
+          >
+            <SearchIcon className="w-4 h-4" />
+          </button>
+        )}
         <ThemeToggle />
 
         {/* Global Sign In CTA for logged-out users */}
         {isGuest && (
           <button
             onClick={() => setIsAuthModalOpen(true)}
-            className={`inline-flex items-center gap-2 h-9 rounded-xl bg-accent text-white text-[13px] font-medium hover:bg-accent-hover transition-colors ${contextualOnly ? 'px-2 sm:px-3' : 'px-3'}`}
+            className={`inline-flex items-center gap-2 h-9 rounded-xl bg-accent text-white text-[13px] font-medium hover:bg-accent-hover transition-colors ${contextualOnly && !showBackButton ? 'px-2 sm:px-3' : 'px-3'} ${showBackButton ? 'max-sm:hidden' : ''}`}
             aria-label="Sign in"
  data-testid="global-sign-in-cta"
             >
  <SparkleIcon className="w-4 h-4" />
-            <span className={contextualOnly ? 'hidden sm:inline' : ''}>Sign in</span>
+            <span className="hidden sm:inline">Sign in</span>
           </button>
         )}
 

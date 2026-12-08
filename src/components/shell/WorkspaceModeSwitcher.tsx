@@ -40,6 +40,9 @@ export function WorkspaceModeSwitcher({
   return (
     <SegmentedControl<WorkspaceMode>
       ariaLabel="Workspace mode"
+      // Icons only on phones: the labels cost ~80px in a header that also
+      // carries the project title, undo/redo and Export at 320–430px.
+      compact
       value={mode}
       onChange={(next) => {
         if (next === mode) return;

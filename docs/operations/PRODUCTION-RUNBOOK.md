@@ -28,7 +28,7 @@ Source of truth: `.env.example`. Full semantics: `../operations/ENVIRONMENT.md`.
 ## 2. Database (Supabase PostgreSQL / Prisma)
 
 - **Schema**: `prisma/schema.prisma` + `prisma/migrations` + `_prisma_migrations`
-  are the single authority (13 tables). The runtime applies **no** DDL;
+  are the single authority (26 models, 14 migrations). The runtime applies **no** DDL;
   `ensureMigrated()` only proves connectivity and seeds the legacy
   `schema_meta.schema_version` marker (`ON CONFLICT DO NOTHING`).
 - **Connections**: `DATABASE_URL` = Supavisor transaction pooler (`:6543`) for

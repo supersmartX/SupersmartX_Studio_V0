@@ -1,7 +1,7 @@
 # API Contracts — SupersmartX Studio
 
 > Every contract below is **derived strictly from the
-> implementation** in `src/app/api/**/route.ts` and `src/middleware.ts`.
+> implementation** in `src/app/api/**/route.ts` and `src/proxy.ts`.
 > Where the code and other documents disagree, the code wins.
 > Never document secret values; only variable names.
 
@@ -9,12 +9,13 @@
 
 | Concern | Rule |
 | ------- | ---- |
-| Edge gate | `src/middleware.ts` matches `/api/*`. Every API request must carry a valid session JWT **with a user id**; missing/invalid → `401` before the route runs. `x-request-id` is stamped on every response. |
-| Public routes (skip JWT gate only) | `middleware.ts` `PUBLIC_API_ROUTES`: `auth/forgot-password`, `auth/reset-password`, `auth/[...nextauth]`, `paddle/webhook`, `health`, `observe/client-error`, `export-jobs/cleanup`. Routes still enforce their own checks (session, secret, validation). |
+| Request gate | `src/proxy.ts` (the Next 16 proxy that replaced `middleware.ts`) handles `/api/*`. Every API request must carry a valid session JWT **with a user id**; missing/invalid → `401` before the route runs. `x-request-id` is stamped on every response. |
+| Public routes (skip JWT gate only) | `proxy.ts` `PUBLIC_API_ROUTES` (prefix match): `/api/auth/*`, `/api/health`, `/api/observe/client-error`, `/api/internal/paddle/worker`, `/api/export-jobs/cleanup`. `EXACT_PUBLIC_API_ROUTES` (exact match): `/api/paddle/webhook`, `/api/paddle/pricing`. Routes still enforce their own checks (session, secret, signature, validation). |
+| CSP + nonce | `proxy.ts` mints a per-document nonce in production and sets `Content-Security-Policy` from `src/lib/csp.ts` (the single policy authority); `/pay` additionally allows Paddle's CDN, API hosts and frame. Development serves no CSP. |
 | Auth tier inside routes | Session routes call `auth()` and require `session.user.id`; then `findUserById` re-reads the user from DB (JWT is never trusted for plan state). |
 | Owner check | All export/job/record lookups are `find…ByIdAndUser(id, userId)` — SQL `WHERE user_id = ?`. A foreign id is answered `404` (never `403`) so existence is not revealed. |
 | Error shape | `{ "error": string }` with a status code. `429` responses carry `Retry-After` (seconds). Payment routes also carry `x-request-id`. |
-| Rate limiter | In-memory per-process (`src/lib/rate-limit.ts`). Keyed per user id or per IP (last `x-forwarded-for` entry). Not distributed across serverless instances — a documented limitation, not a guarantee. |
+| Rate limiter | `src/lib/rate-limit.ts`: `rateLimitDistributed` (`rate_limit_buckets` — used for login and media presigns) and the in-memory per-process path for the rest. Keyed per user id or per IP (last `x-forwarded-for` entry). The in-memory path does not span serverless instances — a documented limitation, not a guarantee. |
 | Idempotency | See per-route `IDEMPOTENCY` line. General model: replay-safe completion echoes, atomic single-use tokens, atomic webhook claims. |
 | Server authority | Client inputs (`platformId`, `outputWidth/Height`, `duration`, `fileSize`, `hasAudio`, `crop`, `progress`, `status`) are claims to validate, never authorities. The DB row, the R2 object, and `getEntitlements()` decide. |
 
@@ -72,6 +73,24 @@ Live checkout and cancellation mutations are disabled in code. The implemented c
 - **SUCCESS**: `200` with the quote, renewal disclosure, consent text, version, and `liveCheckoutDisabled: true`. `Cache-Control: no-store`.
 - **FAILURES**: `400` invalid period; `401` no session; `413` oversized request (8 KiB); `429` per-account rate limit (60/h) with `Retry-After`; `503` disabled or unconfigured.
 
+### `GET /api/paddle/pricing`
+- **AUTH**: **public (exact allowlist)** — unauthenticated visitors must see the same amount they will be charged; the response carries no customer or configuration data.
+- **INPUT**: none (the trusted country header is read server-side; the client country is a dev-only fallback).
+- **SERVER VALIDATION**: resolves the regional price table for the detected region.
+- **DB/R2 EFFECT**: read-only; no database write.
+- **SUCCESS**: `200 { currency, creatorMonthly, creatorYearly, ... }` — the amounts the landing page and checkout sheet quote. `Cache-Control` is region-aware.
+- **FAILURES**: `503 { error: 'Pricing is temporarily unavailable' }` with `Cache-Control: no-store` when pricing cannot be resolved (fail closed — never a guessed amount).
+- **RATE LIMIT**: none. **IDEMPOTENCY**: read-only.
+
+### `GET /api/paddle/activation?reservationId=…&transactionId=…`
+- **AUTH**: session.
+- **INPUT**: `reservationId`, `transactionId` query params.
+- **SERVER VALIDATION**: Paddle must be configured (`503`); both params required (`400 Checkout correlation is required`); reservation must exist and belong to the caller (`404`); a reservation already bound to a different transaction is `409 Checkout transaction correlation mismatch`; the provider transaction must attribute to that reservation (`409 Checkout transaction attribution mismatch`).
+- **OWNER CHECK**: `reservation.userId === session.user.id`.
+- **DB/R2 EFFECT**: read-only against Paddle; entitlement is still applied only by the webhook worker.
+- **SUCCESS**: `200 { status, orderId, … }` describing the observed provider state.
+- **FAILURES**: `400`, `401`, `403` expired plan, `404`, `409`, `503` (unconfigured, or `{ status: 'pending' }` when the provider read is inconclusive — `Cache-Control: no-store`).
+- **RATE LIMIT**: bounded. **IDEMPOTENCY**: read-only; a client callback can never activate a plan.
 ### `POST /api/paddle/checkout`
 - **AUTH**: authenticated user session.
 - **INPUT**: exact current `CheckoutRequest` (plan, period, amount, currency, consent version 2, signed quote token, SHA-256 consent hash). Version 1 exists only for stored historical records, not new HTTP checkout.
@@ -256,6 +275,105 @@ Live checkout and cancellation mutations are disabled in code. The implemented c
 > property is identical — an unsigned URL is never returned on denial — but the
 > sequence is sign → consume → return.
 
+---
+
+## 5b. Projects, compositions, recordings and media assets
+
+Every route in this group is owner-scoped: a foreign resource id answers `404`
+(never `403`), so existence is not revealed. Request bodies are bounded
+(`readBoundedBody`) and oversized bodies are `413`.
+
+### `GET /api/projects`
+- **AUTH**: session. **INPUT**: query `status` (`parseProjectStatus`, default `all`), `limit` (default 50).
+- **DB/R2 EFFECT**: read-only; `SELECT` the caller's projects by status/limit.
+- **SUCCESS**: `200 { projects: [...] }`. **FAILURES**: `401`, `500`. **RATE LIMIT**: none. **IDEMPOTENCY**: read-only.
+
+### `POST /api/projects`
+- **AUTH**: session. **INPUT**: `{ name, description?, kind?, status?, metadata? }` (body ≤ 32 KiB).
+- **SERVER VALIDATION**: `name` required and non-blank (`400 Project name is required`); `status` normalised via `parseProjectStatus`; `metadata` must be a plain object.
+- **DB/R2 EFFECT**: inserts a `projects` row for the caller.
+- **SUCCESS**: `201 { project }`. **FAILURES**: `400`, `401`, `413`, `500`. **RATE LIMIT**: none. **IDEMPOTENCY**: a new project per call.
+
+### `GET /api/projects/[id]`
+- **AUTH**: session; owner-scoped `404 Not found`. **DB/R2 EFFECT**: read-only, plus a best-effort `touchProjectOpened` (last-opened marker).
+- **SUCCESS**: `200 { project: { …, lastOpenedAt } }`. **FAILURES**: `401`, `404`, `500`. **IDEMPOTENCY**: read-only.
+
+### `PATCH /api/projects/[id]`
+- **AUTH**: session; owner-scoped. **INPUT**: partial project fields (body ≤ 64 KiB); `status` via `parseProjectStatus`.
+- **DB/R2 EFFECT**: updates the caller's project row. **SUCCESS**: `200 { project }`.
+- **FAILURES**: `400`, `401`, `404`, `413`, `500`. **IDEMPOTENCY**: last-write-wins update.
+
+### `DELETE /api/projects/[id]`
+- **AUTH**: session; owner-scoped. **DB/R2 EFFECT**: `deleteProjectForUser` removes the project and cascades its recordings, export refs and composition.
+- **SUCCESS**: `200`. **FAILURES**: `401`, `404`, `500`. **IDEMPOTENCY**: second delete → `404`.
+
+### `POST /api/projects/[id]/duplicate`
+- **AUTH**: session; owner-scoped. **INPUT**: none. **DB/R2 EFFECT**: copies the caller's project (and its composition) into a new project row.
+- **SUCCESS**: `201 { project }`. **FAILURES**: `401`, `404`, `500`. **IDEMPOTENCY**: a new copy per call.
+
+### `GET|PUT|DELETE /api/projects/[id]/compositions`
+- **AUTH**: session; owner-scoped. **INPUT**: the editor canvas document (`PUT`, body ≤ 256 KiB — larger than the 16–32 KiB used elsewhere because a composition carries media, captions and overlays).
+- **DB/R2 EFFECT**: `GET` reads, `PUT` upserts, `DELETE` removes the `project_compositions` row.
+- **SUCCESS**: `200 { ok: true, composition }` (GET), `200 { ok: true }` (PUT/DELETE).
+- **FAILURES**: `400` invalid JSON, `401`, `404` (`{ ok: false, reason: 'not_found' }` for a missing or unowned project — a normal client state, not a server error), `413`, `500`.
+- **IDEMPOTENCY**: `PUT` is an idempotent upsert; `DELETE` of a missing row is `404`.
+
+### `POST /api/projects/[id]/recordings`
+- **AUTH**: session; owner-scoped. **INPUT**: `{ recordingId?, r2Key?, name?, sourceType?, durationSeconds?, fileSizeBytes?, mimeType?, metadata? }` (body ≤ 32 KiB).
+- **SERVER VALIDATION**: an `r2Key` must live under the caller's own `recordings/{uid}/` prefix (`INVALID_RECORDING_R2_KEY` → `400`); numeric fields are used only when numbers.
+- **DB/R2 EFFECT**: inserts a `project_recordings` row (`file_size` is `BigInt`).
+- **SUCCESS**: `201 { recording }`. **FAILURES**: `400`, `401`, `404`, `413`, `500`. **IDEMPOTENCY**: new row per call.
+
+### `GET|PATCH|DELETE /api/projects/[id]/recordings/[recordingId]`
+- **AUTH**: session; owner-scoped on both the project and the recording (`404`).
+- **DB/R2 EFFECT**: read / update metadata / delete the `project_recordings` row (the R2 object is left to the cleanup sweep).
+- **SUCCESS**: `200 { recording }` (GET/PATCH), `200` (DELETE). **FAILURES**: `400`, `401`, `404`, `413`, `500`.
+
+### `GET|POST|DELETE /api/projects/[id]/media-assets`
+- **AUTH**: session; owner-scoped. **INPUT** (`POST`): `{ assetId }` (body ≤ 16 KiB); `DELETE` detaches.
+- **DB/R2 EFFECT**: lists, attaches or detaches rows in `project_media_assets`.
+- **SUCCESS**: `200 { assets }`. **FAILURES**: `400`, `401`, `404`, `413`, `500`. **IDEMPOTENCY**: attaching twice is a no-op.
+
+### `DELETE /api/projects/[id]/media-assets/[assetId]`
+- **AUTH**: session; owner-scoped on the project and on the asset (`404`).
+- **DB/R2 EFFECT**: removes the `project_media_assets` link only — the asset itself stays in the library.
+- **SUCCESS**: `200 { ok: true }`. **FAILURES**: `401`, `404 Not found`, `500`. **IDEMPOTENCY**: detaching a link that is already gone is `404`.
+
+### `GET /api/media-assets`
+- **AUTH**: session. **DB/R2 EFFECT**: read-only; the caller's own `media_assets` rows.
+- **SUCCESS**: `200 { assets }`. **FAILURES**: `401`, `500`. **IDEMPOTENCY**: read-only.
+
+### `GET|DELETE /api/media-assets/[id]`
+- **AUTH**: session; owner-scoped `404`. **GET** returns the asset with a signed URL (`getMediaAssetWithSignedUrl`).
+- **SERVER VALIDATION** (`DELETE`): an asset attached to a project is refused `409` with its `attachments` — detach it first.
+- **DB/R2 EFFECT** (`DELETE`): deletes the R2 object and the `media_assets` row.
+- **FAILURES**: `401`, `404`, `409`, `503` (R2 unconfigured for the signed URL), `500`.
+
+### `POST /api/media-assets/presign`
+- **AUTH**: session. **Free is rejected first** — `403 'Free plan is local-only. Upgrade to Creator to store media in the cloud.'` before any storage or quota answer.
+- **INPUT**: `{ fileName, sizeBytes, contentType }` (body ≤ 16 KiB).
+- **SERVER VALIDATION**: extension → MIME via `src/lib/media-asset-content-types.ts`; a single asset is capped at 500 MB (`413`); a size above `MULTIPART_THRESHOLD_BYTES` (32 MB) returns multipart part URLs instead of one PUT URL (`MAX_MULTIPART_PARTS` 10 000). The presigned PUT does **not** sign the content type, so the pin is enforced by the HEAD comparison in `complete`.
+- **DB/R2 EFFECT**: mints signed URLs on `media/{uid}/…`; the asset row is written only at completion.
+- **SUCCESS**: `200 { key, uploadUrl | multipart: { uploadId, partSize, partCount, partUrls }, … }`.
+- **FAILURES**: `400`, `401`, `403` (Free or expired plan), `413`, `429`, `503` (R2 unconfigured), `500`.
+- **RATE LIMIT**: 60 / h per user (`rateLimitDistributed`, `media-presign:` key).
+
+### `POST /api/media-assets/complete`
+- **AUTH**: session; owner-scoped key. **INPUT**: `{ r2Key, sizeBytes, contentType, uploadId? }`.
+- **SERVER VALIDATION**: the key must live under `media/{uid}/`; multipart uploads are assembled server-side from the parts R2 actually holds (the client never supplies a part list); the HEAD result is authoritative for size and content type.
+- **DB/R2 EFFECT**: inserts the `media_assets` row only after verification.
+- **SUCCESS**: `200 { asset }`. **FAILURES**: `400` (missing object / content-type mismatch), `401`, `403`, `413`, `429`, `500` (retryable, object intact).
+
+### `POST /api/media-assets/abort`
+- **AUTH**: session. **INPUT**: `{ r2Key, uploadId }` (body ≤ 4 KiB); `r2Key` must start with `media/{uid}/` (`400 Invalid r2Key`), `uploadId` 1–256 chars (`400 Invalid uploadId`).
+- **DB/R2 EFFECT**: `abortMultipartUpload`. **SUCCESS**: `200`. **FAILURES**: `400`, `401`, `413`, `429`, `500`.
+- **IDEMPOTENCY**: aborting an already-aborted session is safe.
+
+### `POST /api/media-assets/resume`
+- **AUTH**: session. **INPUT**: `{ r2Key, uploadId, partCount }` (body ≤ 4 KiB).
+- **SERVER VALIDATION**: key prefix and `uploadId` as above; `partCount` must be a number (`400 Invalid partCount`); the session must still exist (`404 'Upload session not found or expired'`).
+- **DB/R2 EFFECT**: re-lists the parts R2 holds so an interrupted multipart upload can continue without re-uploading.
+- **SUCCESS**: `200 { parts }`. **FAILURES**: `400`, `401`, `403` (Free / expired), `404`, `413`, `429`, `500`.
 ---
 
 ## 6. Account & platform metadata

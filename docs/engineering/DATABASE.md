@@ -71,6 +71,16 @@ authority. The runtime never migrates; deploys do.
 | `20261030150000_pending_order_lifecycle` | W2 pending-order lifecycle, per-user checkout lock, partial unique index |
 | `20261118000000_paddle_billing` | Six Paddle Billing tables (accounts, reservations, events, transactions, operations, adjustments) with unique provider IDs and partial unique indexes |
 | `20261119000000_paddle_adjustment_amount` | Adds `amount`/`currency` to `billing_adjustments` for refund/chargeback records |
+| `20261124000000_billing_hardening` | Worker hardening: operation/adjustment constraints for retries and reversals |
+| `20261124000000_rate_limit_buckets` | Distributed rate-limit buckets (login, media presign) |
+| `20261124120000_enable_rls_public_tables` | Row-level security on the public schema tables |
+| `20261125000000_project_foundation` | `projects`, `project_recordings`, `project_export_refs` |
+| `20261126000000_media_asset_foundation` | `media_assets`, `project_media_assets` |
+| `20261127000000_composition_foundation` | `project_compositions` (editor canvas) |
+| `20261129000000_media_asset_user_r2_key_unique` | Uniqueness of a media asset's R2 key per owner |
+| `20261129010000_composition_rls` | Row-level security for compositions |
+| `20261203000000_remove_editor_motion_templates` | Retires the motion-template rows |
+| `20261205000000_project_recording_file_size_bigint` | Recording `file_size` widened to `BigInt` |
 
 **Commands** (all of these read `DIRECT_URL` for DDL):
 
@@ -106,7 +116,7 @@ npx prisma migrate resolve --applied 0_init
 npx prisma migrate status      # must show 0_init applied, lifecycle migration pending
 ```
 
-## Tables (19)
+## Tables (26)
 
 | Table | Purpose | Delete behaviour |
 | ----- | ------- | ---------------- |
@@ -129,6 +139,13 @@ npx prisma migrate status      # must show 0_init applied, lifecycle migration p
 | `order_notifications` | legacy receipt-once ledger for order emails | append-only |
 | `deleted_identities` | tombstones: deleted email → next session version | append-only |
 | `schema_meta` | legacy migration-version marker read by `/api/health` | — |
+| `projects` | user projects (title, aspect, composition linkage) | CASCADE on user delete |
+| `project_recordings` | recordings attached to a project (R2 key, `BigInt` size) | CASCADE on project delete |
+| `project_export_refs` | links an `exports` row to a project | CASCADE on project delete; export survives |
+| `media_assets` | uploaded media (R2 key, content type, size) | CASCADE on user delete |
+| `project_media_assets` | attach a media asset to a project | CASCADE on project/asset delete |
+| `project_compositions` | the editor canvas document for a project | CASCADE on project delete |
+| `rate_limit_buckets` | distributed rate-limit counters | TTL-pruned |
 
 ## Pending-order lifecycle schema (W2)
 

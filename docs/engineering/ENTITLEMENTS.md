@@ -8,8 +8,8 @@ compatibility only and are not sold).
 | ---------- | ---- | ------- |
 | Export / download | yes (local unlimited) | yes |
 | Max resolution | 720p (1280×720, server-clamped) | 1080p, orientation-independent envelope |
-| Recording budget | 600 s/day; 180 s per teleprompter session | unlimited |
-| Platforms | YouTube 16:9 only (server-rejected otherwise) | all 7 launch formats |
+| Recording budget | unlimited | unlimited |
+| Platforms | YouTube 16:9 only (`isPlatformLockedForUser`, server-rejected otherwise) | all 7 launch formats |
 | Crop & reframe | no (server-rejected) | yes |
 | Watermark | required | no |
 | Cloud (R2) uploads | none — local/device-only (owner decision 2026-10-07) | unlimited |
@@ -93,7 +93,7 @@ another term is bought.
   by the export/upload/download routes and `GET /api/recordings`; an expired paid
   plan behaves as Free (and `GET /api/user/stats` reports it as `free` while
   still returning `planExpiresAt` / `planActive` so the UI can say what happened).
-- **Reversals** (`src/lib/paddle-refund.ts`): a **full** refund of the user's
+- **Reversals** (the refund path of the billing worker in `src/lib/billing/`): a **full** refund of the user's
   most recently fulfilled order revokes access only when the stored expiry is
   exactly that order's sole grant; every chargeback, partial refund, older-order
   refund, stacked renewal, or refund that arrives before the order granted
@@ -112,9 +112,9 @@ billing periods; only billing/expiry differ.
 
 | Dimension | Free (code) | Creator Monthly / Annual (code) | Verdict |
 | --------- | ----------- | ------------------------------- | ------- |
-| Recording duration per take | 600 s (`maxDurationSeconds`) | unlimited (`null`) | **MATCH** |
-| Daily recording budget | 600 s/day (`FREE_DAILY_RECORDING_SECONDS`) | unlimited | **MATCH** |
-| Teleprompter session limit | 180 s/take (`FREE_SESSION_TELEPROMPTER_SECONDS`), never more than remaining daily budget; prompter hides, camera keeps rolling | unlimited teleprompter | **MATCH** |
+| Recording duration per take | unlimited (`maxDurationSeconds: null`) | unlimited (`null`) | **MATCH** |
+| Daily recording budget | none (`FREE_DAILY_RECORDING_SECONDS` is `@deprecated`, kept for old persisted data only) | unlimited | **MATCH** |
+| Teleprompter session limit | none (`FREE_SESSION_TELEPROMPTER_SECONDS` is `@deprecated`, same reason) | unlimited teleprompter | **MATCH** |
 | Max resolution | 1280×720 (`FREE_RESOLUTION`, server-clamped) | 1920×1080 orientation-independent envelope | **MATCH** |
 | Watermark | required (`watermarkRequired: true`) | not required | **MATCH** |
 | Platform formats | `youtube-landscape` only (`isPlatformLockedForUser`) — all other presets `403` on `/api/export-jobs`, `/api/exports/presigned-put`, `/api/exports/complete` | all 7 launch presets (`custom` rejected everywhere) | **MATCH** |

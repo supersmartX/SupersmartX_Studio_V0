@@ -114,6 +114,62 @@ function isJobStale(job: ExportJobItem, now: number): boolean {
   return now - created > STALE_JOB_CUTOFF_MS;
 }
 
+
+/**
+ * One completed export as a card. Rendered in the grid view and, below `sm`,
+ * in place of the table row — a seven-column table on a 360px screen is only
+ * reachable by scrolling sideways, which is not a way to read your exports.
+ */
+function ExportCard({
+  exp,
+  disabled,
+  downloadBusy,
+  deleteBusy,
+  onDownload,
+  onDelete,
+}: {
+  exp: ExportItem;
+  disabled: boolean;
+  downloadBusy: boolean;
+  deleteBusy: boolean;
+  onDownload: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <article className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-surface-base p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="truncate font-medium text-text-primary">{platformLabel(exp.platform)}</div>
+          <div className="truncate font-mono text-[11px] text-text-muted">{exp.id}</div>
+        </div>
+        <span className={`inline-flex shrink-0 items-center rounded border px-2 py-0.5 text-[11px] font-medium ${statusClass(exp.status)}`}>{statusLabel(exp.status)}</span>
+      </div>
+      {exp.projectRefs && exp.projectRefs.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {exp.projectRefs.map((ref) => (
+            <Link
+              key={ref.projectId}
+              href={`/projects/${encodeURIComponent(ref.projectId)}`}
+              className="max-w-[200px] truncate text-xs text-accent hover:text-accent-hover hover:underline"
+            >
+              {ref.projectName}
+            </Link>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
+        <span>{exp.outputWidth && exp.outputHeight ? `${exp.outputWidth}×${exp.outputHeight}` : '—'}{exp.mimeType ? ` · ${exp.mimeType.replace('video/', '').toUpperCase()}` : ''}</span>
+        <span>{formatBytes(exp.fileSize)}</span>
+        <span>{formatDate(exp.createdAt)}</span>
+      </div>
+      <div className="mt-auto flex items-center gap-2 pt-1">
+        <button type="button" onClick={onDownload} disabled={disabled} aria-busy={downloadBusy} className="rounded-button border border-border-default bg-surface-raised px-2.5 py-1.5 text-xs hover:bg-surface-overlay disabled:opacity-50">{downloadBusy ? 'Preparing…' : 'Download'}</button>
+        <button type="button" onClick={onDelete} disabled={disabled} aria-busy={deleteBusy} className="rounded-button border border-red-500/20 px-2.5 py-1.5 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-50">{deleteBusy ? 'Deleting…' : 'Delete'}</button>
+      </div>
+    </article>
+  );
+}
+
 export default function ExportsPage() {
   const { status } = useSession();
   const [exportsList, setExportsList] = useState<ExportItem[]>([]);
@@ -410,7 +466,8 @@ export default function ExportsPage() {
                       {tab === 'processing' ? 'Nothing is processing right now.' : 'No jobs in this state in the last 24 hours.'}
                     </div>
                   ) : (
-                    <div className="overflow-x-auto">
+                    <>
+                    <div className="hidden overflow-x-auto sm:block">
                       <table className="w-full text-sm" aria-label="Export jobs">
                         <thead className="bg-hover text-text-muted">
                           <tr>
@@ -502,6 +559,79 @@ export default function ExportsPage() {
                         </tbody>
                       </table>
                     </div>
+                    {/* Below sm a six-column table can only be read by scrolling
+                        sideways, so each job becomes a stacked card with the
+                        same data and the same actions. Both trees are always
+                        rendered; `hidden`/`sm:hidden` keeps exactly one in the
+                        accessibility tree at any viewport. */}
+                    <ul className="divide-y divide-border-subtle sm:hidden" aria-label="Export jobs">
+                      {visibleJobs.map((job) => {
+                        const stale = isJobStale(job, now);
+                        const cancellable = isActiveJobStatus(job.status) && !stale;
+                        const dims = job.config.outputWidth && job.config.outputHeight
+                          ? `${job.config.outputWidth}×${job.config.outputHeight}`
+                          : '—';
+                        return (
+                          <li key={job.id} className="flex flex-col gap-2 p-4">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-medium text-text-primary">{platformLabel(job.config.platformId)}</div>
+                                <div className="truncate font-mono text-[11px] text-text-muted">{job.id}</div>
+                              </div>
+                              <span className={`inline-flex shrink-0 items-center rounded border px-2 py-0.5 text-[11px] font-medium ${statusClass(job.status)}`}>
+                                {stale ? 'Stale' : statusLabel(job.status)}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary">
+                              <span>{dims}</span>
+                              <span className="text-text-muted">{formatDate(job.createdAt)}</span>
+                            </div>
+                            {job.status === 'failed' && job.errorMessage && (
+                              <p className="break-words text-[11px] text-red-300/80">{job.errorMessage}</p>
+                            )}
+                            {!stale && !isTerminalJobStatus(job.status) && (
+                              <div className="flex items-center gap-2">
+                                <div
+                                  className="h-1.5 flex-1 overflow-hidden rounded-full bg-hover"
+                                  role="progressbar"
+                                  aria-label={`Export progress for ${platformLabel(job.config.platformId)}`}
+                                  aria-valuemin={0}
+                                  aria-valuemax={100}
+                                  aria-valuenow={Math.max(0, Math.min(100, Math.round(job.progress)))}
+                                >
+                                  <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${Math.max(0, Math.min(100, job.progress))}%` }} />
+                                </div>
+                                <span className="w-9 text-right text-xs tabular-nums text-text-secondary">{Math.round(job.progress)}%</span>
+                              </div>
+                            )}
+                            {job.status === 'failed' && (
+                              job.config.projectId ? (
+                                <Link
+                                  href={`/studio/editor/${encodeURIComponent(job.config.projectId)}`}
+                                  className="self-start rounded-button border border-border-default bg-surface-base px-2.5 py-1.5 text-xs hover:bg-surface-overlay"
+                                >
+                                  Retry in Editor
+                                </Link>
+                              ) : (
+                                <p className="text-[11px] text-text-muted">This export was started outside a project — reopen the editor to try again.</p>
+                              )
+                            )}
+                            {cancellable && (
+                              <button
+                                type="button"
+                                onClick={() => setPendingAction({ kind: 'cancel', id: job.id })}
+                                disabled={busyId !== null}
+                                aria-busy={busyAction?.id === job.id && busyAction.kind === 'cancel'}
+                                className="self-start rounded-button border border-red-500/20 px-2.5 py-1.5 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+                              >
+                                {busyAction?.id === job.id && busyAction.kind === 'cancel' ? 'Cancelling…' : 'Cancel'}
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    </>
                   )}
                 </div>
               )}
@@ -517,7 +647,8 @@ export default function ExportsPage() {
                       <h2 className="text-sm font-semibold text-text-primary">Completed</h2>
                     </div>
                     {viewMode === 'list' ? (
-                    <div className="overflow-x-auto">
+                    <>
+                    <div className="hidden overflow-x-auto sm:block">
                       <table className="w-full text-sm" aria-label="Completed exports">
                         <thead className="bg-hover text-text-muted">
                           <tr>
@@ -571,40 +702,33 @@ export default function ExportsPage() {
                         </tbody>
                       </table>
                     </div>
+                    <ul className="grid grid-cols-1 gap-4 p-4 sm:hidden" aria-label="Completed exports">
+                      {exportsList.map((exp) => (
+                        <li key={exp.id}>
+                          <ExportCard
+                            exp={exp}
+                            disabled={busyId !== null}
+                            downloadBusy={busyAction?.id === exp.id && busyAction.kind === 'download'}
+                            deleteBusy={busyAction?.id === exp.id && busyAction.kind === 'delete'}
+                            onDownload={() => void download(exp.id)}
+                            onDelete={() => setPendingAction({ kind: 'delete', id: exp.id })}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                    </>
                     ) : (
                       <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 xl:grid-cols-3">
                         {exportsList.map((exp) => (
-                          <article key={exp.id} className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-surface-base p-4">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="font-medium text-text-primary truncate">{platformLabel(exp.platform)}</div>
-                                <div className="text-[11px] text-text-muted font-mono truncate">{exp.id}</div>
-                              </div>
-                              <span className={`inline-flex shrink-0 items-center px-2 py-0.5 rounded border text-[11px] font-medium ${statusClass(exp.status)}`}>{statusLabel(exp.status)}</span>
-                            </div>
-                            {exp.projectRefs && exp.projectRefs.length > 0 && (
-                              <div className="flex flex-wrap gap-1.5">
-                                {exp.projectRefs.map((ref) => (
-                                  <Link
-                                    key={ref.projectId}
-                                    href={`/projects/${encodeURIComponent(ref.projectId)}`}
-                                    className="text-xs text-accent hover:text-accent-hover hover:underline truncate max-w-[200px]"
-                                  >
-                                    {ref.projectName}
-                                  </Link>
-                                ))}
-                              </div>
-                            )}
-                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
-                              <span>{exp.outputWidth && exp.outputHeight ? `${exp.outputWidth}×${exp.outputHeight}` : '—'}{exp.mimeType ? ` · ${exp.mimeType.replace('video/', '').toUpperCase()}` : ''}</span>
-                              <span>{formatBytes(exp.fileSize)}</span>
-                              <span>{formatDate(exp.createdAt)}</span>
-                            </div>
-                            <div className="mt-auto flex items-center gap-2 pt-1">
-                              <button type="button" onClick={() => void download(exp.id)} disabled={busyId !== null} aria-busy={busyAction?.id === exp.id && busyAction.kind === 'download'} className="px-2.5 py-1.5 rounded-button border border-border-default bg-surface-raised text-xs hover:bg-surface-overlay disabled:opacity-50">{busyAction?.id === exp.id && busyAction.kind === 'download' ? 'Preparing…' : 'Download'}</button>
-                              <button type="button" onClick={() => setPendingAction({ kind: 'delete', id: exp.id })} disabled={busyId !== null} aria-busy={busyAction?.id === exp.id && busyAction.kind === 'delete'} className="px-2.5 py-1.5 rounded-button border border-red-500/20 text-red-300 text-xs hover:bg-red-500/10 disabled:opacity-50">{busyAction?.id === exp.id && busyAction.kind === 'delete' ? 'Deleting…' : 'Delete'}</button>
-                            </div>
-                          </article>
+                          <ExportCard
+                            key={exp.id}
+                            exp={exp}
+                            disabled={busyId !== null}
+                            downloadBusy={busyAction?.id === exp.id && busyAction.kind === 'download'}
+                            deleteBusy={busyAction?.id === exp.id && busyAction.kind === 'delete'}
+                            onDownload={() => void download(exp.id)}
+                            onDelete={() => setPendingAction({ kind: 'delete', id: exp.id })}
+                          />
                         ))}
                       </div>
                     )}

@@ -156,6 +156,8 @@ function ResetPasswordForm() {
                 id="reset-password"
                 type={showPassword ? 'text' : 'password'}
                 placeholder="Enter new password"
+                autoComplete="new-password"
+                enterKeyHint="next"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className={inputClass}
@@ -172,6 +174,8 @@ function ResetPasswordForm() {
                 id="reset-password-confirm"
                 type="password"
                 placeholder="Confirm new password"
+                autoComplete="new-password"
+                enterKeyHint="done"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}

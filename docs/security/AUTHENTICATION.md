@@ -10,7 +10,8 @@ Stack: NextAuth v5 (Auth.js), JWT strategy, 30-day sliding expiry
   duplicate emails rejected with a generic failure (no enumeration detail).
 - **Google OAuth**: enabled only when `GOOGLE_CLIENT_ID/SECRET` are set.
   First login creates a stub DB user (unusable `$oauth$` password hash) so
-  `pending_orders` FK stays consistent; token id is aligned to the DB id.
+  the billing account can reference a real user row; the token id is aligned
+  to the DB id.
 
 ## Hardening in place
 
@@ -20,7 +21,11 @@ Stack: NextAuth v5 (Auth.js), JWT strategy, 30-day sliding expiry
   `null` on version mismatch, killing all sessions (logout-everywhere).
 - Cookies: `__Secure-` prefix in production; `/api/auth/*` served
   `no-store, no-cache`.
-- Security headers (CSP, HSTS, frame/ MIME guards) in `next.config.ts`.
+- Security headers: the per-document CSP (with nonce) is applied by
+  `src/proxy.ts` from `src/lib/csp.ts`; static headers (HSTS, frame/MIME
+  guards) live in `next.config.ts`.
+- `/api/*` requests are gated by `src/proxy.ts` before any route runs
+  (`requireSession()` guards pages).
 - Error surfaces are generic (`Unauthorized`, `Failed`) — no stack traces,
   DB errors, or user-enumeration oracles.
 

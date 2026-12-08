@@ -4,13 +4,16 @@ import type { ReactNode } from 'react';
 import { AppRail } from './AppRail';
 import { AppTopBar } from './AppTopBar';
 import { CommandBar } from './CommandBar';
+import { MobileTabBar } from './MobileTabBar';
 
 type AppShellProps = {
   children: ReactNode;
   /**
    * Focused-workspace mode (e.g. editor): hides the GLOBAL chrome (command
-   * bar trigger, top-bar actions, sign-in CTA) while the contextual workspace
-   * header — project title, breadcrumbs, save status — stays visible.
+   * bar trigger, top-bar actions, sign-in CTA, mobile tab bar) while the
+   * contextual workspace header — project title, breadcrumbs, save status —
+   * stays visible. The workspace header's Studio breadcrumb is the way out,
+   * so navigation is never removed without a replacement.
    */
   hideTopBar?: boolean;
   /** Make the shell chrome inert (e.g. when a modal in the content is open). */
@@ -19,8 +22,8 @@ type AppShellProps = {
 
 /**
  * Permanent application shell for SupersmartX Studio.
- * Provides the navigation rail, top bar, command bar, and content frame.
- * Workspace pages render inside `children`.
+ * Provides the navigation rail (>= md), the bottom tab bar (< md), top bar,
+ * command bar, and content frame. Workspace pages render inside `children`.
  *
  * The ShellProvider is mounted once in the root layout, so every page
  * (including pages that render this shell themselves) reads and writes the
@@ -34,9 +37,18 @@ export function AppShell({ children, hideTopBar = false, inert = false }: AppShe
         <AppRail />
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           <AppTopBar contextualOnly={hideTopBar} />
-          <main className="flex-1 min-w-0 min-h-0 relative overflow-hidden flex flex-col">
+          {/* Keyboard users land on the rail first on every route; the skip
+              link is the only way past six nav items into the workspace. */}
+          <a
+            href="#workspace-main"
+            className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-toast focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white"
+          >
+            Skip to content
+          </a>
+          <main id="workspace-main" tabIndex={-1} className="flex-1 min-w-0 min-h-0 relative overflow-hidden flex flex-col outline-none">
             {children}
           </main>
+          {!hideTopBar && <MobileTabBar />}
         </div>
       </div>
       <CommandBar />

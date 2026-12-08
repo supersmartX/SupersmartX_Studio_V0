@@ -425,6 +425,16 @@ input[type="range"]::-moz-range-thumb {
   input[type="range"] {
     height: 28px;
   }
+
+  /* WCAG 2.5.8 (AA) asks for 24x24 CSS px, Apple HIG and Material both ask for
+     44. Compact editor chrome is 28-32px because a mouse hits it fine; on a
+     phone that is a miss-tap that silently changes a setting. Applied per
+     control rather than globally so dense toolbars that must fit a 360px row
+     keep their layout. */
+  .touch-target {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 /* Animations */

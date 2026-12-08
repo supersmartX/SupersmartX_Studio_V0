@@ -2095,7 +2095,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
               <div className="fixed inset-0 z-30 bg-canvas/40 lg:hidden" onClick={() => setInspectorOpen(false)} aria-hidden />
             )}
             <div
-              className={`${inspectorOpen ? '' : 'max-lg:translate-y-full max-lg:pointer-events-none lg:hidden'} max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:h-[72vh] max-lg:rounded-t-xl max-lg:shadow-2xl max-lg:transition-transform lg:absolute lg:right-3 lg:top-3 lg:bottom-3 lg:z-30 ${inspectorMinimized ? 'lg:w-12' : 'lg:w-[var(--inspector-w)]'} border border-border-default bg-surface flex flex-col overflow-hidden rounded-2xl shadow-2xl shadow-black/30`}
+              className={`${inspectorOpen ? '' : 'max-lg:translate-y-full max-lg:pointer-events-none lg:hidden'} max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:h-[72dvh] max-lg:max-h-[calc(100dvh-env(safe-area-inset-top)-0.5rem)] max-lg:pb-[env(safe-area-inset-bottom)] max-lg:rounded-t-xl max-lg:shadow-2xl max-lg:transition-transform lg:absolute lg:right-3 lg:top-3 lg:bottom-3 lg:z-30 ${inspectorMinimized ? 'lg:w-12' : 'lg:w-[var(--inspector-w)]'} border border-border-default bg-surface flex flex-col overflow-hidden rounded-2xl shadow-2xl shadow-black/30`}
               style={{ '--inspector-w': `${inspectorWidth}px` } as React.CSSProperties}
               data-testid="inspector"
               aria-hidden={isCompactViewport && !inspectorOpen}

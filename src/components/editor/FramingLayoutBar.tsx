@@ -50,7 +50,10 @@ export function FramingLayoutBar({ layout, aspectRatio, framingPadding, onApplyL
   return (
     <div className="mt-4 w-full max-w-[720px] rounded-2xl border border-border-subtle bg-elevated/90 p-2.5 shadow-xl shadow-black/20">
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
-        <div className="flex items-center gap-1" role="group" aria-label="Composition layout">
+        {/* Both groups wrap: at 360–430px "Layout + five presets" is wider than
+            the panel, and a nowrap row would spill its first and last chip past
+            the panel edges where they are clipped by the viewport. */}
+        <div className="flex flex-wrap items-center justify-center gap-1" role="group" aria-label="Composition layout">
           <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-text-muted">Layout</span>
           {LAYOUT_BUTTONS.map((item) => {
             const active = layout === item.id;
@@ -69,8 +72,8 @@ export function FramingLayoutBar({ layout, aspectRatio, framingPadding, onApplyL
             );
           })}
         </div>
-        <span className="h-4 w-px bg-border-default" aria-hidden />
-        <div className="flex items-center gap-1" role="group" aria-label="Canvas aspect ratio">
+        <span className="hidden h-4 w-px bg-border-default sm:block" aria-hidden />
+        <div className="flex flex-wrap items-center justify-center gap-1" role="group" aria-label="Canvas aspect ratio">
           <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-text-muted">Canvas</span>
           {COMPOSITION_ASPECTS.map((ratio) => {
             const active = aspectRatio === ratio;

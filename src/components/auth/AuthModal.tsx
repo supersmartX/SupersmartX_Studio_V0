@@ -344,6 +344,8 @@ if (!portalReady || !shouldRender) return null;
                       placeholder="John"
                       value={firstName}
                       onChange={setFirstName}
+                      autoComplete="given-name"
+                      enterKeyHint="next"
                       autoFocus
                     />
                     <InputGroup
@@ -351,6 +353,8 @@ if (!portalReady || !shouldRender) return null;
                       placeholder="Doe"
                       value={lastName}
                       onChange={setLastName}
+                      autoComplete="family-name"
+                      enterKeyHint="next"
                     />
                   </div>
                   <InputGroup
@@ -359,6 +363,9 @@ if (!portalReady || !shouldRender) return null;
                     type="email"
                     value={email}
                     onChange={setEmail}
+                    autoComplete="email"
+                    inputMode="email"
+                    enterKeyHint="next"
                   />
                   <div className="flex flex-col gap-1.5">
                     <label htmlFor="auth-register-password" className="text-sm font-medium text-text-primary">Password</label>
@@ -366,6 +373,8 @@ if (!portalReady || !shouldRender) return null;
                       <input
                         id="auth-register-password"
                         type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        enterKeyHint="done"
                         placeholder="Enter password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
@@ -444,6 +453,9 @@ if (!portalReady || !shouldRender) return null;
                     id="auth-login-email"
                     type="email"
                     placeholder="you@example.com"
+                    autoComplete="email"
+                    inputMode="email"
+                    enterKeyHint="next"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleEmailSubmit()}
@@ -458,6 +470,8 @@ if (!portalReady || !shouldRender) return null;
                     <input
                       id="auth-login-password"
                       type={showLoginPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      enterKeyHint="go"
                       placeholder="Enter password"
                       value={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
@@ -532,6 +546,9 @@ if (!portalReady || !shouldRender) return null;
                         id="auth-forgot-email"
                         type="email"
                         placeholder="you@example.com"
+                        autoComplete="email"
+                        inputMode="email"
+                        enterKeyHint="send"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && handleForgotSubmit()}

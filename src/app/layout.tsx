@@ -9,6 +9,7 @@ import { ThemeProvider } from '@/components/theme/ThemeProvider';
 import { THEME_BOOT_SCRIPT } from '@/components/theme/theme';
 import { SEO_CONFIG } from '@/lib/seo/config';
 import { JsonLd } from '@/components/seo/JsonLd';
+import { ServiceWorkerRegistrar } from '@/components/pwa/ServiceWorkerRegistrar';
 import { organizationSchema, websiteSchema, softwareApplicationSchema } from '@/components/seo/schema';
 import './globals.css';
 
@@ -129,6 +130,7 @@ export default async function RootLayout({
             <ShellProvider>
               <ThemeProvider>{children}</ThemeProvider>
               <CookieConsent />
+              <ServiceWorkerRegistrar />
             </ShellProvider>
           </AuthProvider>
         </CspNonceProvider>

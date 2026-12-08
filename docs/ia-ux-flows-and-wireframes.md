@@ -1,12 +1,16 @@
 # SupersmartX Studio — UX Flows & Screen-by-Screen Wireframe Requirements
 
-**Basis:** Information Architecture v1.0 · **Status annotations:** verified against the codebase (audit date: current session). Each screen lists its wireframe requirements first, then the current implementation status with file:line evidence.
+**Basis:** Information Architecture v1.0 · **Status annotations:** verified against the codebase. Each screen lists its wireframe requirements first, then the current implementation status with file:line evidence.
+
+> **Scope of this document.** This is a forward-looking gap analysis written when the workspace modules were placeholders. Sections §1–§12 below still describe several workspaces as missing (Editor, Projects, Library, Exports, Settings, and the Create wizard) and carry line references that have since moved. **For what is actually built today, use `core/IA.md` and `core/COMPONENTS.md`, which are maintained against the code.** Treat the gap tables here as a backlog, not as a description of the product.
 
 Legend: [PRESENT] implemented and wired · [PARTIAL] exists but incomplete — gap named · [MISSING] not built.
 
 ---
 
 ## 0. Application-level findings that affect every screen
+
+> **Status of the findings below (re-checked against the current code).** G1 is **resolved**: `/studio/editor` redirects to `/studio` and `/studio/editor/[projectId]` gates with `auth()` — a device project opens in guest mode, a cloud project shows `SignInPrompt`. G3 is **resolved**: `media_asset_user_r2_key_unique` now enforces uniqueness. G4 is **resolved**: `duplicateProjectForUser` copies the composition and media links. G6 is **resolved**: `INVALID_RECORDING_R2_KEY` rejects a foreign prefix. G8 is **resolved**: `CompositionEditor`, the legacy navs and `PlaceholderWorkspace` are gone. G2, G5, G7 and G9 remain listed as one-off audit notes; verify each against the current file before acting on it.
 
 | # | Finding | Evidence | Action before further implementation |
 |---|---|---|---|
@@ -296,8 +300,10 @@ Settings
 
 ## 12. Priority of gaps (what to close before polishing anything else)
 
-1. **Editor core (§6):** undo/redo → preview compositing with transforms (preview = export) → framing layouts + Framing tab → caption/text UI → left panel + in-editor uploads → track management. This is the product's center and the largest delta from the IA.
-2. **Create workflows (§7):** the five modes with the shared wizard; until then `/create` advertises nothing real.
+> The Editor shipped as a **single-canvas, no-timeline editor** (`components/editor/VideoEditor.tsx`, `lib/editor/`, `project_compositions`), not as the timeline described in §6. Everything below that assumes a timeline is superseded; read §6 as the original requirement, not the plan.
+
+1. **Editor core (§6):** the timeline/framing half of §6 is no longer the target — the shipped canvas model replaces it. Remaining parity work is tracked against `/studio/editor/[projectId]` directly.
+2. **Create workflows (§7):** `/create` does not exist as a route; creation starts from `/studio` (`StudioLanding`), so this item is superseded.
 3. **Project association tail (§4):** in-studio project picker on review; post-save Open in Editor; persistent upload/recovery status in the review tray.
 4. **Exports truthfulness (§10):** surface in-flight jobs, add polling, add retry + cancelled status, include project association in `/api/exports`.
 5. **Library actions (§9):** add-to-project + use-in-editor + thumbnails + Recordings/Uploaded filters.

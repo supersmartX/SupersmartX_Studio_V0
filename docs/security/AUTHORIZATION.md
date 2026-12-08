@@ -2,10 +2,17 @@
 
 Two layers, both mandatory:
 
-1. **Edge gate** (`src/middleware.ts`, matcher `/api/:path*`): verifies the
-   NextAuth JWT has an `id`; else 401. Public routes: `/api/auth/*`,
-   forgot/reset-password, paddle webhook, health, observe/client-error, export-jobs/cleanup (secret-gated cron).
-   Also stamps `x-request-id` on every API response.
+1. **Request gate** (`src/proxy.ts`, the Next 16 proxy; replaces `middleware.ts`):
+   for `/api/*` it verifies the NextAuth JWT has an `id`; else 401. Public
+   routes are `PUBLIC_API_ROUTES` (prefix): `/api/auth/*`, health,
+   observe/client-error, the Paddle worker (its own `CRON_SECRET`),
+   export-jobs/cleanup (its own timing-safe secret), plus the exact-match
+   `EXACT_PUBLIC_API_ROUTES`: `/api/paddle/webhook` (signature-verified) and
+   `/api/paddle/pricing` (advertising prices only). It also stamps
+   `x-request-id` on every response and mints the per-document CSP nonce for
+   production pages. Page-level gating uses `requireSession()`
+   (`src/lib/auth-gate.ts`) so anonymous visitors get a sign-in redirect with a
+   `callbackUrl`.
 2. **Per-route checks** (every protected route): `auth()` → `findUserById`
    → `isPlanActive` → entitlement check → **ownership-scoped query**
    (`findExportByIdAndUser`, `findExportJobByIdAndUser`).

@@ -130,7 +130,7 @@ function RailAccountMenu({ expanded }: { expanded: boolean }) {
   );
 }
 
-function NavIcon({ icon, className = 'w-[18px] h-[18px]' }: { icon: ShellNavItem['icon']; className?: string }) {
+export function NavIcon({ icon, className = 'w-[18px] h-[18px]' }: { icon: ShellNavItem['icon']; className?: string }) {
   switch (icon) {
     case 'home': return <HomeIcon className={className} />;
     // The Studio destination carries the brand mark itself. Rendered as a CSS

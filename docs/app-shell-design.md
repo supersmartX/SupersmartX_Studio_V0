@@ -3,20 +3,20 @@
 ## 1. UX Strategy
 
 ### Product character
-SupersmartX Studio should feel like a **calm creative instrument**, not an admin dashboard. The shell exists to orient the user and get out of the way. The workspace content — recording canvas, future editor timeline, project asset, export flow — is always the primary object.
+SupersmartX Studio should feel like a **calm creative instrument**, not an admin dashboard. The shell exists to orient the user and get out of the way. The workspace content — recording canvas, the single-canvas editor, project asset, export flow — is always the primary object.
 
 ### Design principles
 - **Workspace first.** Navigation and chrome are quiet. The active creation surface gets the most space, contrast, and attention.
 - **One shell, many modules.** Record, Create, Projects, Library, Exports, and Settings share the same frame, navigation language, and command system. New modules plug in without changing how the app is learned.
 - **Progressive disclosure.** Common actions are visible; advanced controls live in contextual panels, command bar results, or inspector drawers.
 - **Calm density.** Information is structured and scannable, but never crowded. Empty areas are intentional.
-- **Honest placeholders.** Future modules are visible in navigation only when they have a clear destination. Placeholder workspaces explain what will live there and offer a useful next action.
+- **Honest state.** A workspace appears in navigation only once it has a real destination; nothing is shown as coming-soon outside this design doc.
 - **Preserve capture flow.** The existing recording studio remains the first real workspace. Shell changes must not interfere with camera, teleprompter, recording, or export behavior.
 
 ### Experience model
 - **Home** is a launch surface, not analytics. It answers: what can I do now, and where do I continue?
 - **Record** is the live production workspace. It keeps the existing capture-first layout: canvas, transport, contextual inspector.
-- **Future workspaces** (Create, Projects, Library, Exports) use the same shell with different workspace layouts: canvas, browser, or utility.
+- **Delivered workspaces** (Editor, Projects, Library, Exports) use the same shell with different workspace layouts: canvas, browser, or utility.
 - **Command bar** is the fast path for navigation and actions. It reduces the need to add more visible chrome as modules grow.
 
 ## 2. Information Architecture
@@ -26,10 +26,10 @@ SupersmartX Studio should feel like a **calm creative instrument**, not an admin
 |---|---|---|---|---|
 | Home | `/home` | Live | Calm start surface, quick actions, workspace overview | Launch |
 | Record | `/studio` | Live | Teleprompter/camera/screen recording studio | Canvas |
-| Create | `/create` | Placeholder | Future creation flows: editor, captions, templates, new project | Canvas/launch |
-| Projects | `/projects` | Placeholder | Project browser and ongoing work | Browser |
-| Library | `/library` | Placeholder | Media assets, recordings, reusable clips | Browser |
-| Exports | `/exports` | Placeholder | Render/delivery status and export history | Utility/browser |
+| Editor | `/studio/editor`, `/studio/editor/[projectId]` | Live | Single-canvas editor: text, captions, stickers, background, audio. There is no timeline | Canvas |
+| Projects | `/projects`, `/projects/[id]` | Live | Project browser and ongoing work | Browser |
+| Library | `/library` | Live (Creator cloud; local for Free) | Media assets, recordings, reusable clips | Browser |
+| Exports | `/exports` | Live | Render/delivery status and export history | Utility/browser |
 | Settings | `/settings` | Live | Account, plan, workspace preferences | Utility |
 
 ### Secondary/support destinations
@@ -37,13 +37,13 @@ SupersmartX Studio should feel like a **calm creative instrument**, not an admin
 |---|---|---|---|
 | Billing history | `/billing` | Live | Reachable from settings; uses shell |
 | Landing page | `/` | Live | Marketing page, outside app shell |
-| Pay/contact/legal | `/pay`, `/contact`, `/privacy`, `/terms` | Live | Outside app shell |
+| Pay/contact/legal | `/pay`, `/contact`, `/legal/privacy`, `/legal/terms`, `/legal/refund` | Live | Outside app shell |
 
 ### Navigation rules
 - Primary nav contains only top-level workspace destinations. No feature-level clutter.
 - Record remains a first-class destination because it is the current core product.
 - Studio-local panels (teleprompter inspector, local recordings library toggle) stay inside the Record workspace; they are not promoted to global nav.
-- Future modules get a route and placeholder workspace before they get deep feature UI. This reserves information architecture without pretending the feature is complete.
+- New modules get a route and a working workspace before they appear in navigation, so navigation never advertises something that does not exist.
 
 ## 3. App Shell Layout
 
@@ -56,7 +56,7 @@ SupersmartX Studio should feel like a **calm creative instrument**, not an admin
 │         │ ┌───────────────────────────────────────────────┬──────────────┐ │
 │ Home    │ │ Primary workspace                             │ Contextual   │ │
 │ Record  │ │ (canvas/browser/utility)                      │ panel        │ │
-│ Create  │ │                                               │ (optional)   │ │
+│ Editor  │ │                                               │ (optional)   │ │
 │ Projects│ │                                               │              │ │
 │ Library │ │                                               │              │ │
 │ Exports │ └───────────────────────────────────────────────┴──────────────┘ │

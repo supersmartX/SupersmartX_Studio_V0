@@ -17,7 +17,7 @@
 
 Schema history: Prisma Migrate is the authority — `prisma/migrations`
 (`0_init` baseline, then additive migrations), recorded in `_prisma_migrations`,
-13 tables. Additive only: an older build still reads a newer schema.
+26 models. Additive only: an older build still reads a newer schema.
 
 ---
 
