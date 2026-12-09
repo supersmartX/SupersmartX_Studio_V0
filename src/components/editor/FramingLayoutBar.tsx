@@ -15,7 +15,6 @@ const LAYOUT_BUTTONS: Array<{ id: FramingLayout; label: string; slots: number }>
   { id: 'split', label: 'Split', slots: 2 },
   { id: 'pip', label: 'PiP', slots: 2 },
   { id: 'trio', label: 'Trio', slots: 3 },
-  { id: 'centered', label: 'Centered', slots: 1 },
 ];
 
 const LAYOUT_HINTS: Record<FramingLayout, string> = {
@@ -34,19 +33,16 @@ export interface FramingLayoutBarProps {
   onApplyLayout: (layout: FramingLayout) => void;
   onChangeAspectRatio: (aspect: string) => void;
   onSetPadding: (padding: number) => void;
-  onAddMedia: () => void;
-  onOpenInspector: () => void;
-  inspectorOpen: boolean;
   /** Additional contextual controls rendered inline (e.g. Quick actions). */
   extraActions?: React.ReactNode;
 }
 
 /**
- * Composition layout + canvas ratio + add-media, shown directly beneath the
- * preview. Layout and ratio are separate concepts with separate labelled
- * groups — never mixed in one selector.
+ * Composition layout + canvas ratio, shown directly beneath the preview.
+ * Layout and ratio are separate concepts with separate labelled groups —
+ * never mixed in one selector. Source media lives in the Media inspector.
  */
-export function FramingLayoutBar({ layout, aspectRatio, framingPadding, onApplyLayout, onChangeAspectRatio, onSetPadding, onAddMedia, onOpenInspector, inspectorOpen, extraActions }: FramingLayoutBarProps) {
+export function FramingLayoutBar({ layout, aspectRatio, framingPadding, onApplyLayout, onChangeAspectRatio, onSetPadding, extraActions }: FramingLayoutBarProps) {
   return (
     <div className="mt-4 w-full max-w-[720px] rounded-2xl border border-border-subtle bg-elevated/90 p-2.5 shadow-xl shadow-black/20">
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
@@ -91,25 +87,7 @@ export function FramingLayoutBar({ layout, aspectRatio, framingPadding, onApplyL
             );
           })}
         </div>
-        <span className="h-4 w-px bg-border-default" aria-hidden />
-        <button
-          type="button"
-          onClick={onAddMedia}
-          className="rounded-lg border border-accent/40 bg-accent/10 px-2 py-1 text-[11px] font-medium text-accent-text transition-colors hover:bg-accent/20"
-        >
-          + Add media
-        </button>
         {extraActions}
-        <button
-          type="button"
-          onClick={onOpenInspector}
-          aria-label="Open editor inspector"
-          aria-expanded={inspectorOpen}
-          title="Advanced properties"
-          className="rounded-lg border border-border-subtle bg-surface px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
-        >
-          Tools
-        </button>
       </div>
       {layout === 'centered' && (
         <label className="mx-auto mt-1.5 block max-w-[280px] text-[10px] text-text-muted">

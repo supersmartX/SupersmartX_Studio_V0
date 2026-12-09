@@ -20,7 +20,9 @@ function getSaveStatusColor(status: string): string {
     case 'saved': return 'text-success';
     case 'saving': return 'text-accent animate-pulse';
     case 'unsaved': return 'text-warning';
+    case 'offline': return 'text-warning';
     case 'error': return 'text-error';
+    case 'idle': return 'text-text-muted';
     default: return 'text-text-muted';
   }
 }
@@ -30,7 +32,9 @@ function getSaveStatusLabel(status: string | null): string {
     case 'saved': return 'Saved';
     case 'saving': return 'Saving…';
     case 'unsaved': return 'Unsaved changes';
+    case 'offline': return 'Offline — not saved';
     case 'error': return 'Save failed';
+    case 'idle': return 'Not saved yet';
     default: return '';
   }
 }
@@ -55,6 +59,7 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
     workspaceSubtitle,
     workspaceHeader,
     authCallbackUrl,
+    requestNavigation,
   } = useShell();
   const pathname = usePathname();
   // A focused workspace (the editor) has no visible title until its editor has
@@ -92,13 +97,9 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
       workspaceHeader.onBack();
     } else if (breadcrumbs && breadcrumbs.length > 0) {
       const prev = breadcrumbs[breadcrumbs.length - 1];
-      if (prev.href) {
-        window.location.href = prev.href;
-      } else {
-        window.history.back();
-      }
+      requestNavigation(prev.href ? { href: prev.href } : { back: true });
     } else {
-      window.history.back();
+      requestNavigation({ back: true });
     }
   };
 
@@ -209,6 +210,16 @@ export function AppTopBar({ contextualOnly = false }: { contextualOnly?: boolean
                   />
                   <span className="hidden sm:inline">{getSaveStatusLabel(saveStatus)}</span>
                 </span>
+              )}
+              {workspaceHeader?.onRetrySave && (saveStatus === 'error' || saveStatus === 'offline') && (
+                <button
+                  type="button"
+                  onClick={workspaceHeader.onRetrySave}
+                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-accent hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  data-testid="workspace-save-retry"
+                >
+                  Retry
+                </button>
               )}
             </div>
           </div>

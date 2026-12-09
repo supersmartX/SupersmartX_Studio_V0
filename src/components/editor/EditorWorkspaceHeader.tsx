@@ -9,7 +9,8 @@ export interface EditorWorkspaceHeaderProps extends EditorToolbarProps {
   projectTitle: string;
   projectId: string;
   isGuest?: boolean;
-  saveStatus: 'saved' | 'saving' | 'unsaved' | 'error';
+  saveStatus: 'idle' | 'saved' | 'saving' | 'unsaved' | 'offline' | 'error';
+  onRetrySave?: () => void;
   onTitleChange?: (title: string) => void;
 }
 
@@ -27,6 +28,7 @@ export function EditorWorkspaceHeader({
   projectId,
   isGuest = false,
   saveStatus,
+  onRetrySave,
   onTitleChange,
   canUndo,
   canRedo,
@@ -71,12 +73,13 @@ export function EditorWorkspaceHeader({
       onTitleChange,
       titleEditLabel: 'Project name',
       saveStatus,
+      onRetrySave,
       actions: toolbar,
       center: modeSwitcher,
     });
     // Signing in from the preview editor must come back to THIS project.
     setAuthCallbackUrl(projectId ? `/studio/editor/${projectId}` : '/projects');
-  }, [title, isGuest, saveStatus, onTitleChange, toolbar, modeSwitcher, projectId, setWorkspaceHeader, setAuthCallbackUrl]);
+  }, [title, isGuest, saveStatus, onRetrySave, onTitleChange, toolbar, modeSwitcher, projectId, setWorkspaceHeader, setAuthCallbackUrl]);
 
   // Leave the shell clean when the editor unmounts so the next workspace does
   // not inherit this project's header.

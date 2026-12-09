@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { CameraIcon, FilmIcon } from '@/components/icons';
+import { useShellOptional } from '@/components/shell/ShellContext';
 
 export type WorkspaceMode = 'record' | 'edit';
 
@@ -36,6 +37,13 @@ export function WorkspaceModeSwitcher({
   onEditFallback,
 }: WorkspaceModeSwitcherProps) {
   const router = useRouter();
+  const shell = useShellOptional();
+  // Switching modes is a route change: it must pass through the editor's
+  // unsaved-work guard instead of replacing the page outright.
+  const navigate = (href: string) => {
+    if (shell) shell.requestNavigation({ href });
+    else router.push(href);
+  };
 
   return (
     <SegmentedControl<WorkspaceMode>
@@ -55,10 +63,10 @@ export function WorkspaceModeSwitcher({
             onEditFallback();
             return;
           }
-          router.push(editHref);
+          navigate(editHref);
           return;
         }
-        router.push(recordHref);
+        navigate(recordHref);
       }}
       options={[
         {

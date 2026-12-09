@@ -53,6 +53,8 @@ interface InspectorPanelProps {
   onLoadInspiration: (key: string) => void;
   /** Renders the panel as an overlay drawer instead of a docked aside. */
   isDrawer?: boolean;
+  /** Phones: the drawer becomes a full-screen setup sheet. */
+  mobileSheet?: boolean;
   isOpen?: boolean;
   onClose?: () => void;
   inspectorContext?: InspectorContext;
@@ -82,6 +84,7 @@ export function InspectorPanel({
   progress,
   onLoadInspiration,
   isDrawer = false,
+  mobileSheet = false,
   isOpen = true,
   onClose,
   inspectorContext,
@@ -234,12 +237,16 @@ export function InspectorPanel({
         )}
         <div
           ref={drawerRef}
-          className={`fixed top-0 right-0 h-full w-[85vw] max-w-[360px] bg-surface border-l border-border-default shadow-2xl z-drawer flex flex-col overflow-hidden transition-all duration-[180ms] ease-out ${
+          className={`fixed bg-surface shadow-2xl z-drawer flex flex-col overflow-hidden transition-all duration-[180ms] ease-out ${
+            mobileSheet
+              ? 'inset-0 h-[100dvh] w-full max-w-none border-l-0 pb-[env(safe-area-inset-bottom)]'
+              : 'top-0 right-0 h-full w-[85vw] max-w-[360px] border-l border-border-default'
+          } ${
             // `invisible` (kept visible through the exit transition by
             // transition-all) removes the closed drawer from the tab order and
             // the accessibility tree — it must not linger as an off-screen,
             // tabbable, aria-modal dialog.
-            isOpen ? 'translate-x-0' : 'translate-x-full invisible'
+            isOpen ? (mobileSheet ? 'translate-y-0' : 'translate-x-0') : (mobileSheet ? '-translate-y-full' : 'translate-x-full') + ' invisible'
           }`}
           role={isOpen ? 'dialog' : undefined}
           aria-modal={isOpen ? true : undefined}

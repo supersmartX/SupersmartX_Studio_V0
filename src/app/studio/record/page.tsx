@@ -46,7 +46,9 @@ import {
   sweepAbandonedSessions,
   type RecordingRecoverySink,
 } from '@/lib/recording/recovery';
-import { deleteChunkSession, type RecordingBackupState } from '@/lib/recording/chunk-store';
+import { deleteChunkSession, type RecordingBackupState, type RecordingChunkSessionMeta } from '@/lib/recording/chunk-store';
+import { deriveRecorderLifecycle } from '@/lib/recording/lifecycle';
+import { RecordingRecoveryDialog } from '@/components/studio/RecordingRecoveryDialog';
 
 import { Header } from '@/components/layout/Header';
 import { AppShellFrame } from '@/components/shell/AppShell';
@@ -948,6 +950,8 @@ function StudioWorkspace() {
   // canvas, so everything below `xl` uses the bottom nav and a drawer inspector.
   // Kept in sync with the `xl` breakpoint used by AppRail/InspectorPanel.
   const isCompactLayout = useMediaQuery('(max-width: 1279px)');
+  // Phones get a full-screen setup sheet instead of a cramped side drawer.
+  const isMobileSetup = useMediaQuery('(max-width: 767px)');
   const [activePanel, setActivePanel] = useState<TabType | 'record' | 'share'>('studio');
   const [freshSessionNeedsCamera, setFreshSessionNeedsCamera] = useState(false);
   const [isMicMuted, setIsMicMuted] = useState(false);
@@ -1139,22 +1143,21 @@ function StudioWorkspace() {
     }
   }, [masterRecordingData, restoreMasterRecording]);
 
-  // Interrupted-take recovery (Phase 9). If the previous document crashed /
-  // was refreshed / was killed while a take was recording, its chunks are
-  // still in local recovery storage. Once, per document: sweep expired
-  // debris, reassemble the latest recoverable session (if any) and attach it
-  // exactly like a freshly finished take. A take that is already held (a
-  // restore beat it, or the user recorded) is never overwritten — the
-  // recovered session stays in storage until its TTL.
-  const recoveryAdoptedRef = useRef(false);
+  // Interrupted-take recovery (Phase 9). The crash copy is the only remaining
+  // copy of that take, so adoption is a decision — Resume (impossible after a
+  // reload), Recover & review, Discard, or Start new — never silent writes on
+  // mount. Detection runs once per document; adoption itself is idempotent.
+  const [recoverySession, setRecoverySession] = useState<RecordingChunkSessionMeta | null>(null);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const recoveryCheckedRef = useRef(false);
   const masterRecordingRef = useRef<MasterRecording | null>(masterRecordingData);
   masterRecordingRef.current = masterRecordingData;
   // Recovered takes join the 24h master-recording library TTL.
   const RECOVERY_TTL_MS = 24 * 60 * 60 * 1000;
   useEffect(() => {
-    if (!hydrated || recoveryAdoptedRef.current) return;
-    recoveryAdoptedRef.current = true;
-    const recover = async () => {
+    if (!hydrated || recoveryCheckedRef.current) return;
+    recoveryCheckedRef.current = true;
+    void (async () => {
       void sweepAbandonedSessions(recoverySink.getSessionId());
       const session = await findRecoverableSession();
       if (!session || masterRecordingRef.current) return;
@@ -1166,8 +1169,20 @@ function StudioWorkspace() {
         void deleteChunkSession(session.sessionId);
         return;
       }
-      const take = await assembleRecoveryBlob(session);
-      if (!take || masterRecordingRef.current) return;
+      setRecoverySession(session);
+    })();
+  }, [hydrated, recoverySink]);
+
+  const recoverInterruptedTake = useCallback(async () => {
+    if (!recoverySession || recoveryBusy) return;
+    setRecoveryBusy(true);
+    try {
+      const take = await assembleRecoveryBlob(recoverySession);
+      if (!take) {
+        showToast('That take could not be reassembled. Start a new recording.');
+        setRecoverySession(null);
+        return;
+      }
       // The take joins the library as a REAL row and is attached through the
       // Workflow-B machinery (openStoredRecording): after a reload there is no
       // in-flight take to reach the 'completed' state createMasterRecording's
@@ -1197,8 +1212,8 @@ function StudioWorkspace() {
       }
       // Free-plan honesty: this take DID record, so it consumes the daily
       // budget the normal completion path would have charged at its stop —
-      // but only once the library row exists. A failed adoption is retried by
-      // the next document and must not be charged again if that retry works.
+      // but only once the library row exists. The idempotent pre-check above
+      // prevents a retry from charging twice.
       openStoredRecording(storedFromRecovery);
       if (saved) {
         // Adoption succeeded: the recovery rows have served their purpose.
@@ -1209,12 +1224,45 @@ function StudioWorkspace() {
         // exists — it does not.
         showToast('Your previous recording is ready here, but we could not save it to your library. Keep this tab open to export it.');
       }
-    };
-    void recover();
-    // The late-value guard reads masterRecordingRef.current at await time, so
-    // this effect intentionally runs once (per document) instead of on master
-    // changes.
-  }, [hydrated, recoveryAdoptedRef, recoverySink, openStoredRecording, showToast, isCreatorUser, masterRecordingRef, scriptStorage.script]);
+      setRecoverySession(null);
+    } finally {
+      setRecoveryBusy(false);
+    }
+  }, [recoverySession, recoveryBusy, openStoredRecording, showToast, scriptStorage.script]);
+
+  const discardInterruptedTake = useCallback(() => {
+    if (!recoverySession) return;
+    void deleteChunkSession(recoverySession.sessionId);
+    setRecoverySession(null);
+    showToast('Recovered take discarded.');
+  }, [recoverySession, showToast]);
+
+  const startNewFromRecovery = useCallback(() => {
+    // Explicitly leaving the take: keep the rows so a later visit can still
+    // recover it, but stop asking in this document.
+    setRecoverySession(null);
+    showToast('Previous take kept on this device for 24 hours.');
+  }, [showToast]);
+
+  // The lifecycle the UI reasons about: a recoverable take means the recorder
+  // is interrupted, not "ready", even though no MediaRecorder is live.
+  const recorderLifecycle = deriveRecorderLifecycle({
+    recordingState: recorder.recordingState,
+    hasStream: Boolean(activeCaptureStream),
+    hasResult: Boolean(recorder.recordingResult),
+    error: recorder.error,
+    hasRecoverableSession: Boolean(recoverySession),
+  });
+
+  // Phones: open the setup sheet once, as soon as it can actually configure a
+  // take. Never during recording/review/recovery — that would cover the shot.
+  const setupSheetOpenedRef = useRef(false);
+  useEffect(() => {
+    if (!isMobileSetup || !hydrated || setupSheetOpenedRef.current) return;
+    if (recorderLifecycle !== 'setup' && recorderLifecycle !== 'ready') return;
+    setupSheetOpenedRef.current = true;
+    setIsInspectorOpen(true);
+  }, [isMobileSetup, hydrated, recorderLifecycle]);
 
   // Library hand-off (Workflow B from the global Library page): /library has
   // no export pipeline of its own — one canonical export flow lives in the
@@ -1899,22 +1947,28 @@ function StudioWorkspace() {
           if (masterRecordingData) {
             const existing = await getLocalProject(linkedProject.id);
             if (existing) {
-              await saveLocalProject({
-                ...existing,
-                media: [
-                  ...(existing.media ?? []),
-                  {
-                    id: `local-media-${masterRecordingData.id || Date.now()}`,
-                    name: 'Studio recording',
-                    type: 'video',
-                    mimeType: masterRecordingData.mimeType,
-                    sizeBytes: masterRecordingData.blob.size,
-                    durationSeconds: masterRecordingData.duration ?? null,
-                    blob: masterRecordingData.blob,
-                  },
-                ],
-                updatedAt: new Date().toISOString(),
-              });
+              // Idempotent handoff: pressing Edit twice must not append the
+              // same take to the project's media twice.
+              const mediaId = `local-media-${masterRecordingData.id || 'studio-take'}`;
+              const alreadyAttached = (existing.media ?? []).some((item) => item.id === mediaId);
+              if (!alreadyAttached) {
+                await saveLocalProject({
+                  ...existing,
+                  media: [
+                    ...(existing.media ?? []),
+                    {
+                      id: mediaId,
+                      name: 'Studio recording',
+                      type: 'video',
+                      mimeType: masterRecordingData.mimeType,
+                      sizeBytes: masterRecordingData.blob.size,
+                      durationSeconds: masterRecordingData.duration ?? null,
+                      blob: masterRecordingData.blob,
+                    },
+                  ],
+                  updatedAt: new Date().toISOString(),
+                });
+              }
             }
           }
           const localParams = new URLSearchParams({ handoff: 'instant-review', aspect: previewPreset.aspectRatio, visual: previewVisualPresetId });
@@ -1932,23 +1986,47 @@ function StudioWorkspace() {
       // bootstrap places the recording on the timeline automatically.
       if (sessionStatus !== 'authenticated' && masterRecordingData) {
         try {
-          const localId = `local-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`}`;
-          await saveLocalProject({
-            id: localId,
-            name: `Studio recording ${new Date().toLocaleString()}`,
-            timeline: createDefaultTimeline(),
-            media: [{
-              id: `local-media-${masterRecordingData.id || Date.now()}`,
-              name: 'Studio recording',
-              type: 'video',
-              mimeType: masterRecordingData.mimeType,
-              sizeBytes: masterRecordingData.blob.size,
-              durationSeconds: masterRecordingData.duration ?? null,
-              blob: masterRecordingData.blob,
-            }],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          });
+          // One device project per take: a second Edit click reopens the same
+          // project instead of minting another copy of the recording.
+          const storageKey = `sxs-guest-handoff-${masterRecordingData.id || 'studio-take'}`;
+          const mediaId = `local-media-${masterRecordingData.id || 'studio-take'}`;
+          let localId: string | null = null;
+          try { localId = sessionStorage.getItem(storageKey); } catch { /* private mode */ }
+          const existing = localId ? await getLocalProject(localId) : null;
+          if (!existing || !localId) {
+            localId = `local-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`}`;
+            await saveLocalProject({
+              id: localId,
+              name: `Studio recording ${new Date().toLocaleString()}`,
+              timeline: createDefaultTimeline(),
+              media: [{
+                id: mediaId,
+                name: 'Studio recording',
+                type: 'video',
+                mimeType: masterRecordingData.mimeType,
+                sizeBytes: masterRecordingData.blob.size,
+                durationSeconds: masterRecordingData.duration ?? null,
+                blob: masterRecordingData.blob,
+              }],
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            });
+            try { sessionStorage.setItem(storageKey, localId); } catch { /* private mode */ }
+          } else if (!(existing.media ?? []).some((item) => item.id === mediaId)) {
+            await saveLocalProject({
+              ...existing,
+              media: [...(existing.media ?? []), {
+                id: mediaId,
+                name: 'Studio recording',
+                type: 'video',
+                mimeType: masterRecordingData.mimeType,
+                sizeBytes: masterRecordingData.blob.size,
+                durationSeconds: masterRecordingData.duration ?? null,
+                blob: masterRecordingData.blob,
+              }],
+              updatedAt: new Date().toISOString(),
+            });
+          }
           const params = new URLSearchParams({ handoff: 'instant-review', aspect: previewPreset.aspectRatio, visual: previewVisualPresetId });
           router.push(`/studio/editor/${encodeURIComponent(localId)}?${params.toString()}`);
         } catch {
@@ -2666,6 +2744,7 @@ function StudioWorkspace() {
             <InspectorPanel
               {...inspectorProps}
               isDrawer={isCompactLayout}
+              mobileSheet={isMobileSetup}
               isOpen={isInspectorOpen}
               onClose={handleToggleInspector}
               inspectorContext={inspectorContext}
@@ -2785,6 +2864,16 @@ function StudioWorkspace() {
           setLinkedProject(project);
           setProjectSaveStatus(null);
         }}
+      />
+
+      <RecordingRecoveryDialog
+        isOpen={recoverySession !== null}
+        session={recoverySession}
+        busy={recoveryBusy}
+        onResume={() => showToast('Resume is unavailable after a reload. Recover the take instead.')}
+        onRecover={() => { void recoverInterruptedTake(); }}
+        onDiscard={discardInterruptedTake}
+        onStartNew={startNewFromRecovery}
       />
 
       <Toast message={toast?.message ?? null} queueLength={queueLength} />

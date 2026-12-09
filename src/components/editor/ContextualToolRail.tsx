@@ -1,14 +1,13 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { FilmIcon } from '@/components/icons';
+import { FilmIcon, GridIcon } from '@/components/icons';
 
 /**
- * Editor tools that own an inspector panel. The approved editor scope keeps
- * Media as the only tool-owned panel; the Clip panel is a canvas-selection
- * context and is opened by selecting a clip, not by a rail tool.
+ * Editor tools that own an inspector panel. Clip remains a canvas-selection
+ * context (opened by selecting a clip), never a rail tool.
  */
-export type EditorTool = 'media';
+export type EditorTool = 'media' | 'brand';
 
 interface ContextualToolRailProps {
   /** Null when the inspector shows a canvas-selection context (e.g. clip
@@ -22,6 +21,7 @@ interface ContextualToolRailProps {
 
 const TOOLS: Array<{ id: EditorTool; label: string; icon: ReactNode }> = [
   { id: 'media', label: 'Media', icon: <FilmIcon className="h-4 w-4" /> },
+  { id: 'brand', label: 'Brand', icon: <GridIcon className="h-4 w-4" /> },
 ];
 
 /**

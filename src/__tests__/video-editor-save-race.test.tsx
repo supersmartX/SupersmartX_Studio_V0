@@ -4,6 +4,10 @@ import { createDefaultTimeline } from '@/lib/project-compositions';
 import { VideoEditor } from '@/components/editor/VideoEditor';
 import type { LocalProject } from '@/lib/local-projects-store';
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
 const storage = vi.hoisted(() => ({
   getLocalProject: vi.fn(),
   saveLocalProject: vi.fn(),
@@ -95,7 +99,10 @@ describe('VideoEditor autosave', () => {
       resolveFirstSave?.();
       await Promise.resolve();
     });
-    expect(screen.getByTestId('save-status')).toHaveTextContent('unsaved');
+    // The newer edit is picked up immediately after the first write, so by the
+    // time this act() flushes the (instant) follow-up, both snapshots exist and
+    // the status is truthfully back to "saved".
+    expect(screen.getByTestId('save-status')).toHaveTextContent('saved');
 
     await act(async () => { vi.advanceTimersByTime(2000); });
     await act(async () => { await Promise.resolve(); });

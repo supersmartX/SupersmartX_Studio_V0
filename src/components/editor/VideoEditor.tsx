@@ -42,11 +42,16 @@ import {
 } from '@/lib/editor/timeline-ops';
 import { ASPECT_DIMS, COMPOSITION_ASPECTS, DEFAULT_EXPORT_FPS, getPremiumVisualPreset, type PremiumVisualPresetId } from '@/config/composition-presets';
 import { useSettings } from '@/hooks/useSettings';
+import { useProjectAutosave } from '@/hooks/useProjectAutosave';
+import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
+import { captureBaseline, hasMeaningfulWork, type DraftBaseline, type SaveOutcome } from '@/lib/editor/persistence';
+import { useShellOptional } from '@/components/shell/ShellContext';
 import { useTimelineHistory } from '@/components/editor/useTimelineHistory';
 import { useTimedNotice } from '@/components/editor/editor-ui';
 import { PreviewCompositor } from '@/components/editor/PreviewCompositor';
 import { InspectorTabs, type InspectorFocus, type InspectorTab } from '@/components/editor/InspectorTabs';
 import { ContextualToolRail, type EditorTool } from '@/components/editor/ContextualToolRail';
+import type { BrandAsset } from '@/lib/brand-assets';
 import { EditorWorkspaceHeader } from '@/components/editor/EditorWorkspaceHeader';
 import { FramingLayoutBar } from '@/components/editor/FramingLayoutBar';
 import { TransportBar } from '@/components/editor/TransportBar';
@@ -183,13 +188,14 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   const [editorTitle, setEditorTitle] = useState(projectTitle || 'Untitled Project');
   const [media, setMedia] = useState<MediaAssetWithUrl[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [localRevision, setLocalRevision] = useState(0);
+  const [baseline, setBaseline] = useState<DraftBaseline | null>(null);
+  const [hasPersisted, setHasPersisted] = useState(false);
   const [isCompactViewport, setIsCompactViewport] = useState(false);
   const editRevisionRef = useRef(0);
   const markDirty = useCallback(() => {
     editRevisionRef.current += 1;
-    setDirty(true);
+    setLocalRevision(editRevisionRef.current);
   }, []);
   const [conflict, setConflict] = useState(false);
   // The composition's server-side version. Sent as expectedVersion on every
@@ -244,10 +250,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   const [inspectorFocus, setInspectorFocus] = useState<InspectorFocus>('media');
   const [framingPadding, setFramingPadding] = useState(0.08);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  // Adjustable inspector width (desktop): the floating panel overlays the
-  // canvas, so its width is user-resizable via the left-edge handle and
-  // persisted across sessions. Applied through a CSS custom property so the
-  // below-lg bottom sheet (fixed, inset-x-0) is never affected by it.
+  // Adjustable width (desktop) for the docked inspector, resized via its
+  // left-edge handle and persisted across sessions. Applied through a CSS
+  // custom property so the below-lg bottom sheet is never affected by it.
   const INSPECTOR_WIDTH_KEY = 'sxs-inspector-width';
   const [inspectorWidth, setInspectorWidth] = useState(340);
   // Minimized: desktop panel collapses to a slim edge rail so the canvas is
@@ -268,7 +273,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     const row = panel.offsetParent as HTMLElement | null;
     const onMove = (ev: PointerEvent) => {
       const refRight = (row ?? panel).getBoundingClientRect().right;
-      setInspectorWidth(Math.min(560, Math.max(280, refRight - 12 - ev.clientX)));
+      // The panel is flush to the right edge now (no 12px overlay gap).
+      setInspectorWidth(Math.min(560, Math.max(280, refRight - ev.clientX)));
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
@@ -294,20 +300,18 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // Tool selection → inspector panel mapping. The rail owns tool choice at
   // every width; the inspector's built-in tab strip only appears below lg.
   // Each tool owns exactly one panel; `clip` is canvas-selection context.
-  const openTool = useCallback((_tool: EditorTool) => {
+  const openTool = useCallback((tool: EditorTool) => {
     expandInspector();
-    setInspectorTab('media');
+    setInspectorTab(tool);
     setInspectorFocus('media');
   }, [expandInspector]);
   const activeTool: EditorTool | null = useMemo(() => {
     if (inspectorTab === 'media') return 'media';
+    if (inspectorTab === 'brand') return 'brand';
     // `clip` is a canvas-selection context — no rail tool owns it.
     return null;
   }, [inspectorTab]);
   const exportAbortRef = useRef<AbortController | null>(null);
-  // Consecutive failed autosave count, backing the autosave effect's
-  // exponential delay off; reset to 0 by every successful save.
-  const saveRetryRef = useRef(0);
   // Leaving the editor must stop an in-flight export: the abort signal is
   // threaded through every fetch/upload in renderExport, so aborting here
   // ends the network work instead of letting it run to completion (and call
@@ -352,8 +356,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // Creation date of the device project, preserved across saves instead of
   // being rewritten to "now" on every autosave.
   const localCreatedAtRef = useRef<string | null>(null);
-  // A failed persistence attempt must never render as "Saved".
-  const [saveFailed, setSaveFailed] = useState(false);
 
   const handleHistoryChange = useCallback(() => {
     if (suppressDirtyRef.current) return;
@@ -407,13 +409,27 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         if (local && !hasVideoClips && local.media.length > 0) {
           autoPopulateTracksFromMedia(t, local.media);
         }
+        // Handoff is a FIRST-OPEN preset, never a re-apply: reopening the
+        // same URL after the user changed the composition must not reset it.
+        const freshComposition = !local || !hasVideoClips;
+        if (freshComposition && initialConfig?.handoff === 'instant-review') {
+          const handoffAspect = (COMPOSITION_ASPECTS as readonly string[]).includes(String(initialConfig.aspectRatio))
+            ? initialConfig.aspectRatio as CompositionTimeline['aspectRatio']
+            : null;
+          if (handoffAspect) t = setAspectRatioOp(t, handoffAspect);
+          const visualPreset = initialConfig.premiumVisualPresetId
+            ? getPremiumVisualPreset(initialConfig.premiumVisualPresetId)
+            : undefined;
+          if (visualPreset) t = { ...t, premiumVisual: { ...visualPreset.config } };
+        }
         const assets = guestMediaToAssets(local?.media, localBlobsRef.current, makeObjectUrl);
         setMedia(assets);
         // Loading the device project is not a user edit — no dirty/autosave.
         replace(() => t, { changed: false });
         suppressDirtyRef.current = false;
         setCompVersion(null);
-        setDirty(Boolean(local && local.media.length > 0 && !hasVideoClips));
+        setBaseline(captureBaseline(local?.name ?? 'Untitled Project', t, assets.length));
+        setHasPersisted(Boolean(local));
         return;
       }
       const [mediaRes, compRes] = await Promise.all([
@@ -439,12 +455,10 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         if (aspect && aspect !== t.aspectRatio) t = setAspectRatioOp(t, aspect);
         // Auto-populate from project video/audio assets so the editor opens with actual media.
         autoPopulateTracksFromMedia(t, assets);
-        if (assets.length > 0) setDirty(true);
       }
-      // Instant review handoff is an explicit, user-selected composition
-      // starting point. It updates the timeline only; the source recording
-      // asset remains the original media item.
-      if (initialConfig?.handoff === 'instant-review') {
+      // Instant review handoff is a first-open preset. Applying it again on a
+      // later visit would silently undo the user's own aspect/visual edits.
+      if (!saved && initialConfig?.handoff === 'instant-review') {
         const handoffAspect = (COMPOSITION_ASPECTS as readonly string[]).includes(String(initialConfig.aspectRatio))
           ? initialConfig.aspectRatio as CompositionTimeline['aspectRatio']
           : null;
@@ -458,8 +472,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       // and without triggering the dirty/autosave cycle.
       replace(() => t as CompositionTimeline, { changed: false });
       setCompVersion(saved?.version ?? null);
-      if (saved && initialConfig?.handoff !== 'instant-review') setDirty(false);
-      if (initialConfig?.handoff === 'instant-review') setDirty(true);
+      setBaseline(captureBaseline(projectTitle || 'Untitled Project', t, assets.length));
+      setHasPersisted(Boolean(saved));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load editor');
     } finally {
@@ -510,22 +524,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     return () => window.removeEventListener('keydown', onKey);
   }, [undo, redo]);
 
-  const save = useCallback(async () => {
-    const revisionAtStart = editRevisionRef.current;
-    setSaving(true);
+  const save = useCallback(async (revisionAtStart: number): Promise<SaveOutcome> => {
     setError(null);
     setConflict(false);
-    const markSaved = (message: string) => {
-      saveRetryRef.current = 0;
-      setSaveFailed(false);
-      if (revisionAtStart === editRevisionRef.current) {
-        setDirty(false);
-        showNotice(message, 2000);
-      } else {
-        setDirty(true);
-        showNotice('Previous changes saved; newer edits are still pending.', 2500);
-      }
-    };
     try {
       if (guestMode) {
         // The stored row is read first: it holds the project's real creation
@@ -570,8 +571,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         // Always mark saved after successful local persistence; low-storage
         // warning is advisory and does not negate the save.
         if (storage.low) showNotice('Saved on this device — device storage is nearly full, the browser may remove local media.', 6000);
-        markSaved('Saved on this device');
-        return;
+        if (revisionAtStart === editRevisionRef.current) showNotice('Saved on this device', 2000);
+        return { ok: true };
       }
       const res = await api<{ ok: boolean; composition: { version: number } }>(`/api/projects/${encodeURIComponent(projectId)}/compositions`, {
         method: 'PUT',
@@ -585,7 +586,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
           body: JSON.stringify({ name: nextName }),
         });
       }
-      markSaved('Saved');
+      if (revisionAtStart === editRevisionRef.current) showNotice('Saved', 2000);
+      return { ok: true };
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Failed to save';
       const status = (e as { status?: number })?.status;
@@ -595,27 +597,34 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         setConflict(true);
         setError('This composition was saved from another session. Reload to load the latest version — your unsaved edits are still on screen.');
       } else {
-        saveRetryRef.current += 1;
-        setSaveFailed(true);
         setError(message);
       }
-    } finally {
-      setSaving(false);
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      return { ok: false, offline };
     }
   }, [editorTitle, guestMode, projectId, timeline, media, compVersion, showNotice]);
 
-  // Debounced autosave: persist shortly after the last unsaved change so a tab
-  // close or crash cannot silently lose timeline work. `save`'s identity
-  // changes with every timeline edit, which resets this timer — that IS the
-  // debounce. Conflicts must be resolved by the user, not raced by autosave.
-  // Consecutive failed autosaves back off exponentially; a successful save
-  // resets the ladder.
+  // Real work only: opening a project (including auto-populated frames) never
+  // dirties it. The revision queue owns debounce, ordering and status.
+  const meaningful = useMemo(
+    () => (baseline ? hasMeaningfulWork({ timeline, mediaCount: media.length, title: editorTitle, baseline }) : false),
+    [baseline, timeline, media.length, editorTitle],
+  );
+  const autosave = useProjectAutosave({
+    enabled: !loading,
+    meaningful,
+    revision: localRevision,
+    hasPersisted,
+    paused: exporting || conflict,
+    save,
+  });
+  const registerNavigationGuard = useShellOptional()?.registerNavigationGuard;
+  const unsavedGuard = useUnsavedChangesGuard(meaningful && autosave.hasUnsavedChanges);
   useEffect(() => {
-    if (!dirty || saving || exporting || conflict) return;
-    const delay = Math.min(2000 * 2 ** saveRetryRef.current, 60_000);
-    const t = setTimeout(() => { void save(); }, delay);
-    return () => clearTimeout(t);
-  }, [dirty, saving, exporting, conflict, save]);
+    if (!registerNavigationGuard) return;
+    registerNavigationGuard(unsavedGuard.request);
+    return () => registerNavigationGuard(null);
+  }, [registerNavigationGuard, unsavedGuard.request]);
 
   // Background cloud-backup status (device projects only). Purely informative:
   // editing runs on the local file regardless of what backup is doing. The
@@ -814,7 +823,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     const isReferenced = timeline.tracks.some((track) => track.clips.some((clip) => clip.mediaAssetId === assetId))
       || timeline.backgroundMediaAssetId === assetId;
     if (isReferenced) {
-      showNotice('Remove this media from its frame or background before deleting the uploaded asset.', 3500);
+      showNotice('In use by a frame — remove it from the frame first.', 3000);
       return;
     }
     const asset = media.find((item) => item.id === assetId);
@@ -841,7 +850,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     const isReferenced = timeline.tracks.some((track) => track.clips.some((clip) => clip.mediaAssetId === assetId))
       || timeline.backgroundMediaAssetId === assetId;
     if (isReferenced) {
-      showNotice('Remove this media from its frame or background before deleting the uploaded asset.', 3500);
+      showNotice('In use by a frame — remove it from the frame first.', 3000);
       return;
     }
     const asset = media.find((item) => item.id === assetId);
@@ -1005,7 +1014,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // Media upload (presign → PUT → complete → attach to project)
   // -----------------------------------------------------------------------
 
-  const handleUploadFile = useCallback(async (file: File) => {
+  const handleUploadFile = useCallback(async (file: File): Promise<MediaAssetWithUrl | null> => {
     setUploading(true);
     setError(null);
     // Abortable like the export pipeline: a hung request must not pin
@@ -1024,7 +1033,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       // probeMediaDuration is not abortable: a newer upload may have taken
       // ownership of the abort controller while we probed. This call must not
       // insert media (or clear `uploading`) on behalf of a superseded upload.
-      if (signal.aborted) return;
+      if (signal.aborted) return null;
       if (guestMode) {
         const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `local-media-${Date.now()}`;
         localBlobsRef.current.set(id, file);
@@ -1052,7 +1061,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         });
         showNotice('Media added to this device project.', 3000);
         markDirty();
-        return;
+        return asset;
       }
       // Same cloud-persistence contract as saveMasterToLinkedProject on the
       // studio page: upload the bytes (single PUT or multipart), complete
@@ -1065,7 +1074,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       } catch (err) {
         if (err instanceof MediaUploadError && err.status === 403) {
           showNotice('Cloud storage needs the Creator plan. Upload this file from the project page instead — it stores it with your project.', 6000);
-          return;
+          return null;
         }
         throw err;
       }
@@ -1106,8 +1115,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       }
       if (selected || selectedEmptyTrackId) addMediaFromCanvas(uploadedAsset);
       showNotice('Upload complete — media added to this project.', 3000);
+      return uploadedAsset;
     } catch (e) {
-      if (controller.signal.aborted) return; // deliberate cancel/unmount, not an error
+      if (controller.signal.aborted) return null; // deliberate cancel/unmount, not an error
       setError(e instanceof Error ? e.message : 'Upload failed');
     } finally {
       // Only the upload that still owns the abort controller may clear the
@@ -1118,9 +1128,48 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         setUploading(false);
       }
     }
+    return null;
   }, [addMediaFromCanvas, guestMode, makeObjectUrl, markDirty, projectId, refreshMedia, selected, selectedEmptyTrackId, showNotice]);
 
   const onUploadFile = useCallback((file: File) => { void handleUploadFile(file); }, [handleUploadFile]);
+
+  const onApplyBrandColor = useCallback((color: string) => {
+    commit((prev) => ({ ...prev, background: color }));
+    markDirty();
+    showNotice('Brand color applied.', 1600);
+  }, [commit, markDirty, showNotice]);
+
+  const onApplyBrandText = useCallback((asset: BrandAsset) => {
+    const text = asset.text?.trim();
+    if (!text) return;
+    const style = asset.style ?? {};
+    const overlay = {
+      id: uid(),
+      startMs: playheadMs,
+      endMs: playheadMs + 3000,
+      text,
+      x: 0.5,
+      y: 0.78,
+      fontSize: style.fontSize ?? 40,
+      fontFamily: style.fontFamily ?? 'Inter, sans-serif',
+      color: style.color ?? '#FFFFFF',
+      backgroundColor: style.backgroundColor ?? 'transparent',
+      fontWeight: style.fontWeight ?? 'bold' as const,
+      align: style.align ?? 'center' as const,
+      opacity: style.opacity ?? 1,
+    };
+    commit((prev) => ({ ...prev, textOverlays: [...(prev.textOverlays ?? []), overlay].slice(-100) }));
+    markDirty();
+    showNotice('Text preset applied at the playhead.', 1800);
+  }, [commit, markDirty, playheadMs, showNotice]);
+
+  const onApplyBrandMedia = useCallback(async (asset: BrandAsset) => {
+    if (!asset.blob) return;
+    const file = new File([asset.blob], asset.name, { type: asset.mimeType || asset.blob.type });
+    const uploaded = await handleUploadFile(file);
+    if (uploaded && !selected && !selectedEmptyTrackId) addMediaFromCanvas(uploaded);
+    if (uploaded) showNotice('Brand asset added to the project.', 1800);
+  }, [addMediaFromCanvas, handleUploadFile, selected, selectedEmptyTrackId, showNotice]);
 
   // -----------------------------------------------------------------------
   // Contextual floating toolbar (direct manipulation companion)
@@ -1208,14 +1257,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
 
   const quickActions = useMemo<QuickAction[]>(() => {
     const actions: QuickAction[] = [];
-    for (const ratio of COMPOSITION_ASPECTS) {
-      actions.push({
-        id: `aspect-${ratio}`,
-        label: `Canvas ${ratio}`,
-        hint: 'Resize the composition for a platform',
-        run: () => changeAspectRatio(ratio),
-      });
-    }
     const selectedClipNow = selectedClipRef.current;
     if (selectedClipNow) {
       const { track, clip } = selectedClipNow;
@@ -1228,12 +1269,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
             setTransform(track.id, clip.id, { x: 0, y: 0 });
             showNotice('Frame centered.', 1800);
           },
-        });
-        actions.push({
-          id: 'duplicate-clip',
-          label: 'Duplicate selected clip',
-          hint: clip.label || 'Copies the clip after itself',
-          run: () => duplicateClipById(track.id, clip.id),
         });
         actions.push({
           id: 'copy-style',
@@ -1308,7 +1343,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       },
     });
     return actions;
-  }, [COMPOSITION_ASPECTS, changeAspectRatio, selectedClip, selectedClipRef, commit, markDirty, showNotice, setTransform, duplicateClipById, patchClip, styleClipboardKind, saveStyleClipboard]);
+  }, [selectedClip, selectedClipRef, commit, markDirty, showNotice, setTransform, patchClip, styleClipboardKind, saveStyleClipboard]);
 
   // Canvas direct manipulation (Framing mode)
   // -----------------------------------------------------------------------
@@ -1479,7 +1514,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         projectTitle={editorTitle}
         projectId={projectId}
         isGuest={guestMode}
-        saveStatus={saveFailed ? 'error' : saving ? 'saving' : dirty ? 'unsaved' : 'saved'}
+        saveStatus={autosave.status}
+        onRetrySave={autosave.retry}
         onTitleChange={renameProject}
         canUndo={canUndo}
         canRedo={canRedo}
@@ -1655,7 +1691,13 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
             </div>
           </aside>
         <div className="editor-workspace flex-1 min-w-0 flex flex-col min-h-0 overflow-y-auto custom-scrollbar">
-          <div className="relative flex flex-1 min-h-0 gap-6 p-4 sm:p-5 border-b border-border-default items-stretch max-lg:flex-col">
+          <div
+            className="relative flex flex-1 min-h-0 gap-6 p-4 sm:p-5 border-b border-border-default items-stretch max-lg:flex-col"
+            // Reserve the docked inspector's width so it shrinks the workspace
+            // instead of covering the canvas (same behavior as the recording
+            // workspace's docked InspectorPanel).
+            style={inspectorOpen && !inspectorMinimized && !isCompactViewport ? { paddingRight: inspectorWidth + 24 } : undefined}
+          >
             <div ref={attachPreviewCol} className="flex-1 min-w-0 flex flex-col items-center justify-center">
               <div className="relative rounded-lg overflow-visible border border-border-default bg-canvas" style={{ width: previewW, height: previewH }}>
                 <PreviewCompositor
@@ -1716,9 +1758,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 onApplyLayout={applyLayout}
                 onChangeAspectRatio={changeAspectRatio}
                 onSetPadding={setPadding}
-                onAddMedia={() => setAddMenu({ x: 0.5, y: 0.5 })}
-                onOpenInspector={() => expandInspector()}
-                inspectorOpen={inspectorOpen}
                 extraActions={<QuickActions actions={quickActions} />}
               />
               <audio ref={audioRef} src={activeAudioAsset?.signedUrl || undefined} className="hidden" />
@@ -1731,14 +1770,13 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
               />
             </div>
 
-            {/* Inspector: on-demand floating panel — overlay sheet below lg,
-                floating card over the canvas column on lg+. Never docked, so
-                the canvas keeps full width and opens only when asked. */}
+            {/* Inspector: the same docked right panel the recording workspace
+                uses — overlay sheet below lg, flush panel on lg+. */}
             {inspectorOpen && (
               <div className="fixed inset-0 z-30 bg-canvas/40 lg:hidden" onClick={() => setInspectorOpen(false)} aria-hidden />
             )}
             <div
-              className={`${inspectorOpen ? '' : 'max-lg:translate-y-full max-lg:pointer-events-none lg:hidden'} max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:h-[72dvh] max-lg:max-h-[calc(100dvh-env(safe-area-inset-top)-0.5rem)] max-lg:pb-[env(safe-area-inset-bottom)] max-lg:rounded-t-xl max-lg:shadow-2xl max-lg:transition-transform lg:absolute lg:right-3 lg:top-3 lg:bottom-3 lg:z-30 ${inspectorMinimized ? 'lg:w-12' : 'lg:w-[var(--inspector-w)]'} border border-border-default bg-surface flex flex-col overflow-hidden rounded-2xl shadow-2xl shadow-black/30`}
+              className={`${inspectorOpen ? '' : 'max-lg:translate-y-full max-lg:pointer-events-none lg:hidden'} max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:h-[72dvh] max-lg:max-h-[calc(100dvh-env(safe-area-inset-top)-0.5rem)] max-lg:pb-[env(safe-area-inset-bottom)] max-lg:rounded-t-xl max-lg:shadow-2xl max-lg:transition-transform lg:absolute lg:right-0 lg:top-0 lg:bottom-0 lg:z-30 ${inspectorMinimized ? 'lg:w-12' : 'lg:w-[var(--inspector-w)]'} border border-border-subtle bg-surface flex flex-col overflow-hidden lg:rounded-none lg:border-y-0 lg:border-r-0 lg:shadow-none`}
               style={{ '--inspector-w': `${inspectorWidth}px` } as React.CSSProperties}
               data-testid="inspector"
               aria-hidden={isCompactViewport && !inspectorOpen}
@@ -1779,7 +1817,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 />
                 <button onClick={() => setInspectorOpen(false)} className="mr-2 shrink-0 px-2 py-1 rounded border border-border-default text-xs">Close</button>
               </div>
-              <div className="hidden shrink-0 items-center justify-end gap-1 border-b border-border-default px-2 py-1 lg:flex">
+              <div className="hidden shrink-0 items-center justify-between gap-1 border-b border-border-subtle px-4 py-3 lg:flex">
+                <span className="text-[13px] font-semibold text-text-primary">Inspector</span>
+                <div className="flex items-center gap-1">
                 <Tooltip content="Minimize panel" side="bottom">
                   <button
                     type="button"
@@ -1802,6 +1842,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                     <span aria-hidden className="text-xs leading-none">×</span>
                   </button>
                 </Tooltip>
+                </div>
               </div>
               <InspectorTabs
                 hideTabBar
@@ -1833,6 +1874,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 onRemoveAsset={requestRemoveMediaAsset}
                 onUploadFile={onUploadFile}
                 onAssignEmptyFrame={assignMediaToEmptyFrame}
+                onApplyBrandColor={onApplyBrandColor}
+                onApplyBrandText={onApplyBrandText}
+                onApplyBrandMedia={onApplyBrandMedia}
               />
                 </>
               )}
@@ -1858,6 +1902,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         }}
         onCancel={() => setPendingMediaRemoval(null)}
       />
+      {unsavedGuard.dialog}
     </div>
   );
 }

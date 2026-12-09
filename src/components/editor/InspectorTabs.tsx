@@ -4,19 +4,21 @@ import { useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { ClipTransform, CompositionClip, CompositionTimeline, CompositionTrack, FramingLayout } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
-import { canSplitClipAtTime, clamp } from '@/lib/editor/timeline-ops';
+import { clamp } from '@/lib/editor/timeline-ops';
 import { EmptyFramePanel } from '@/components/editor/EmptyFramePanel';
 import { getNextRovingTabValue } from '@/lib/ui/roving-tabs';
+import { BrandTab } from '@/components/editor/BrandTab';
+import type { BrandAsset } from '@/lib/brand-assets';
 
 /**
  * One panel per left-rail tool, plus `clip` — the contextual properties view
  * a canvas selection opens. Layout selection lives under the canvas (FramingLayoutBar).
  * Approved scope (7 areas): Media, Clip, Empty Frame. Audio/Background/Templates/Captions/Stickers/Text removed.
  */
-export type InspectorTab = 'clip' | 'media';
+export type InspectorTab = 'clip' | 'media' | 'brand';
 export type InspectorFocus = 'media';
 
-const INSPECTOR_TABS: InspectorTab[] = ['media', 'clip'];
+const INSPECTOR_TABS: InspectorTab[] = ['media', 'clip', 'brand'];
 
 function NumberField({ label, value, min, max, step, onChange }: { label: string; value: number; min?: number; max?: number; step?: number; onChange: (n: number) => void }) {
   // Draft state: while editing, the input shows exactly what the user typed.
@@ -95,6 +97,10 @@ export interface InspectorTabsProps {
   onRemoveAsset?: (assetId: string) => void;
   onUploadFile: (file: File) => void;
   onAssignEmptyFrame?: (asset: MediaAssetWithUrl) => void;
+  // brand kit (local-first)
+  onApplyBrandColor?: (color: string) => void;
+  onApplyBrandText?: (asset: BrandAsset) => void;
+  onApplyBrandMedia?: (asset: BrandAsset) => void | Promise<void>;
   /**
    * Hides the built-in tab strip. Set this whenever the host renders its own
    * tool navigation (desktop ContextualToolRail, or the bottom sheet's rail
@@ -143,6 +149,9 @@ export function InspectorTabs(props: InspectorTabsProps) {
       <div className="p-3 overflow-auto text-xs" id={tabPanelId} role="tabpanel" aria-labelledby={`inspector-tab-${tabListId}-${tab}`} tabIndex={0}>
         {tab === 'clip' && <ClipPanel {...props} />}
         {tab === 'media' && <MediaTab {...props} />}
+        {tab === 'brand' && (props.onApplyBrandColor && props.onApplyBrandText && props.onApplyBrandMedia
+          ? <BrandTab onApplyColor={props.onApplyBrandColor} onApplyText={props.onApplyBrandText} onApplyMedia={props.onApplyBrandMedia} />
+          : <div className="text-text-muted">Open Brand from the editor rail to manage your kit.</div>)}
       </div>
     </div>
   );
@@ -218,9 +227,15 @@ function ClipPanel({ selectedClip, onSetTransform, onResetTransform, onDeleteCli
   );
 }
 
-function MediaTab({ selectedClip, media, mediaById, playheadMs, onPatchClip, onSplitClip, onDeleteClip, onDuplicateClip, onAddAsset, onRemoveAsset, onUploadFile, onAssignEmptyFrame, uploading, selectedEmptyTrackId, selectedEmptyFrameIndex }: InspectorTabsProps) {
+function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRemoveAsset, onUploadFile, onAssignEmptyFrame, uploading, selectedEmptyTrackId, selectedEmptyFrameIndex }: InspectorTabsProps) {
   const editClip = selectedClip;
-  const canSplit = editClip ? canSplitClipAtTime(editClip.clip, playheadMs) : false;
+  const editVideo = editClip?.track.kind === 'video';
+  const editAudio = editClip?.track.kind === 'audio';
+  // An empty frame owns the panel: its own picker already lists + uploads.
+  const assigningEmptyFrame = !editClip && Boolean(selectedEmptyTrackId);
+  const inUseAssetIds = new Set<string>();
+  for (const track of timeline.tracks) for (const clip of track.clips) inUseAssetIds.add(clip.mediaAssetId);
+  if (timeline.backgroundMediaAssetId) inUseAssetIds.add(timeline.backgroundMediaAssetId);
   const visibleMedia = media;
   const [mediaQuery, setMediaQuery] = useState('');
   const query = mediaQuery.trim().toLocaleLowerCase();
@@ -238,37 +253,12 @@ function MediaTab({ selectedClip, media, mediaById, playheadMs, onPatchClip, onS
           onUploadFile={onUploadFile}
         />
       )}
-      {editClip ? (
-        <div className="space-y-3">
-          <div>
-            <div className="text-text-muted mb-1">Clip</div>
-            <div className="font-medium truncate">{editClip.clip.label || mediaById.get(editClip.clip.mediaAssetId)?.name || 'Clip'}</div>
-          </div>
-          <NumberField label="Start (ms)" value={editClip.clip.startMs} min={0} onChange={(n) => onPatchClip(editClip.track.id, editClip.clip.id, { startMs: Math.max(0, Math.floor(n)) })} />
-          <NumberField label="Duration (ms)" value={editClip.clip.durationMs} min={100} onChange={(n) => onPatchClip(editClip.track.id, editClip.clip.id, { durationMs: Math.max(100, Math.floor(n)) })} />
-          <NumberField label="Trim in (ms)" value={editClip.clip.trimInMs} min={0} onChange={(n) => onPatchClip(editClip.track.id, editClip.clip.id, { trimInMs: Math.max(0, Math.floor(n)) })} />
-          <label className="block">
-            <div className="text-text-muted mb-1">Volume</div>
-            <input type="range" min={0} max={2} step={0.05} value={editClip.clip.volume} onChange={(e) => onPatchClip(editClip.track.id, editClip.clip.id, { volume: Number(e.target.value) })} className="w-full" />
-            <div className="text-text-muted">{editClip.clip.volume.toFixed(2)}</div>
-          </label>
-          <NumberField label="Speed" value={editClip.clip.speed} min={0.25} max={4} step={0.25} onChange={(n) => onPatchClip(editClip.track.id, editClip.clip.id, { speed: clamp(n || 1, 0.25, 4) })} />
-          <div className="flex gap-2 flex-wrap">
-            <button type="button" onClick={onSplitClip} disabled={!canSplit} title={canSplit ? undefined : 'Move the playhead at least 150 ms inside the clip'} className="flex-1 px-2 py-1.5 rounded border border-border-default bg-elevated disabled:cursor-not-allowed disabled:opacity-50">Split at playhead</button>
-            <button type="button" onClick={() => onDuplicateClip(editClip.track.id, editClip.clip.id)} className="px-2 py-1.5 rounded border border-border-default bg-elevated">Duplicate</button>
-            <button type="button" onClick={() => onDeleteClip(editClip.track.id, editClip.clip.id)} className="px-2 py-1.5 rounded border border-error/30 text-error bg-error/10">Delete</button>
-          </div>
-          {!canSplit && <p className="text-[11px] text-text-muted">Move the playhead at least 150 ms inside the clip to split.</p>}
-        </div>
-      ) : !selectedEmptyTrackId ? (
-        <div className="text-text-muted">Select a clip in the preview or Navigator to edit timing, trim, volume, and speed.</div>
-      ) : null}
-
+      {!assigningEmptyFrame && (
       <div className="pt-3 border-t border-border-default">
         <div className="flex items-center justify-between mb-2">
           <div className="text-sm font-medium">Project media</div>
           <label className={`px-2 py-1 rounded border border-border-default bg-elevated cursor-pointer focus-within:outline-none focus-within:ring-2 focus-within:ring-accent/50 ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
-            {uploading ? 'Uploading…' : 'Upload'}
+            {uploading ? 'Importing…' : 'Import'}
             <input type="file" accept="video/*,audio/*,image/*" aria-label="Upload project media" className="sr-only" disabled={uploading} onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
           </label>
         </div>
@@ -283,44 +273,57 @@ function MediaTab({ selectedClip, media, mediaById, playheadMs, onPatchClip, onS
           />
         </label>
         <div className="space-y-2 max-h-56 overflow-auto">
-          {visibleMedia.length === 0 ? <div className="text-text-muted">No media in this project yet. Upload media here or on the project page.</div> : matchingMedia.length === 0 ? (
+          {visibleMedia.length === 0 ? <div className="text-text-muted">No media yet — upload here or add from the project page.</div> : matchingMedia.length === 0 ? (
             <div className="text-text-muted" role="status" aria-live="polite">
               <p>No project media matches “{mediaQuery}”.</p>
               <button type="button" onClick={() => setMediaQuery('')} className="mt-1 text-accent-text hover:underline">Clear search</button>
             </div>
           ) : matchingMedia.map((asset) => (
             <div key={asset.id} className="rounded border border-border-default bg-elevated p-2">
-              <div className="font-medium truncate" title={asset.name}>{asset.name}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-medium truncate" title={asset.name}>{asset.name}</div>
+                {inUseAssetIds.has(asset.id) && <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px] text-text-muted">In use</span>}
+              </div>
               <div className="text-[11px] text-text-muted">{asset.type} · {asset.durationSeconds ? `${asset.durationSeconds.toFixed(1)}s` : '—'}</div>
               <div className="flex gap-1 mt-2">
                 {(asset.type === 'video' || asset.type === 'image') && (
                   <button
-                    onClick={() => (editClip
+                    onClick={() => (editClip && editVideo
                       ? onPatchClip(editClip.track.id, editClip.clip.id, { mediaAssetId: asset.id })
-                      : onAddAsset(asset, 'video'))}
+                      : selectedEmptyTrackId && onAssignEmptyFrame
+                        ? onAssignEmptyFrame(asset)
+                        : onAddAsset(asset, 'video'))}
                     className="px-2 py-1 text-[11px] rounded border border-border-default"
                   >
-                    {editClip ? 'Replace frame' : 'Add to frame'}
+                    {editClip && editVideo ? 'Replace frame' : 'Add to frame'}
                   </button>
                 )}
                 {(asset.type === 'audio' || asset.type === 'video') && (
                   <button
-                    onClick={() => (editClip
+                    onClick={() => (editClip && editAudio
                       ? onPatchClip(editClip.track.id, editClip.clip.id, { mediaAssetId: asset.id })
                       : onAddAsset(asset, 'audio'))}
                     className="px-2 py-1 text-[11px] rounded border border-border-default"
                   >
-                    {editClip ? 'Replace audio' : 'Add audio'}
+                    {editClip && editAudio ? 'Replace audio' : 'Add audio'}
                   </button>
                 )}
                 {onRemoveAsset && (
-                  <button onClick={() => onRemoveAsset(asset.id)} className="px-2 py-1 text-[11px] rounded border border-error/30 text-error" title="Remove this uploaded asset from the project">Remove</button>
+                  <button
+                    onClick={() => onRemoveAsset(asset.id)}
+                    disabled={inUseAssetIds.has(asset.id)}
+                    title={inUseAssetIds.has(asset.id) ? 'In use by a frame — remove it from the frame first' : 'Remove from this project (stays in your library)'}
+                    className="px-2 py-1 text-[11px] rounded border border-error/30 text-error disabled:cursor-not-allowed disabled:border-border-default disabled:text-text-muted disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
                 )}
               </div>
             </div>
           ))}
         </div>
       </div>
+      )}
     </div>
   );
 }

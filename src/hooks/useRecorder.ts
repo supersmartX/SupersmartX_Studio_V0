@@ -104,6 +104,9 @@ export function useRecorder(stream: MediaStream | null) {
   const [countdownText, setCountdownText] = useState('');
   const [recordingResult, setRecordingResult] = useState<RecordingResult | null>(null);
   const [recordingFormat, setRecordingFormat] = useState<RecordingFormat | null>(null);
+  // Last fatal capture error, kept while the FSM is failed so the studio can
+  // offer an explicit retry instead of pretending nothing happened.
+  const [recorderError, setRecorderError] = useState<string | null>(null);
 
   const streamRef = useRef<MediaStream | null>(stream);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -306,6 +309,7 @@ export function useRecorder(stream: MediaStream | null) {
       revokeUrls();
 
       onScriptEndRef.current = options?.onScriptEnd ?? null;
+      setRecorderError(null);
       setRecordingResult(null);
 
       // Everything the countdown-to-capture transition needs. Runs either
@@ -321,6 +325,7 @@ export function useRecorder(stream: MediaStream | null) {
           if (!activeStream || activeStream.getTracks().length === 0) {
             finalized = true;
             dropBeforeUnload();
+            setRecorderError('Camera and microphone are not active. Enable them on the canvas, then try again.');
             options?.onError?.(
               'Camera and microphone are not active. Enable them on the canvas, then try again.'
             );
@@ -336,6 +341,7 @@ export function useRecorder(stream: MediaStream | null) {
             clearCountdownInterval();
             clearRecordingIntervals();
             dropBeforeUnload();
+            setRecorderError('This browser cannot record video. Try the latest Chrome, Edge, Firefox or Safari.');
             options?.onError?.(
               'This browser cannot record video. Try the latest Chrome, Edge, Firefox or Safari.'
             );
@@ -601,6 +607,7 @@ export function useRecorder(stream: MediaStream | null) {
           revokeUrls();
           // Never surface the raw exception: the caller shows this as a toast,
           // and users have no way to act on a MediaRecorder error name.
+          setRecorderError('Could not start recording. Check your camera and microphone, then try again.');
           options?.onError?.(
             'Could not start recording. Check your camera and microphone, then try again.'
           );
@@ -759,6 +766,7 @@ export function useRecorder(stream: MediaStream | null) {
     setRecordingState('idle');
     setRecordingResult(null);
     setRecordingFormat(null);
+    setRecorderError(null);
   }, [clearCountdownInterval, clearRecordingIntervals, revokeUrls, dropBeforeUnload]);
 
   return {
@@ -767,6 +775,7 @@ export function useRecorder(stream: MediaStream | null) {
     countdownText,
     recordingResult,
     recordingFormat,
+    error: recorderError,
     startRecording,
     pauseRecording,
     resumeRecording,

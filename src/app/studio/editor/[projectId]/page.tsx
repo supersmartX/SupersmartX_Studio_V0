@@ -25,7 +25,7 @@ export default async function StudioEditorPage({ params, searchParams }: { param
     // the session that owns it instead of silently creating an empty editor
     // for an id that is not here.
     return (
-      <AppShell hideTopBar>
+      <AppShell>
         <div className="h-full min-h-0">
           {isDeviceProject ? (
             <VideoEditor projectId={projectId} projectTitle="Untitled Project" guestMode initialConfig={initialConfig} />
@@ -50,7 +50,7 @@ export default async function StudioEditorPage({ params, searchParams }: { param
   };
 
   return (
-    <AppShell hideTopBar>
+    <AppShell>
       <div className="h-full min-h-0">
         {!project ? (
           <div className="p-6 text-text-muted">

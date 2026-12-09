@@ -22,10 +22,9 @@ export function EmptyFramePanel({ frameIndex, media, uploading, onAssign, onUplo
     <div className="p-3 text-xs space-y-3 overflow-auto">
       <div>
         <div className="text-sm font-medium">Frame {frameIndex} · empty</div>
-        <p className="mt-1 text-text-muted">Choose what this frame shows. Each frame keeps its own crop, zoom and position — using the same video in several frames never duplicates the file.</p>
       </div>
       {visualMedia.length === 0 ? (
-        <p className="text-text-muted">No media in this project yet — upload below, or import on the project page.</p>
+        <p className="text-text-muted">No media yet — upload below or add from the project page.</p>
       ) : (
         <div className="space-y-2">
           {visualMedia.map((asset) => (

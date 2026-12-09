@@ -55,9 +55,7 @@ describe('EditorToolbar', () => {
 });
 
 describe('FramingLayoutBar actions', () => {
-  it('exposes accessible add-media and inspector actions', () => {
-    const onAddMedia = vi.fn();
-    const onOpenInspector = vi.fn();
+  it('keeps layouts and ratios and leaves media/inspector actions out', () => {
     render(
       <FramingLayoutBar
         layout="solo"
@@ -66,15 +64,12 @@ describe('FramingLayoutBar actions', () => {
         onApplyLayout={vi.fn()}
         onChangeAspectRatio={vi.fn()}
         onSetPadding={vi.fn()}
-        onAddMedia={onAddMedia}
-        onOpenInspector={onOpenInspector}
-        inspectorOpen={false}
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /\+ Add media/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open editor inspector' }));
-    expect(onAddMedia).toHaveBeenCalledOnce();
-    expect(onOpenInspector).toHaveBeenCalledOnce();
+    expect(screen.getByRole('group', { name: 'Composition layout' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Canvas aspect ratio' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /\+ Add media/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open editor inspector' })).toBeNull();
   });
 });

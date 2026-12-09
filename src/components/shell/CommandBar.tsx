@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { useShell } from './ShellContext';
 import { SHELL_NAV_ITEMS, type ShellNavItem } from './nav';
 import { SearchIcon } from '@/components/icons';
@@ -28,9 +28,8 @@ function navToCommand(item: ShellNavItem): CommandItem {
 }
 
 export function CommandBar() {
-  const router = useRouter();
   const pathname = usePathname();
-  const { commandBarOpen, closeCommandBar, toggleCommandBar, openCreateDialog } = useShell();
+  const { commandBarOpen, closeCommandBar, toggleCommandBar, openCreateDialog, requestNavigation } = useShell();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -173,8 +172,8 @@ export function CommandBar() {
       item.onSelect();
       return;
     }
-    if (item.href) router.push(item.href);
-  }, [closeCommandBar, router]);
+    if (item.href) requestNavigation({ href: item.href });
+  }, [closeCommandBar, requestNavigation]);
 
   const onInputKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {

@@ -2,8 +2,6 @@
 
 .editor-workspace {
   background-color: var(--dt-canvas);
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--dt-text-muted) 22%, transparent) 1px, transparent 1px);
-  background-size: 18px 18px;
 }
 
 /*

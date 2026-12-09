@@ -29,7 +29,7 @@ export interface SelectionFloatingToolbarProps {
   onVolume: (volume: number) => void;
   /** Clip only: duplicate on its track. */
   onDuplicate: () => void;
-  /** Audio only: split at the playhead. */
+  /** Split the selected clip/audio at the playhead. */
   onSplit: () => void;
   onDelete: () => void;
   /** Opens the advanced (on-demand) properties panel for this selection. */
@@ -122,40 +122,41 @@ export function SelectionFloatingToolbar({
               />
             </label>
           )}
-          <ToolButton label="Duplicate" onClick={onDuplicate}>
-            ⧉
-          </ToolButton>
         </>
       )}
 
       {selection.kind === 'audio' && (
-        <>
-          <label className="flex items-center gap-1 text-[10px] text-text-muted" title="Volume">
-            <span aria-hidden>♪</span>
-            <input
-              type="range"
-              min={0}
-              max={2}
-              step={0.05}
-              value={selection.volume}
-              onChange={(e) => onVolume(Number(e.target.value))}
-              aria-label="Audio volume"
-              className="w-20 accent-[var(--accent)]"
-            />
-          </label>
-          <ToolButton label="Split at playhead" onClick={onSplit}>
-            ✂
-          </ToolButton>
-        </>
+        <label className="flex items-center gap-1 text-[10px] text-text-muted" title="Volume">
+          <span aria-hidden>♪</span>
+          <input
+            type="range"
+            min={0}
+            max={2}
+            step={0.05}
+            value={selection.volume}
+            onChange={(e) => onVolume(Number(e.target.value))}
+            aria-label="Audio volume"
+            className="w-20 accent-[var(--accent)]"
+          />
+        </label>
       )}
+
+      <ToolButton label="Split at playhead" onClick={onSplit}>
+        ✂
+      </ToolButton>
+      <ToolButton label="Duplicate" onClick={onDuplicate}>
+        ⧉
+      </ToolButton>
 
       <span className="mx-0.5 h-4 w-px bg-border-default" aria-hidden />
       <ToolButton label="Delete" onClick={onDelete}>
         🗑
       </ToolButton>
-      <ToolButton label="Properties" onClick={onMore}>
-        ⚙
-      </ToolButton>
+      <span className="md:hidden">
+        <ToolButton label="Properties" onClick={onMore}>
+          ⚙
+        </ToolButton>
+      </span>
     </div>
   );
 }

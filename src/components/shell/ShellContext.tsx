@@ -5,9 +5,11 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
+import { useRouter } from 'next/navigation';
 
 export type ShellTopBarAction = {
   id: string;
@@ -29,7 +31,9 @@ export type WorkspaceHeaderConfig = {
   /** Optional breadcrumb items for navigation */
   breadcrumbs?: Array<{ label: string; href?: string }>;
   /** Optional save status indicator */
-  saveStatus?: 'saved' | 'saving' | 'unsaved' | 'error' | null;
+  saveStatus?: 'idle' | 'saved' | 'saving' | 'unsaved' | 'offline' | 'error' | null;
+  /** Optional retry action for error/offline save states. */
+  onRetrySave?: () => void;
   /** Optional contextual actions for the workspace header */
   actions?: ReactNode;
   /**
@@ -92,7 +96,17 @@ type ShellContextValue = {
   /** Global sign-in callback URL for the auth CTA */
   authCallbackUrl: string;
   setAuthCallbackUrl: (url: string) => void;
+  /**
+   * Route through the active workspace navigation guard. When the guard is
+   * absent (no dirty editor) the default navigation runs immediately.
+   */
+  requestNavigation: (target: NavigationTarget) => void;
+  registerNavigationGuard: (guard: NavigationGuard | null) => void;
 };
+
+export type NavigationTarget = { href: string } | { back: true };
+/** Returns true when the guard handled (blocked) the navigation. */
+export type NavigationGuard = (target: NavigationTarget) => boolean;
 
 const ShellContext = createContext<ShellContextValue | null>(null);
 
@@ -107,6 +121,18 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [workspaceHeader, setWorkspaceHeader] = useState<WorkspaceHeaderConfig | null>(null);
   // "Projects are home": the sign-in CTA lands creators in their workspace.
   const [authCallbackUrl, setAuthCallbackUrl] = useState<string>('/projects');
+  const router = useRouter();
+  const navigationGuardRef = useRef<NavigationGuard | null>(null);
+
+  const registerNavigationGuard = useCallback((guard: NavigationGuard | null) => {
+    navigationGuardRef.current = guard;
+  }, []);
+
+  const requestNavigation = useCallback((target: NavigationTarget) => {
+    if (navigationGuardRef.current?.(target)) return;
+    if ('href' in target) router.push(target.href);
+    else window.history.back();
+  }, [router]);
 
   const openCommandBar = useCallback(() => setCommandBarOpen(true), []);
   const closeCommandBar = useCallback(() => setCommandBarOpen(false), []);
@@ -137,6 +163,8 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       setWorkspaceHeader,
       authCallbackUrl,
       setAuthCallbackUrl,
+      requestNavigation,
+      registerNavigationGuard,
     }),
     [
       commandBarOpen,
@@ -153,6 +181,8 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       closeCreateDialog,
       workspaceHeader,
       authCallbackUrl,
+      requestNavigation,
+      registerNavigationGuard,
     ],
   );
 
