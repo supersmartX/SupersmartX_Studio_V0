@@ -60,7 +60,7 @@ export function buildContentSecurityPolicy({ nonce, allowPaddle }: CspOptions): 
     // The avatar is a plain <img> (Header/page), so it is still governed by
     // img-src and was blocked whenever the image was not already cached —
     // which is why it surfaced in Incognito. Exact host only: no wildcard.
-    `img-src 'self' data: blob: https://lh3.googleusercontent.com${r2ExtraHosts}`,
+    `img-src 'self' data: blob: https://lh3.googleusercontent.com https://capylaunch.com https://larklaunch.com${r2ExtraHosts}`,
     "font-src 'self' data: https://fonts.googleapis.com https://fonts.gstatic.com",
     // ip-api.com was removed: its free tier is HTTP-only, so the HTTPS
     // fallback fetch in src/lib/pricing.ts can never succeed from the
