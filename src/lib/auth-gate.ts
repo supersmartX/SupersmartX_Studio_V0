@@ -9,10 +9,13 @@ import type { Session } from 'next-auth';
  * the screen they asked for encoded as a callbackUrl, so they get a sign-in
  * prompt instead of a silent bounce to the landing page. After signing in they
  * land back on the screen they originally wanted.
+ *
+ * The default landing is /projects — "Projects are home", so a sign-in with
+ * no (or an unsafe) destination lands creators in their workspace.
  */
 
 /** Only same-origin relative paths are safe to redirect back to. */
-export function safeCallbackUrl(value: string | undefined | null, fallback = '/home'): string {
+export function safeCallbackUrl(value: string | undefined | null, fallback = '/projects'): string {
   if (value && value.startsWith('/') && !value.startsWith('//') && !value.startsWith('/\\')) {
     return value;
   }

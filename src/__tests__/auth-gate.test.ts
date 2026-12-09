@@ -17,16 +17,16 @@ describe('safeCallbackUrl', () => {
   });
 
   it('rejects absolute and protocol-relative URLs (open-redirect)', () => {
-    expect(safeCallbackUrl('https://evil.example.com')).toBe('/home');
-    expect(safeCallbackUrl('http://evil.example.com')).toBe('/home');
-    expect(safeCallbackUrl('//evil.example.com')).toBe('/home');
-    expect(safeCallbackUrl('/\\evil.example.com')).toBe('/home');
+    expect(safeCallbackUrl('https://evil.example.com')).toBe('/projects');
+    expect(safeCallbackUrl('http://evil.example.com')).toBe('/projects');
+    expect(safeCallbackUrl('//evil.example.com')).toBe('/projects');
+    expect(safeCallbackUrl('/\\evil.example.com')).toBe('/projects');
   });
 
   it('falls back on missing values', () => {
-    expect(safeCallbackUrl(undefined)).toBe('/home');
-    expect(safeCallbackUrl(null)).toBe('/home');
-    expect(safeCallbackUrl('')).toBe('/home');
+    expect(safeCallbackUrl(undefined)).toBe('/projects');
+    expect(safeCallbackUrl(null)).toBe('/projects');
+    expect(safeCallbackUrl('')).toBe('/projects');
   });
 
   it('honours an explicit fallback', () => {

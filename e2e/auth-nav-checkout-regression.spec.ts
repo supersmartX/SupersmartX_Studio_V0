@@ -125,7 +125,7 @@ test.describe('Regression: upgrade-before-login resumes checkout', () => {
 });
 
 test.describe('Regression: main-logo navigation preserves the session', () => {
-  test('Studio → logo → home workspace keeps the same account signed in', async ({ page, request }) => {
+  test('Studio → logo → projects workspace keeps the same account signed in', async ({ page, request }) => {
     const email = `nav-logo-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
     await apiRegister(request, email);
 
@@ -136,13 +136,14 @@ test.describe('Regression: main-logo navigation preserves the session', () => {
     await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible({ timeout: 15000 });
 
     // From Studio, click the main logo. In the unified workspace shell the
-    // brand mark returns to the signed-in Home workspace (not the marketing
-    // landing) — same app, same session, no re-login.
+    // brand mark returns to the signed-in Projects workspace — "Projects are
+    // home" — (not the marketing landing) — same app, same session, no
+    // re-login.
     await page.goto('/studio', { waitUntil: 'domcontentloaded' });
     await dismissWelcomeModal(page);
     await expect(page.getByTestId('rail-account-button')).toBeVisible({ timeout: 15000 });
     await page.getByRole('link', { name: /supersmartx/i }).first().click();
-    await page.waitForURL((url) => url.pathname === '/home', { timeout: 15000 });
+    await page.waitForURL((url) => url.pathname === '/projects', { timeout: 15000 });
 
     // Same account, no re-login: the rail account menu (present on every
     // workspace) is still there, and no Log in button is offered.

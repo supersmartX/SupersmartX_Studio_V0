@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
+import { useShell } from '@/components/shell/ShellContext';
 import { ArrowRightIcon, PlusIcon, ProjectsIcon } from '@/components/icons';
 import { ProjectsWorkspaceHeader } from '@/components/projects/ProjectsWorkspaceHeader';
 import { Button } from '@/components/ui/Button';
@@ -13,6 +13,8 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Modal } from '@/components/ui/Modal';
 import { ViewToggle, type ViewMode } from '@/components/ui/ViewToggle';
 import { deleteLocalProject, listLocalProjects } from '@/lib/local-projects-store';
+import { isCreatorPlan } from '@/lib/entitlements';
+import { humanBytes } from '@/lib/format';
 import { reconcileProjectBackups } from '@/lib/media-backup';
 
 type ProjectStatus = 'draft' | 'active' | 'archived';
@@ -27,12 +29,21 @@ type ProjectRecord = {
   lastOpenedAt: string | null;
   recordingCount?: number;
   exportCount?: number;
+  /** Present when a frame capture exists; `thumbnailUrl` is its signed read URL. */
+  thumbnailR2Key?: string | null;
+  thumbnailUrl?: string | null;
 };
 
 type DeviceProjectRecord = { id: string; name: string; createdAt: string; updatedAt: string; mediaCount: number };
 type PendingProjectDeletion =
   | { storage: 'device'; project: DeviceProjectRecord }
   | { storage: 'account'; project: ProjectRecord };
+
+/** Compact plan + storage line (absorbed from Home's dashboard cards). */
+type UsageStats = {
+  plan: string;
+  storage: { usedBytes: number; limitMB: number | null };
+};
 
 const STATUS_LABELS: Record<ProjectStatus, string> = { draft: 'Draft', active: 'Active', archived: 'Archived' };
 const STATUS_CLASS: Record<ProjectStatus, string> = {
@@ -48,6 +59,29 @@ function formatDate(value: string | null | undefined) {
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
+/**
+ * Grid-view thumbnail. The signed `thumbnailUrl` only exists once frame
+ * capture starts writing `thumbnailR2Key`; until then every card shows the
+ * branded placeholder instead of a broken image.
+ */
+function ProjectThumbnail({ url }: { url?: string | null }) {
+  return (
+    <div
+      className="mb-3 flex aspect-video w-full items-center justify-center overflow-hidden rounded-lg border border-border-subtle bg-elevated"
+      aria-hidden="true"
+    >
+      {url ? (
+        // Plain <img> on purpose: the URL is a short-lived signed R2 link
+        // (fixed at save time) and next/image cannot optimize cross-host R2
+        // without extra config.
+        <img src={url} alt="" loading="lazy" className="h-full w-full object-cover" />
+      ) : (
+        <ProjectsIcon className="w-6 h-6 text-text-muted" />
+      )}
+    </div>
+  );
+}
+
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) } });
   const data = await res.json().catch(() => ({}));
@@ -56,14 +90,13 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export default function ProjectsPage() {
-  const router = useRouter();
   const { status: sessionStatus } = useSession();
+  const { openCreateDialog } = useShell();
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<ProjectStatus | 'all'>('all');
-  const [creating, setCreating] = useState(false);
-  const [name, setName] = useState('');
+  const [usage, setUsage] = useState<UsageStats | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   // Grid/list density for both project surfaces (on-device + account).
   // Persisted so the choice survives navigation.
@@ -100,6 +133,32 @@ export default function ProjectsPage() {
   }, [filter, sessionStatus]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // Compact plan + storage line (absorbed from Home). Best-effort: a stats
+  // failure must never break the project list, so it fails silently.
+  useEffect(() => {
+    if (sessionStatus !== 'authenticated') {
+      setUsage(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch('/api/user/stats', { cache: 'no-store' });
+        const body = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && body?.plan) {
+          setUsage({
+            plan: body.plan,
+            storage: {
+              usedBytes: body.storage?.usedBytes ?? 0,
+              limitMB: body.storage?.limitMB ?? null,
+            },
+          });
+        }
+      } catch { /* usage line is optional */ }
+    })();
+    return () => { cancelled = true; };
+  }, [sessionStatus]);
 
   // Device projects belong in the same list as cloud projects: a guest capture
   // and a signed-in draft are the same object with different storage. They are
@@ -162,21 +221,25 @@ export default function ProjectsPage() {
     ? 'p-4 sm:p-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between'
     : 'p-4 sm:p-5 flex flex-col gap-3 rounded-xl border border-border-subtle bg-elevated/40';
 
-  const createProject = async () => {
-    const trimmed = name.trim();
-    if (!trimmed || creating) return;
-    setCreating(true); setError(null);
-    try {
-      const data = await api<{ project: ProjectRecord }>('/api/projects', { method: 'POST', body: JSON.stringify({ name: trimmed, kind: 'recording' }) });
-      setName('');
-      setProjects((prev) => [data.project, ...prev]);
-      router.push(`/projects/${data.project.id}`);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to create project');
-    } finally {
-      setCreating(false);
-    }
-  };
+  // "Continue editing": the most recently touched project across cloud and
+  // device (the same ordering Home used), so resuming is one click from the
+  // landing workspace.
+  const continueTarget = useMemo(() => {
+    if (loading || deviceLoading) return null;
+    const entries = [
+      ...projects
+        .filter((project) => project.status !== 'archived')
+        .map((project) => ({ id: project.id, sortKey: project.lastOpenedAt ?? project.updatedAt })),
+      ...deviceProjects.map((project) => ({ id: project.id, sortKey: project.updatedAt || project.createdAt })),
+    ];
+    if (entries.length === 0) return null;
+    entries.sort((a, b) => new Date(b.sortKey).getTime() - new Date(a.sortKey).getTime());
+    const top = entries[0];
+    const cloud = projects.find((project) => project.id === top.id);
+    if (cloud) return { id: cloud.id, name: cloud.name };
+    const device = deviceProjects.find((project) => project.id === top.id);
+    return device ? { id: device.id, name: device.name } : null;
+  }, [projects, deviceProjects, loading, deviceLoading]);
 
   const runAction = async (projectId: string, action: () => Promise<void>) => {
     setBusyId(projectId); setError(null);
@@ -236,31 +299,44 @@ export default function ProjectsPage() {
       <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
         <div className="max-w-[1320px] mx-auto space-y-6 pb-10">
 
-          <section className="rounded-2xl border border-border-subtle bg-surface p-4 sm:p-5">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center">
-              <div className="flex-1">
-                <label htmlFor="project-name" className="block text-xs font-semibold uppercase tracking-[0.14em] text-text-muted mb-2">New project</label>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    id="project-name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') void createProject(); }}
-                    placeholder="e.g. Product demo, Weekly update, Course lesson"
-                    className="flex-1 rounded-lg border border-border-default bg-elevated px-3 py-2.5 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/40"
-                    maxLength={120}
-                    disabled={sessionStatus !== 'authenticated' || creating}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void createProject()}
-                    disabled={sessionStatus !== 'authenticated' || creating || !name.trim()}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                  >
-                    <PlusIcon className="w-4 h-4" /> {creating ? 'Creating…' : 'Create project'}
-                  </button>
-                </div>
+          {/* Start or continue — the two things this workspace exists for.
+              Create opens the global Record / Edit dialog (one action, two
+              starting points); Continue resumes the most recent project. */}
+          <section className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            {continueTarget ? (
+              <Link
+                href={`/studio/editor/${encodeURIComponent(continueTarget.id)}`}
+                data-testid="projects-continue"
+                className="group flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-accent/30 bg-accent/[0.06] px-4 py-3 transition-colors hover:border-accent/60"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+                  <ArrowRightIcon className="w-4 h-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-accent">Continue editing</span>
+                  <span className="block truncate text-sm font-medium text-text-primary">{continueTarget.name}</span>
+                </span>
+                <ArrowRightIcon className="w-4 h-4 shrink-0 text-accent" />
+              </Link>
+            ) : (
+              <div className="flex flex-1 items-center rounded-xl border border-border-subtle bg-elevated/40 px-4 py-3 text-sm text-text-muted">
+                {loading || deviceLoading
+                  ? 'Loading your projects…'
+                  : 'No projects yet — record a take or import a file to start.'}
               </div>
+            )}
+            <Button
+              type="button"
+              onClick={openCreateDialog}
+              data-testid="projects-create-button"
+              className="shrink-0 self-start sm:self-center"
+            >
+              <PlusIcon className="w-4 h-4" /> Create
+            </Button>
+          </section>
+
+          <section className="rounded-2xl border border-border-subtle bg-surface p-4 sm:p-5">
+            <div className="flex flex-col gap-3 md:flex-row md:items-end">
               <div className="md:w-56">
                 <label htmlFor="project-search" className="block text-xs font-semibold uppercase tracking-[0.14em] text-text-muted mb-2">Search</label>
                 <input
@@ -290,6 +366,27 @@ export default function ProjectsPage() {
                 <ViewToggle value={viewMode} onChange={changeViewMode} label="Projects" />
               </div>
             </div>
+            {/* One compact plan + storage line — the dashboard's useful bit,
+                without turning the workspace into a stats page. */}
+            {usage && (
+              <p
+                data-testid="projects-usage-line"
+                className="mt-3 flex flex-wrap items-center gap-2 text-xs text-text-muted"
+              >
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                    isCreatorPlan(usage.plan) ? 'bg-accent/20 text-accent' : 'bg-overlay text-text-secondary'
+                  }`}
+                >
+                  {isCreatorPlan(usage.plan) ? 'Creator' : 'Free'}
+                </span>
+                <span>
+                  {humanBytes(usage.storage.usedBytes)}
+                  {usage.storage.limitMB != null ? ` of ${humanBytes(usage.storage.limitMB * 1024 * 1024)}` : ''}
+                  {' '}storage used
+                </span>
+              </p>
+            )}
             {error && <div className="mt-3 rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error" role="alert">{error}</div>}
             {deviceError && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error" role="alert">
@@ -325,6 +422,7 @@ export default function ProjectsPage() {
                   const busy = busyId === project.id;
                   return (
                     <article key={project.id} className={projectArticleClass}>
+                      {viewMode === 'grid' && <ProjectThumbnail url={null} />}
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <Link href={`/studio/editor/${project.id}`} className="text-base font-semibold text-text-primary hover:text-accent transition-colors truncate">
@@ -351,7 +449,7 @@ export default function ProjectsPage() {
               </div>}
             </section>
           )}
-          <section className="rounded-2xl border border-border-subtle bg-surface overflow-hidden">
+          <section className="rounded-2xl border border-border-subtle bg-surface overflow-hidden" data-testid="account-projects">
             <div className="px-4 sm:px-5 py-4 border-b border-border-subtle flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-semibold text-text-primary">Your projects</h2>
@@ -407,8 +505,20 @@ export default function ProjectsPage() {
                 </div>
                 <h3 className="text-base font-semibold text-text-primary">{query ? 'No projects match your search' : 'No projects yet'}</h3>
                 <p className="mt-2 text-sm text-text-muted max-w-md mx-auto">
-                  {query ? 'Try another name or description, or clear the search to see all projects.' : 'Create a project to keep recordings, editing state, captions, templates, and exports together.'}
+                  {query
+                    ? 'Try another name or description, or clear the search to see all projects.'
+                    : 'Record a take or import a file — recordings, editing state, captions and exports all live together in a project.'}
                 </p>
+                {!query && (
+                  <Button
+                    type="button"
+                    onClick={openCreateDialog}
+                    data-testid="projects-empty-create"
+                    className="mt-4"
+                  >
+                    <PlusIcon className="w-4 h-4" /> Create your first project
+                  </Button>
+                )}
               </div>
             ) : (
               <div className={projectListClass}>
@@ -416,6 +526,7 @@ export default function ProjectsPage() {
                   const busy = busyId === project.id;
                   return (
                     <article key={project.id} className={projectArticleClass}>
+                      {viewMode === 'grid' && <ProjectThumbnail url={project.thumbnailUrl} />}
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <Link href={`/studio/editor/${project.id}`} className="text-base font-semibold text-text-primary hover:text-accent transition-colors truncate">

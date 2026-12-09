@@ -36,7 +36,7 @@ export default function OfflinePage() {
           it is not saved on this device.
         </p>
         <Link
-          href="/home"
+          href="/projects"
           className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-accent px-6 text-sm font-medium text-white transition-colors hover:bg-accent-hover sm:w-auto"
         >
           Try again

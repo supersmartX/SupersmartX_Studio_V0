@@ -13,8 +13,9 @@ export function ProjectsWorkspaceHeader() {
   useLayoutEffect(() => {
     setWorkspaceHeader({
       title: 'Projects',
-      subtitle: 'Manage your project workspaces',
-      breadcrumbs: [{ label: 'Home', href: '/home' }, { label: 'Projects' }],
+      subtitle: 'Start something new or continue where you left off',
+      // Projects is the root of the app now — no breadcrumb above it.
+      breadcrumbs: [{ label: 'Projects' }],
     });
     setAuthCallbackUrl('/projects');
   }, [setWorkspaceHeader, setAuthCallbackUrl]);

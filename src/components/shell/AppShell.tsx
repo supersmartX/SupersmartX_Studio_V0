@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { AppRail } from './AppRail';
 import { AppTopBar } from './AppTopBar';
 import { CommandBar } from './CommandBar';
+import { CreateModal } from '../dialogs/CreateModal';
 import { MobileTabBar } from './MobileTabBar';
 
 type AppShellProps = {
@@ -51,7 +52,11 @@ export function AppShell({ children, hideTopBar = false, inert = false }: AppShe
           {!hideTopBar && <MobileTabBar />}
         </div>
       </div>
+      {/* The global Create dialog and the command palette live OUTSIDE the
+          inert wrapper: a page that dims its chrome (record review, confirm
+          dialogs) must not make these unfocusable behind it. */}
       <CommandBar />
+      <CreateModal />
     </div>
   );
 }

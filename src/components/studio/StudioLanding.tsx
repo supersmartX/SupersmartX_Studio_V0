@@ -6,14 +6,13 @@ import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
 import { useShell } from '@/components/shell/ShellContext';
-import { listLocalProjects, saveLocalProject } from '@/lib/local-projects-store';
-import { ensureLocalDurability } from '@/lib/local-storage-status';
-import { enqueueDeviceBackup, resumePendingBackups } from '@/lib/media-backup';
+import { listLocalProjects } from '@/lib/local-projects-store';
+import { resumePendingBackups } from '@/lib/media-backup';
 import { getAllRecordings } from '@/lib/recording-store';
+import { importFileAsDeviceProject } from '@/lib/device-project-import';
 import { mediaTypeOfFile, probeMediaDuration } from '@/lib/media-import';
 import { uploadMediaToStorage } from '@/lib/media-upload';
 import { validateUploadFile } from '@/lib/upload-validation';
-import { createDefaultTimeline } from '@/lib/project-compositions';
 import { formatTime, formatDate } from '@/utils/format';
 import { CameraIcon, FilmIcon, LibraryIcon, ProjectsIcon, SparkleIcon } from '@/components/icons';
 
@@ -150,42 +149,19 @@ export function StudioLanding() {
   // the chosen file is routed to (local-first by default, cloud on demand).
   const importModeRef = useRef<'local' | 'cloud'>('local');
 
-  const openAsDeviceProject = useCallback(async (file: File, type: 'video' | 'image' | 'audio', durationSeconds: number | null) => {
-    const suffix = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const localId = `local-${suffix}`;
-    const project = {
-      id: localId,
-      name: file.name.replace(/\.[^.]+$/, '') || 'Imported video',
-      timeline: createDefaultTimeline(),
-      media: [{
-        id: `local-media-${suffix}`,
-        name: file.name,
-        type,
-        mimeType: file.type || 'application/octet-stream',
-        sizeBytes: file.size,
-        durationSeconds,
-        blob: file,
-      }],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    await saveLocalProject(project);
-    // Best-effort durability: ask the browser to keep this data (no eviction
-    // under storage pressure) and warn BEFORE it silently drops bytes. Never
-    // blocks the import — fire-and-forget so navigation is instant.
-    ensureLocalDurability().then((storage) => {
-      if (mountedRef.current && storage.low) {
-        setImportNotice('Device storage is nearly full — the browser may remove local media. Export or free up space to keep it safe.');
-      }
+  const openAsDeviceProject = useCallback(async (file: File, durationSeconds: number | null) => {
+    // One shared import path with the global Create dialog: validate → save
+    // the device project → best-effort durability + background backup → the
+    // editor route. Navigation stays here because only this component owns
+    // the mount guard.
+    const result = await importFileAsDeviceProject(file, {
+      durationSeconds,
+      backup: isAuthenticated,
+      onStorageWarning: (message) => {
+        if (mountedRef.current) setImportNotice(message);
+      },
     });
-    // Background cloud backup (Creator, opt-out in Settings): the editor
-    // navigation below is NOT awaited on it — editing starts on the local
-    // file while the original is copied to storage. Free-plan users are
-    // filtered server-side too (F-01); the queue treats a 403 as
-    // needs-attention only for sessions that already exist, so the caller
-    // gates here to keep Free users out of the flow entirely.
-    if (isAuthenticated) void enqueueDeviceBackup(project);
-    if (mountedRef.current) router.push(`/studio/editor/${encodeURIComponent(localId)}`);
+    if (mountedRef.current) router.push(`/studio/editor/${encodeURIComponent(result.localId)}`);
   }, [isAuthenticated, router]);
 
   const handleImportFile = useCallback(async (file: File, options?: { toCloud?: boolean }) => {
@@ -269,7 +245,7 @@ export function StudioLanding() {
         }
       }
 
-      await openAsDeviceProject(file, type, durationSeconds);
+      await openAsDeviceProject(file, durationSeconds);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Import failed');
     } finally {

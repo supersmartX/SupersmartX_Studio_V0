@@ -37,7 +37,7 @@ import { runRecordingPreflight, type PreflightResult } from '@/lib/recording/pre
 import { readTrackCaptureInfo, buildPreferredAudioConstraints } from '@/lib/recording/capture-constraints';
 import { deriveAspectRatioLabel } from '@/lib/recording/aspect-ratio';
 import { getRecording, saveRecording, type StoredRecording } from '@/lib/recording-store';
-import { saveLocalProject } from '@/lib/local-projects-store';
+import { getLocalProject, saveLocalProject } from '@/lib/local-projects-store';
 import { createDefaultTimeline } from '@/lib/project-compositions';
 import {
   createRecordingRecoverySink,
@@ -165,23 +165,50 @@ function StudioWorkspace() {
   const userPlan = (session?.user?.plan as 'free' | 'creator_monthly' | 'creator_yearly' | 'pro_monthly' | 'pro_yearly') || 'free';
   const isCreatorUser = isCreatorPlan(userPlan);
 
+  // One resolver for `?project=`: device drafts (`local-`) resolve locally
+  // without a session, cloud ids through the API. Shared by the mount effect
+  // and the Edit-switch fallbacks so a project that is still resolving (or a
+  // draft that briefly failed to load) is never re-created as a duplicate.
+  const resolveProjectRef = useCallback(
+    async (id: string): Promise<{ id: string; name: string } | null> => {
+      if (id.startsWith('local-')) {
+        try {
+          const project = await getLocalProject(id);
+          return project ? { id: project.id, name: project.name || 'Project' } : null;
+        } catch {
+          return null;
+        }
+      }
+      if (sessionStatus !== 'authenticated') return null;
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(id)}`, { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        return res.ok && data?.project?.id
+          ? { id: data.project.id, name: data.project.name || 'Project' }
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    [sessionStatus],
+  );
+
   useEffect(() => {
-    if (!projectIdParam || sessionStatus !== 'authenticated') {
+    if (!projectIdParam) {
       setLinkedProject(null);
       return;
     }
     let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/projects/${encodeURIComponent(projectIdParam)}`, { cache: 'no-store' });
-        const data = await res.json().catch(() => ({}));
-        if (!cancelled && res.ok && data?.project?.id) {
-          setLinkedProject({ id: data.project.id, name: data.project.name || 'Project' });
-        }
-      } catch {}
-    })();
+    // Additive-only: a device draft (`local-` id, created by the global
+    // Create dialog's Record tab) resolves locally without a session; cloud
+    // ids keep the exact authenticated fetch below. Anything unresolvable
+    // stays null, which is the state this page handled before — so the
+    // on-demand creation paths remain the fallback, never a second draft.
+    void resolveProjectRef(projectIdParam).then((project) => {
+      if (!cancelled) setLinkedProject(project);
+    });
     return () => { cancelled = true; };
-  }, [projectIdParam, sessionStatus]);
+  }, [projectIdParam, resolveProjectRef]);
 
   // Core infrastructure hooks
   const { settings, recordingConfig } = useStudioConfig();
@@ -1803,108 +1830,171 @@ function StudioWorkspace() {
   // a device-local (IndexedDB) project for guests, a cloud project for
   // signed-in users — then open the editor on it. Same project systems the
   // review handoff below uses, so project identity is never fabricated.
-  const openEditorOnDemand = useCallback(async () => {
-    if (sessionStatus !== 'authenticated') {
-      try {
-        const localId = `local-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`}`;
-        await saveLocalProject({
-          id: localId,
-          name: 'Untitled project',
-          timeline: createDefaultTimeline(),
-          media: [],
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-        router.push(`/studio/editor/${encodeURIComponent(localId)}`);
-      } catch {
-        showToast('Could not open the editor — storage is unavailable in this browser.');
-      }
-      return;
-    }
-    try {
-      const res = await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Untitled project', kind: 'recording' }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.project?.id) {
-        setLinkedProject({ id: data.project.id, name: data.project.name || 'Project' });
-        router.push(`/studio/editor/${encodeURIComponent(data.project.id)}`);
-      } else {
-        showToast('Could not create a project for editing. Please try again.');
-      }
-    } catch {
-      showToast('Could not create a project for editing. Please try again.');
-    }
-  }, [recorder, sessionStatus, router, showToast]);
+  // Single-flight: the API has no idempotency key, so a double-click must
+  // not mint two drafts.
+  const createFlowBusyRef = useRef(false);
 
-  const openCompositionFromReview = useCallback(async () => {
-    // Guest handoff (Journey D): no account, no cloud project. Persist the
-    // take as a device-local project (IndexedDB) and open the guest editor —
-    // the same project system guests use everywhere else. The editor's guest
-    // bootstrap places the recording on the timeline automatically.
-    if (sessionStatus !== 'authenticated' && masterRecordingData) {
-      try {
-        const localId = `local-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`}`;
-        await saveLocalProject({
-          id: localId,
-          name: `Studio recording ${new Date().toLocaleString()}`,
-          timeline: createDefaultTimeline(),
-          media: [{
-            id: `local-media-${masterRecordingData.id || Date.now()}`,
-            name: 'Studio recording',
-            type: 'video',
-            mimeType: masterRecordingData.mimeType,
-            sizeBytes: masterRecordingData.blob.size,
-            durationSeconds: masterRecordingData.duration ?? null,
-            blob: masterRecordingData.blob,
-          }],
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-        const params = new URLSearchParams({ handoff: 'instant-review', aspect: previewPreset.aspectRatio, visual: previewVisualPresetId });
-        router.push(`/studio/editor/${encodeURIComponent(localId)}?${params.toString()}`);
-      } catch {
-        showToast('Could not open the editor — storage is unavailable in this browser.');
+  const openEditorOnDemand = useCallback(async () => {
+    if (createFlowBusyRef.current) return;
+    createFlowBusyRef.current = true;
+    try {
+      // A draft arrived via ?project= (global Create dialog) but may not
+      // have resolved yet — use it rather than minting a second project.
+      if (projectIdParam) {
+        const target = linkedProject ?? await resolveProjectRef(projectIdParam);
+        if (target) {
+          setLinkedProject(target);
+          router.push(`/studio/editor/${encodeURIComponent(target.id)}`);
+          return;
+        }
       }
-      return;
-    }
-    let project = linkedProject;
-    if (!project) {
-      // Create a project on demand so review can hand off to the editor even
-      // when recording was not started from an existing project.
+      if (sessionStatus !== 'authenticated') {
+        try {
+          const localId = `local-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`}`;
+          await saveLocalProject({
+            id: localId,
+            name: 'Untitled project',
+            timeline: createDefaultTimeline(),
+            media: [],
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          });
+          router.push(`/studio/editor/${encodeURIComponent(localId)}`);
+        } catch {
+          showToast('Could not open the editor — storage is unavailable in this browser.');
+        }
+        return;
+      }
       try {
         const res = await fetch('/api/projects', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: `Studio recording ${new Date().toLocaleString()}`, kind: 'recording', metadata: { initialSettings: { aspectRatio: previewPreset.aspectRatio, premiumVisualPresetId: previewVisualPresetId } } }),
+          body: JSON.stringify({ name: 'Untitled project', kind: 'recording' }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data?.project?.id) {
-          project = { id: data.project.id, name: data.project.name || 'Project' };
-          setLinkedProject(project);
+          setLinkedProject({ id: data.project.id, name: data.project.name || 'Project' });
+          router.push(`/studio/editor/${encodeURIComponent(data.project.id)}`);
+        } else {
+          showToast('Could not create a project for editing. Please try again.');
         }
-      } catch {}
+      } catch {
+        showToast('Could not create a project for editing. Please try again.');
+      }
+    } finally {
+      createFlowBusyRef.current = false;
     }
-    if (!project) return;
-    if (!projectSaveStatus && masterRecordingData) {
-      // Hand the just-created project in explicitly — see the note on
-      // saveMasterToLinkedProject about the stale linkedProject closure.
-      const saved = await saveMasterToLinkedProject(project);
-      if (!saved) return;
-    }
-    // Persist the reviewed aspect ratio and visual preset onto the project so
-    // reopening it later restores the same composition starting point.
+  }, [recorder, sessionStatus, router, showToast, projectIdParam, linkedProject, resolveProjectRef, setLinkedProject]);
+
+  const openCompositionFromReview = useCallback(async () => {
+    if (createFlowBusyRef.current) return;
+    createFlowBusyRef.current = true;
     try {
-      await fetch(`/api/projects/${encodeURIComponent(project.id)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ metadata: { initialSettings: { aspectRatio: previewPreset.aspectRatio, premiumVisualPresetId: previewVisualPresetId } } }),
-      });
-    } catch {}
-    const params = new URLSearchParams({ handoff: 'instant-review', aspect: previewPreset.aspectRatio, visual: previewVisualPresetId });
-    router.push(`/studio/editor/${encodeURIComponent(project.id)}?${params.toString()}`);
+      // Existing device draft (Create dialog Record tab): append the take to
+      // THAT project instead of minting a second one for the same recording.
+      // Runs before the session branches so a guest draft — or a draft whose
+      // owner signed in mid-flow — always keeps its project identity.
+      if (linkedProject?.id.startsWith('local-')) {
+        try {
+          if (masterRecordingData) {
+            const existing = await getLocalProject(linkedProject.id);
+            if (existing) {
+              await saveLocalProject({
+                ...existing,
+                media: [
+                  ...(existing.media ?? []),
+                  {
+                    id: `local-media-${masterRecordingData.id || Date.now()}`,
+                    name: 'Studio recording',
+                    type: 'video',
+                    mimeType: masterRecordingData.mimeType,
+                    sizeBytes: masterRecordingData.blob.size,
+                    durationSeconds: masterRecordingData.duration ?? null,
+                    blob: masterRecordingData.blob,
+                  },
+                ],
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }
+          const localParams = new URLSearchParams({ handoff: 'instant-review', aspect: previewPreset.aspectRatio, visual: previewVisualPresetId });
+          router.push(`/studio/editor/${encodeURIComponent(linkedProject.id)}?${localParams.toString()}`);
+          return;
+        } catch {
+          showToast('Could not open the editor — storage is unavailable in this browser.');
+          return;
+        }
+      }
+
+      // Guest handoff (Journey D): no account, no cloud project. Persist the
+      // take as a device-local project (IndexedDB) and open the guest editor —
+      // the same project system guests use everywhere else. The editor's guest
+      // bootstrap places the recording on the timeline automatically.
+      if (sessionStatus !== 'authenticated' && masterRecordingData) {
+        try {
+          const localId = `local-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`}`;
+          await saveLocalProject({
+            id: localId,
+            name: `Studio recording ${new Date().toLocaleString()}`,
+            timeline: createDefaultTimeline(),
+            media: [{
+              id: `local-media-${masterRecordingData.id || Date.now()}`,
+              name: 'Studio recording',
+              type: 'video',
+              mimeType: masterRecordingData.mimeType,
+              sizeBytes: masterRecordingData.blob.size,
+              durationSeconds: masterRecordingData.duration ?? null,
+              blob: masterRecordingData.blob,
+            }],
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          });
+          const params = new URLSearchParams({ handoff: 'instant-review', aspect: previewPreset.aspectRatio, visual: previewVisualPresetId });
+          router.push(`/studio/editor/${encodeURIComponent(localId)}?${params.toString()}`);
+        } catch {
+          showToast('Could not open the editor — storage is unavailable in this browser.');
+        }
+        return;
+      }
+
+      let project = linkedProject;
+      if (!project) {
+        // Create a project on demand so review can hand off to the editor even
+        // when recording was not started from an existing project.
+        try {
+          const res = await fetch('/api/projects', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: `Studio recording ${new Date().toLocaleString()}`, kind: 'recording', metadata: { initialSettings: { aspectRatio: previewPreset.aspectRatio, premiumVisualPresetId: previewVisualPresetId } } }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.project?.id) {
+            project = { id: data.project.id, name: data.project.name || 'Project' };
+            setLinkedProject(project);
+          }
+        } catch {}
+      }
+      if (!project) return;
+      if (!projectSaveStatus && masterRecordingData) {
+        // Hand the just-created project in explicitly — see the note on
+        // saveMasterToLinkedProject about the stale linkedProject closure.
+        const saved = await saveMasterToLinkedProject(project);
+        if (!saved) return;
+      }
+      // Persist the reviewed aspect ratio and visual preset onto the project so
+      // reopening it later restores the same composition starting point.
+      try {
+        await fetch(`/api/projects/${encodeURIComponent(project.id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ metadata: { initialSettings: { aspectRatio: previewPreset.aspectRatio, premiumVisualPresetId: previewVisualPresetId } } }),
+        });
+      } catch {}
+      const params = new URLSearchParams({ handoff: 'instant-review', aspect: previewPreset.aspectRatio, visual: previewVisualPresetId });
+      router.push(`/studio/editor/${encodeURIComponent(project.id)}?${params.toString()}`);
+    } finally {
+      createFlowBusyRef.current = false;
+    }
   }, [sessionStatus, linkedProject, projectSaveStatus, masterRecordingData, saveMasterToLinkedProject, router, previewPreset.aspectRatio, previewVisualPresetId, setLinkedProject, showToast]);
 
   // Header Edit switch: a take in hand goes through the same review handoff
@@ -2107,13 +2197,22 @@ function StudioWorkspace() {
           <div className="shrink-0 border-b border-border bg-surface-1/95 px-4 py-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 text-xs text-text-secondary">
               <span className="text-text-muted">Project:</span>{' '}
-              <a href={`/projects/${linkedProject.id}`} className="font-medium text-text-primary hover:text-accent transition-colors">{linkedProject.name}</a>
+              {linkedProject.id.startsWith('local-') ? (
+                // Device drafts have no cloud detail page — the name is text,
+                // not a dead link. "Open in Editor" below is the way in.
+                <span className="font-medium text-text-primary">{linkedProject.name}</span>
+              ) : (
+                <a href={`/projects/${linkedProject.id}`} className="font-medium text-text-primary hover:text-accent transition-colors">{linkedProject.name}</a>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1">
+{!linkedProject.id.startsWith('local-') && (
 <a href={`/projects/${linkedProject.id}`} className="rounded-button border border-border bg-surface-2 px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary transition-colors">Open project</a>
+)}
 <a href={`/studio/editor/${linkedProject.id}`} className="rounded-button border border-border bg-accent text-white px-3 py-1.5 text-xs font-medium hover:bg-accent-hover transition-colors">Open in Editor</a>
 </div>
+              {!linkedProject.id.startsWith('local-') && (
               <button
                 type="button"
                 onClick={() => void saveMasterToLinkedProject()}
@@ -2122,6 +2221,7 @@ function StudioWorkspace() {
               >
                 {savingToProject ? 'Saving…' : 'Save recording to project'}
               </button>
+              )}
             </div>
           </div>
         )}
@@ -2452,7 +2552,10 @@ function StudioWorkspace() {
                             {session?.user ? 'Save to project…' : 'Sign in to save to a project'}
                           </button>
                         )}
-                        {linkedProject && !projectSaveStatus && (
+                        {/* Cloud save only: a device draft (Create dialog
+                            Record tab) receives the take in the review
+                            handoff below, never through the uploads API. */}
+                        {linkedProject && !linkedProject.id.startsWith('local-') && !projectSaveStatus && (
                           <button
                             type="button"
                             onClick={() => void saveMasterToLinkedProject()}

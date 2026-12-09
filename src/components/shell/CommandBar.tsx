@@ -30,7 +30,7 @@ function navToCommand(item: ShellNavItem): CommandItem {
 export function CommandBar() {
   const router = useRouter();
   const pathname = usePathname();
-  const { commandBarOpen, closeCommandBar, toggleCommandBar } = useShell();
+  const { commandBarOpen, closeCommandBar, toggleCommandBar, openCreateDialog } = useShell();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -116,6 +116,14 @@ export function CommandBar() {
     const navItems = SHELL_NAV_ITEMS.map(navToCommand);
     const actionItems: CommandItem[] = [
       {
+        id: 'action-create',
+        label: 'Create project',
+        description: 'Record a new video or import media to edit',
+        group: 'Actions',
+        keywords: ['create', 'new', 'plus', 'record', 'edit', 'import', 'video'],
+        onSelect: openCreateDialog,
+      },
+      {
         id: 'action-new-recording',
         label: 'Record new video',
         description: 'Open the recording workspace',
@@ -146,7 +154,7 @@ export function CommandBar() {
       const hay = [item.label, item.description, ...(item.keywords ?? [])].join(' ').toLowerCase();
       return hay.includes(q);
     });
-  }, [query]);
+  }, [query, openCreateDialog]);
 
   const groups = useMemo(() => {
     const order: Array<CommandItem['group']> = ['Navigate', 'Actions'];

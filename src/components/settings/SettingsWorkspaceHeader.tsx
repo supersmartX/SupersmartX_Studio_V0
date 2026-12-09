@@ -14,7 +14,7 @@ export function SettingsWorkspaceHeader() {
     setWorkspaceHeader({
       title: 'Settings',
       subtitle: 'Profile, preferences, plan and billing',
-      breadcrumbs: [{ label: 'Home', href: '/home' }, { label: 'Settings' }],
+      breadcrumbs: [{ label: 'Projects', href: '/projects' }, { label: 'Settings' }],
     });
     setAuthCallbackUrl('/settings');
   }, [setWorkspaceHeader, setAuthCallbackUrl]);

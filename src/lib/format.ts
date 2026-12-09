@@ -1,5 +1,5 @@
 /**
- * Small pure display formatters shared by /home and /settings. Kept free of
+ * Small pure display formatters shared by /projects and /settings. Kept free of
  * React and DOM dependencies so they can be unit-tested directly.
  */
 

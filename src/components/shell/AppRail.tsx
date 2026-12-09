@@ -18,6 +18,7 @@ import {
   HelpIcon,
   HomeIcon,
   LibraryIcon,
+  PlusIcon,
   ProjectsIcon,
   SettingsIcon,
 } from '@/components/icons';
@@ -231,7 +232,7 @@ function RailItem({
 }
 
 export function AppRail() {
-  const { mobileNavOpen, setMobileNavOpen } = useShell();
+  const { mobileNavOpen, setMobileNavOpen, openCreateDialog } = useShell();
   const [expanded, setExpanded] = useState(false);
   const mobileDrawerRef = useRef<HTMLElement | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -314,13 +315,34 @@ export function AppRail() {
 
   const railContent = (isMobile: boolean) => {
     const showLabels = isMobile || expanded;
+    // The one global Create action on desktop: opens the shared Record / Edit
+    // dialog. Sits above the destinations because it is not a destination —
+    // it starts work.
+    const createButton = (
+      <button
+        type="button"
+        onClick={() => {
+          if (isMobile) closeMobile();
+          openCreateDialog();
+        }}
+        data-testid="rail-create-button"
+        className={[
+          'flex items-center justify-center gap-2 rounded-xl bg-accent text-white font-semibold shadow-sm shadow-accent/30 transition-colors hover:bg-accent-hover',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
+          showLabels ? 'w-full px-3 py-2.5 text-sm' : 'w-10 h-10',
+        ].join(' ')}
+      >
+        <PlusIcon className="w-5 h-5" />
+        {showLabels && <span>Create</span>}
+      </button>
+    );
     return (
       <div className="flex flex-col h-full">
         <div className={[
           'flex items-center h-14 shrink-0 border-b border-border-faint',
           showLabels ? 'px-4 gap-2.5' : 'justify-center',
         ].join(' ')}>
-          <Link href="/home" onClick={isMobile ? closeMobile : undefined} className="flex items-center gap-2.5 min-w-0" aria-label="SupersmartX home">
+          <Link href="/projects" onClick={isMobile ? closeMobile : undefined} className="flex items-center gap-2.5 min-w-0" aria-label="SupersmartX home">
             <span className="flex items-center justify-center w-8 h-8 rounded-lg bg-accent/[0.12] shrink-0 overflow-hidden">
               <img src="/brand/studio/supersmartx_studio_symbol_transparent.svg" alt="" width={20} height={20} className="w-5 h-5 object-contain" />
             </span>
@@ -339,6 +361,13 @@ export function AppRail() {
               <CloseIcon className="w-4 h-4" />
             </button>
           )}
+        </div>
+
+        {/* The one global Create action on desktop: opens the shared
+            Record / Edit dialog. Sits above the destinations because it is
+            not a destination — it starts work. */}
+        <div className={showLabels ? 'px-2 pt-3' : 'flex justify-center pt-3'}>
+          {showLabels ? createButton : <Tooltip content="Create" side="right">{createButton}</Tooltip>}
         </div>
 
         <div className="flex-1 py-3 overflow-y-auto">

@@ -36,7 +36,17 @@ vi.mock('@/lib/local-projects-store', () => ({
   deleteLocalProject: localStore.deleteLocalProject,
 }));
 
+import { ShellProvider } from '@/components/shell/ShellContext';
 import ProjectsPage from '@/app/projects/page';
+
+/** The page reads the shared shell context (the global Create action). */
+function renderPage() {
+  return render(
+    <ShellProvider>
+      <ProjectsPage />
+    </ShellProvider>,
+  );
+}
 
 const DEVICE_PROJECT = {
   id: 'device-1',
@@ -74,21 +84,24 @@ afterEach(() => {
 
 describe('Projects page interactions', () => {
   it('loads device projects once and searches account and device projects', async () => {
-    render(<ProjectsPage />);
+    renderPage();
 
     expect(await screen.findByText('Device rundown')).toBeInTheDocument();
-    expect(screen.getByText('Launch video')).toBeInTheDocument();
+    // Scoped to the list: the Continue card legitimately repeats the most
+    // recent project's name and is not part of the searchable list.
+    const accountSection = await screen.findByTestId('account-projects');
+    expect(within(accountSection).getByText('Launch video')).toBeInTheDocument();
     expect(localStore.listLocalProjects).toHaveBeenCalledTimes(1);
 
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'rundown' } });
 
     expect(screen.getByText('Device rundown')).toBeInTheDocument();
-    expect(screen.queryByText('Launch video')).not.toBeInTheDocument();
+    expect(within(accountSection).queryByText('Launch video')).not.toBeInTheDocument();
   });
 
   it('surfaces local-project read errors with a retry action', async () => {
     localStore.listLocalProjects.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
-    render(<ProjectsPage />);
+    renderPage();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('IndexedDB unavailable');
     fireEvent.click(screen.getByRole('button', { name: 'Retry device projects' }));
@@ -97,7 +110,7 @@ describe('Projects page interactions', () => {
   });
 
   it('uses the shared confirmation dialog before deleting an on-device project', async () => {
-    render(<ProjectsPage />);
+    renderPage();
 
     const deviceSection = await screen.findByTestId('device-projects');
     fireEvent.click(within(deviceSection).getByRole('button', { name: 'Delete' }));
@@ -109,10 +122,11 @@ describe('Projects page interactions', () => {
   });
 
   it('uses an inline rename form with required-name validation', async () => {
-    render(<ProjectsPage />);
+    renderPage();
 
-    expect(await screen.findByText('Launch video')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    const accountSection = await screen.findByTestId('account-projects');
+    expect(within(accountSection).getByText('Launch video')).toBeInTheDocument();
+    fireEvent.click(within(accountSection).getByRole('button', { name: 'Rename' }));
     expect(await screen.findByRole('dialog', { name: 'Rename project' })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Project name' }), { target: { value: '   ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save name' }));

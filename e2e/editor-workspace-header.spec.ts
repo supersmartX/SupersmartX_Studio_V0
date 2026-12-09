@@ -1,14 +1,43 @@
 import { test, expect } from '@playwright/test';
-import { presetCookieConsent, presetTheme } from './helpers';
+import type { Page } from '@playwright/test';
+import { dismissWelcomeModal, presetCookieConsent, presetTheme } from './helpers';
 
 /**
  * One product goal, one workspace header, one appearance setting.
  *
  * These journeys are guest-only on purpose: they run without a database and
- * cover the path most first-time creators take — start blank, land in the
- * editor, rename the project where its name is shown, switch appearance from
- * the editor toolbar, and reopen the same device project from Create.
+ * cover the path most first-time creators take — start blank through the
+ * global + Create dialog, land in the editor, rename the project where its
+ * name is shown, switch appearance from the editor toolbar, and reopen the
+ * same device project from the Projects workspace.
  */
+
+/** Projects are home → + Create → Record tab → the record workspace's draft. */
+async function startBlankViaCreateDialog(page: Page) {
+  await page.goto('/projects');
+  // Below md the rail is replaced by the tab bar, whose centre action is the
+  // same dialog; above md the rail carries the + Create button.
+  const createTrigger = page.getByTestId('rail-create-button');
+  if (await createTrigger.isVisible().catch(() => false)) {
+    await createTrigger.click();
+  } else {
+    await page.getByTestId('shell-tab-create').click();
+  }
+  const create = page.getByRole('dialog', { name: 'Create' });
+  await expect(create).toBeVisible();
+  // Blank name → "Untitled project"; the draft is created server-free as a
+  // device project and the record workspace opens directly on it.
+  await create.getByTestId('create-start-recording').click();
+  await page.waitForURL(/\/studio\/record\?project=local-/);
+}
+
+/** The record header's Edit switch opens the editor on the linked draft. */
+async function openEditorFromRecordHeader(page: Page) {
+  await dismissWelcomeModal(page);
+  await page.getByTestId('segmented-option-edit').click();
+  await page.waitForURL(/\/studio\/editor\/local-/);
+}
+
 test.describe('creator workspace shell', () => {
   test.beforeEach(async ({ context }) => {
     await presetCookieConsent(context);
@@ -16,12 +45,8 @@ test.describe('creator workspace shell', () => {
   });
 
   test('guest start-blank opens the editor with one header, live title and device save state', async ({ page }) => {
-    await page.goto('/create');
-
-    await expect(page.getByTestId('jump-to-recent-projects')).toHaveCount(0);
-
-    await page.getByRole('button', { name: 'Open blank editor' }).click();
-    await page.waitForURL(/\/studio\/editor\/local-/);
+    await startBlankViaCreateDialog(page);
+    await openEditorFromRecordHeader(page);
 
     const topBar = page.getByTestId('shell-topbar');
     await expect(topBar).toBeVisible();
@@ -55,31 +80,32 @@ test.describe('creator workspace shell', () => {
     await expect(page.getByTestId('workspace-title-input')).toHaveValue('Launch walkthrough');
   });
 
-  test('a device project reopened from Create keeps its identity', async ({ page }) => {
-    await page.goto('/create');
-    await page.getByRole('button', { name: 'Open blank editor' }).click();
-    await page.waitForURL(/\/studio\/editor\/local-/);
+  test('a device project reopened from the Projects workspace keeps its identity', async ({ page }) => {
+    await startBlankViaCreateDialog(page);
+    await openEditorFromRecordHeader(page);
 
     const titleInput = page.getByTestId('workspace-title-input');
     await expect(titleInput).not.toHaveValue('');
     await titleInput.fill('Device replay');
     await expect(page.getByTestId('workspace-save-status')).toHaveText('Saved', { timeout: 10_000 });
 
-    await page.goto('/create');
-    const recent = page.getByTestId('recent-projects');
-    await expect(recent.getByText('Device replay')).toBeVisible();
-    await recent.getByText('Device replay').click();
+    // The Projects workspace lists on-device projects; reopening must land on
+    // the same editor with the stored name. Scoped to the device section: the
+    // Continue card legitimately repeats the same name.
+    await page.goto('/projects');
+    const deviceSection = page.getByTestId('device-projects');
+    await expect(deviceSection.getByText('Device replay')).toBeVisible();
+    await deviceSection.getByText('Device replay').click();
     await page.waitForURL(/\/studio\/editor\/local-/);
 
-    // The stored name — not "Untitled Project" — survives reopening.
+    // The stored name — not "Untitled project" — survives reopening.
     await expect(page.getByTestId('workspace-title-input')).toHaveValue('Device replay');
   });
 
   test('mobile editor keeps history, add-media and inspector actions reachable', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto('/create');
-    await page.getByRole('button', { name: 'Open blank editor' }).click();
-    await page.waitForURL(/\/studio\/editor\/local-/);
+    await startBlankViaCreateDialog(page);
+    await openEditorFromRecordHeader(page);
 
     await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Redo' })).toBeVisible();

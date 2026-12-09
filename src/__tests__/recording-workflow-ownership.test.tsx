@@ -594,13 +594,21 @@ describe('the studio page owns both transitions', () => {
     expect(shellFrame, 'the permanent shell frame must be rendered').toBeTruthy();
 
     const navSource = readSource('src/components/shell/nav.ts');
-    expect(navSource, 'Record (the studio) must be a navigation destination').toContain("href: '/studio'");
-    expect(navSource).toContain("href: '/projects'");
+    // "Projects are home": Projects and Library are destinations; creation is
+    // the global + Create action, not a nav item (Studio left the nav but its
+    // route stays alive for marketing and checkout returns).
+    expect(navSource, 'Projects must be a navigation destination').toContain("href: '/projects'");
     expect(navSource).toContain("href: '/library'");
+    expect(navSource, 'Home must not be a primary destination anymore').not.toContain("href: '/home'");
+
+    const createSource = readSource('src/components/dialogs/CreateModal.tsx');
+    expect(createSource, 'the Create dialog must open the record workspace').toContain('/studio/record');
+    expect(createSource, 'the Create dialog must open the shared editor').toContain('/studio/editor/');
 
     const railSource = readSource('src/components/shell/AppRail.tsx');
     expect(railSource, 'the rail renders the shared nav lists, not ad-hoc destinations').toContain('PRIMARY_NAV');
     expect(railSource).toContain('SECONDARY_NAV');
+    expect(railSource, 'the rail must expose the global Create action').toContain('openCreateDialog');
   });
 
   it('the compact navigation (command bar) exposes the same shared destinations', () => {

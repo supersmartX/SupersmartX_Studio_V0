@@ -78,6 +78,14 @@ type ShellContextValue = {
   /** Mobile nav drawer. */
   mobileNavOpen: boolean;
   setMobileNavOpen: (open: boolean) => void;
+  /**
+   * Global "+ Create" dialog (Record / Edit). One singleton opened from the
+   * rail, the phone tab bar, the Projects workspace and the command bar, so
+   * every entry point drives the same creation flow.
+   */
+  createDialogOpen: boolean;
+  openCreateDialog: () => void;
+  closeCreateDialog: () => void;
   /** Workspace header configuration for the current workspace */
   workspaceHeader: WorkspaceHeaderConfig | null;
   setWorkspaceHeader: (config: WorkspaceHeaderConfig | null) => void;
@@ -95,12 +103,16 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [workspaceTitle, setWorkspaceTitle] = useState<string | null>(null);
   const [workspaceSubtitle, setWorkspaceSubtitle] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [workspaceHeader, setWorkspaceHeader] = useState<WorkspaceHeaderConfig | null>(null);
-  const [authCallbackUrl, setAuthCallbackUrl] = useState<string>('/studio');
+  // "Projects are home": the sign-in CTA lands creators in their workspace.
+  const [authCallbackUrl, setAuthCallbackUrl] = useState<string>('/projects');
 
   const openCommandBar = useCallback(() => setCommandBarOpen(true), []);
   const closeCommandBar = useCallback(() => setCommandBarOpen(false), []);
   const toggleCommandBar = useCallback(() => setCommandBarOpen((v) => !v), []);
+  const openCreateDialog = useCallback(() => setCreateDialogOpen(true), []);
+  const closeCreateDialog = useCallback(() => setCreateDialogOpen(false), []);
 
   const value = useMemo<ShellContextValue>(
     () => ({
@@ -118,6 +130,9 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       setWorkspaceSubtitle,
       mobileNavOpen,
       setMobileNavOpen,
+      createDialogOpen,
+      openCreateDialog,
+      closeCreateDialog,
       workspaceHeader,
       setWorkspaceHeader,
       authCallbackUrl,
@@ -133,6 +148,9 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       workspaceTitle,
       workspaceSubtitle,
       mobileNavOpen,
+      createDialogOpen,
+      openCreateDialog,
+      closeCreateDialog,
       workspaceHeader,
       authCallbackUrl,
     ],

@@ -474,9 +474,10 @@ test.describe('Smoke Test - Studio UI States', () => {
   });
 
   test('the shell rail carries primary navigation from md up', async ({ page }) => {
-    // The app shell's rail (md+) is the single primary navigation: Home,
-    // Record, Create, Projects, Library, Exports. The old studio-local rail +
-    // compact menu pair is gone — one navigation system for every module.
+    // The app shell's rail (md+) is the single primary navigation:
+    // Projects, Library, Exports, Settings. Creation is the + Create action
+    // (a button, not a destination) and Home/Studio are no longer nav items —
+    // /studio stays alive for marketing CTAs and checkout returns only.
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/studio');
     await page.waitForLoadState('networkidle');
@@ -484,9 +485,11 @@ test.describe('Smoke Test - Studio UI States', () => {
 
     const rail = page.getByRole('navigation', { name: 'Primary' });
     await expect(rail).toBeVisible();
-    for (const label of ['Record', 'Create', 'Projects', 'Library']) {
+    for (const label of ['Projects', 'Library', 'Exports']) {
       await expect(rail.getByRole('link', { name: label })).toBeVisible();
     }
+    // Create starts work instead of navigating, so it is a button.
+    await expect(rail.getByTestId('rail-create-button')).toBeVisible();
   });
 
   test('below md the rail collapses into a drawer with the same destinations', async ({ page }) => {

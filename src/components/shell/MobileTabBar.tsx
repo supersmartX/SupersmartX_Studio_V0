@@ -1,19 +1,23 @@
 'use client';
 
+import { Fragment } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { GridIcon } from '@/components/icons';
+import { GridIcon, PlusIcon } from '@/components/icons';
 import { NavIcon } from './AppRail';
 import { isNavActive, SHELL_NAV_ITEMS, type ShellNavItem } from './nav';
 import { useShell } from './ShellContext';
 
 /**
- * The four destinations a phone user reaches constantly. Everything else
+ * The destinations a phone user reaches constantly. Everything else
  * (Exports, Billing, Settings, Help, account) lives behind `More`, which
  * opens the same drawer the top-bar trigger opens — one navigation tree,
  * two entry points, so the drawer never becomes a second source of truth.
+ *
+ * Create sits in the middle as a raised action, not a destination: it opens
+ * the shared Record / Edit dialog instead of navigating.
  */
-const TAB_IDS = ['home', 'studio', 'projects', 'library'] as const;
+const TAB_IDS = ['projects', 'library'] as const;
 
 const TAB_ITEMS = TAB_IDS
   .map((id) => SHELL_NAV_ITEMS.find((item) => item.id === id))
@@ -42,7 +46,7 @@ const itemClass = [
  */
 export function MobileTabBar() {
   const pathname = usePathname();
-  const { mobileNavOpen, setMobileNavOpen } = useShell();
+  const { mobileNavOpen, setMobileNavOpen, openCreateDialog } = useShell();
   const moreActive = MORE_ROUTES.some((href) => pathname === href || pathname.startsWith(href + '/'));
 
   return (
@@ -55,21 +59,42 @@ export function MobileTabBar() {
         {TAB_ITEMS.map((item) => {
           const active = isNavActive(pathname, item);
           return (
-            <li key={item.id} className="flex flex-1">
-              <Link
-                href={item.href}
-                aria-current={active ? 'page' : undefined}
-                data-testid={`shell-tab-${item.id}`}
-                onClick={() => setMobileNavOpen(false)}
-                className={`${itemClass} ${active ? 'text-accent' : 'text-text-muted hover:text-text-primary'}`}
-              >
-                {active && (
-                  <span aria-hidden="true" className="absolute inset-x-0 top-0 mx-auto h-0.5 w-8 rounded-full bg-accent" />
-                )}
-                <NavIcon icon={item.icon} className="h-5 w-5" />
-                <span>{item.label}</span>
-              </Link>
-            </li>
+            <Fragment key={item.id}>
+              <li className="flex flex-1">
+                <Link
+                  href={item.href}
+                  aria-current={active ? 'page' : undefined}
+                  data-testid={`shell-tab-${item.id}`}
+                  onClick={() => setMobileNavOpen(false)}
+                  className={`${itemClass} ${active ? 'text-accent' : 'text-text-muted hover:text-text-primary'}`}
+                >
+                  {active && (
+                    <span aria-hidden="true" className="absolute inset-x-0 top-0 mx-auto h-0.5 w-8 rounded-full bg-accent" />
+                  )}
+                  <NavIcon icon={item.icon} className="h-5 w-5" />
+                  <span>{item.label}</span>
+                </Link>
+              </li>
+              {item.id === 'projects' && (
+                <li className="flex flex-1">
+                  <button
+                    type="button"
+                    onClick={openCreateDialog}
+                    data-testid="shell-tab-create"
+                    aria-label="Create"
+                    className={`${itemClass} text-accent hover:text-accent-hover`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-white shadow-sm shadow-accent/30"
+                    >
+                      <PlusIcon className="h-4 w-4" />
+                    </span>
+                    <span>Create</span>
+                  </button>
+                </li>
+              )}
+            </Fragment>
           );
         })}
         <li className="flex flex-1">

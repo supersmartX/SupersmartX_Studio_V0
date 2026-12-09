@@ -14,7 +14,7 @@ export function LibraryWorkspaceHeader() {
     setWorkspaceHeader({
       title: 'Library',
       subtitle: 'Recordings, exports and reusable media assets',
-      breadcrumbs: [{ label: 'Home', href: '/home' }, { label: 'Library' }],
+      breadcrumbs: [{ label: 'Projects', href: '/projects' }, { label: 'Library' }],
     });
     setAuthCallbackUrl('/library');
   }, [setWorkspaceHeader, setAuthCallbackUrl]);

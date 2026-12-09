@@ -17,26 +17,10 @@ export type ShellNavItem = {
 };
 
 export const SHELL_NAV_ITEMS: ShellNavItem[] = [
-  {
-    id: 'home',
-    label: 'Home',
-    href: '/home',
-    icon: 'home',
-    match: 'exact',
-    section: 'primary',
-    status: 'live',
-  },
-  {
-    // One creation destination: the Studio landing (/studio) with the record
-    // workspace at /studio/record and the editor at /studio/editor/*.
-    id: 'studio',
-    label: 'Studio',
-    href: '/studio',
-    icon: 'studio',
-    match: 'prefix',
-    section: 'primary',
-    status: 'live',
-  },
+  // "Projects are home": the workspace is the primary landing, and creation
+  // is the global + Create action (rail, phone tab bar, command bar) rather
+  // than a destination. The /studio route stays alive for marketing CTAs and
+  // checkout returns — it is simply no longer a nav item.
   {
     id: 'projects',
     label: 'Projects',

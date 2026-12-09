@@ -14,7 +14,7 @@ export function ExportsWorkspaceHeader() {
     setWorkspaceHeader({
       title: 'Exports',
       subtitle: 'Rendered videos and delivery status',
-      breadcrumbs: [{ label: 'Home', href: '/home' }, { label: 'Exports' }],
+      breadcrumbs: [{ label: 'Projects', href: '/projects' }, { label: 'Exports' }],
     });
     setAuthCallbackUrl('/exports');
   }, [setWorkspaceHeader, setAuthCallbackUrl]);

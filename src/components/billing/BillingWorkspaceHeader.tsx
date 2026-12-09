@@ -14,7 +14,7 @@ export function BillingWorkspaceHeader() {
     setWorkspaceHeader({
       title: 'Billing',
       subtitle: 'Payments and Creator access',
-      breadcrumbs: [{ label: 'Home', href: '/home' }, { label: 'Settings', href: '/settings' }, { label: 'Billing' }],
+      breadcrumbs: [{ label: 'Projects', href: '/projects' }, { label: 'Settings', href: '/settings' }, { label: 'Billing' }],
     });
     setAuthCallbackUrl('/billing');
   }, [setWorkspaceHeader, setAuthCallbackUrl]);
