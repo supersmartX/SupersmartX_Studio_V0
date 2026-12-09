@@ -1209,18 +1209,6 @@ export default function LandingPage() {
         </section>
 
         <footer className="lsx-footer">
-          <div className="lsx-footer-info">
-            <p className="lsx-footer-info-title">SupersmartX Studio</p>
-            <p className="lsx-footer-info-line">
-              Operated by SupersmartX, India &middot;{' '}
-              <a
-                href="mailto:support@supersmartx.com"
-                className="lsx-footer-info-link"
-              >
-                support@supersmartx.com
-              </a>
-            </p>
-          </div>
           <section aria-label="Featured on" className="space-y-6 pt-4 border-t border-border-subtle">
             <p className="text-[12px] font-medium uppercase tracking-[0.1em] text-text-muted text-center">Featured on</p>
             <div className="flex flex-wrap justify-center items-center gap-4">
@@ -1255,6 +1243,18 @@ export default function LandingPage() {
               </a>
             </div>
           </section>
+          <div className="lsx-footer-info">
+            <p className="lsx-footer-info-title">SupersmartX Studio</p>
+            <p className="lsx-footer-info-line">
+              Operated by SupersmartX, India &middot;{' '}
+              <a
+                href="mailto:support@supersmartx.com"
+                className="lsx-footer-info-link"
+              >
+                support@supersmartx.com
+              </a>
+            </p>
+          </div>
           <div className="lsx-footer-bottom">
             <span>
               &copy; {new Date().getFullYear()} SupersmartX. All rights
