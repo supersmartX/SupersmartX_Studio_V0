@@ -26,9 +26,9 @@ function inspectorProps(
 ): InspectorTabsProps {
   const noop = () => {};
   return {
-    tab: 'audio',
+    tab: 'media',
     onTabChange: vi.fn(),
-    focus: 'audio',
+    focus: 'media',
     timeline: createDefaultTimeline(),
     selectedClip: null,
     media: [audioAsset],
@@ -42,27 +42,11 @@ function inspectorProps(
     onDuplicateClip: noop,
     onApplyLayout: noop,
     onSetAspectRatio: noop,
-    onSetBackground: noop,
-    onSetBackgroundMedia: noop,
-    onSetBackgroundFit: noop,
-    onSetPremiumVisual: noop,
     onSetPadding: noop,
     onSetTransform: noop,
     onResetTransform: noop,
     onAddAsset,
     onUploadFile: noop,
-    selectedCaptionId: null,
-    onSelectCaption: noop,
-    onAddCaption: noop,
-    onUpdateCaption: noop,
-    onDeleteCaption: noop,
-    onApplyCaptionStyle: noop,
-    selectedOverlayId: null,
-    onSelectOverlay: noop,
-    onAddOverlay: noop,
-    onUpdateOverlay: noop,
-    onDeleteOverlay: noop,
-    onImportSrt: noop,
     ...overrides,
   };
 }
@@ -71,12 +55,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('InspectorTabs audio workflow', () => {
+describe('InspectorTabs media workflow', () => {
   it('lists project audio and inserts it on the audio track', () => {
     const onAddAsset = vi.fn();
     render(<InspectorTabs {...inspectorProps(onAddAsset)} />);
 
-    expect(screen.getByRole('tab', { name: 'audio' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'media' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('voiceover.webm')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add audio' }));
 
@@ -87,20 +71,28 @@ describe('InspectorTabs audio workflow', () => {
     const onTabChange = vi.fn();
     render(<InspectorTabs {...inspectorProps(vi.fn(), { onTabChange })} />);
 
-    const audioTab = screen.getByRole('tab', { name: 'audio' });
-    fireEvent.keyDown(audioTab, { key: 'ArrowRight' });
+    const mediaTab = screen.getByRole('tab', { name: 'media' });
+    fireEvent.keyDown(mediaTab, { key: 'ArrowRight' });
 
-    // Tab order: media, captions, text, templates, background, audio, stickers, clip
-    expect(onTabChange).toHaveBeenCalledWith('stickers');
-    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'stickers' }));
+    // Tab order: media, clip
+    expect(onTabChange).toHaveBeenCalledWith('clip');
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'clip' }));
   });
 });
 
 describe('InspectorTabs tool availability', () => {
-  it('exposes Templates as a design-preset panel and keeps Motion retired', () => {
+  it('exposes only the approved Media and Clip panels', () => {
     render(<InspectorTabs {...inspectorProps(vi.fn())} />);
 
-    expect(screen.getByRole('tab', { name: 'templates' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'media' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'clip' })).toBeInTheDocument();
+    // Retired areas must not reappear as inspector sections.
+    expect(screen.queryByRole('tab', { name: 'templates' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'captions' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'text' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'stickers' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'background' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'audio' })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'motion' })).not.toBeInTheDocument();
   });
 

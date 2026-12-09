@@ -11,19 +11,15 @@ export interface CanvasAddMenuProps {
   uploading: boolean;
   onClose: () => void;
   onAssign: (asset: MediaAssetWithUrl) => void;
-  onAddLayer: (asset: MediaAssetWithUrl) => void;
-  onAddText: () => void;
-  onAddCaption: () => void;
-  onAddSticker: (sticker: string) => void;
   onUploadFile: (file: File) => void;
 }
 
 /**
- * Creation dialog opened from an empty frame or Add media: assign media,
- * add a floating layer, text, caption or upload.
+ * Creation dialog opened from an empty frame or Add media: assign project
+ * media to the frame or upload a new file.
  * Closes on any action, outside click or Escape.
  */
-export function CanvasAddMenu({ point, width, height, media, uploading, onClose, onAssign, onAddLayer, onAddText, onAddCaption, onAddSticker, onUploadFile }: CanvasAddMenuProps) {
+export function CanvasAddMenu({ point, width, height, media, uploading, onClose, onAssign, onUploadFile }: CanvasAddMenuProps) {
   const visual = media.filter(isVisualMedia);
   const audio = media.filter((m) => m.type === 'audio');
   const left = Math.max(8, Math.min(width - 270, point.x * width));
@@ -43,8 +39,6 @@ export function CanvasAddMenu({ point, width, height, media, uploading, onClose,
       </div>
       <div className="p-2 space-y-2 max-h-[260px] overflow-auto">
         <div className="flex flex-wrap gap-1">
-          <button type="button" onClick={onAddText} className="px-2 py-1 rounded border border-border-default bg-elevated text-[11px]">Text</button>
-          <button type="button" onClick={onAddCaption} className="px-2 py-1 rounded border border-border-default bg-elevated text-[11px]">Caption</button>
           <MediaUploadInput
             accept="video/*,image/*,audio/*"
             uploading={uploading}
@@ -52,22 +46,6 @@ export function CanvasAddMenu({ point, width, height, media, uploading, onClose,
             ariaLabel="Upload media files"
             className="rounded border border-border-default bg-elevated px-2 py-1 text-[11px]"
           />
-        </div>
-        <div>
-          <div className="text-[11px] uppercase tracking-wide text-text-muted mb-1">Stickers</div>
-          <div className="flex flex-wrap gap-1">
-            {['✨', '🔥', '❤️', '👍', '🎙️', '💬'].map((sticker) => (
-              <button
-                key={sticker}
-                type="button"
-                onClick={() => onAddSticker(sticker)}
-                className="touch-target flex h-8 w-8 items-center justify-center rounded border border-border-default bg-elevated text-base transition hover:border-accent/50 hover:bg-accent/10"
-                aria-label={`Add ${sticker} sticker`}
-              >
-                {sticker}
-              </button>
-            ))}
-          </div>
         </div>
         {visual.length > 0 && (
           <div>
@@ -77,9 +55,6 @@ export function CanvasAddMenu({ point, width, height, media, uploading, onClose,
                 <div key={asset.id} className="flex items-center gap-1">
                   <button onClick={() => onAssign(asset)} className="flex-1 text-left truncate rounded border border-border-default bg-elevated px-2 py-1 text-[11px] hover:border-accent/50" title={`Use ${asset.name} in a frame`}>
                     {asset.name}
-                  </button>
-                  <button onClick={() => onAddLayer(asset)} className="px-1.5 py-1 rounded border border-border-default bg-elevated text-[11px] text-text-muted hover:text-text-primary" title={`Add ${asset.name} as a floating layer`}>
-                    Floating layer
                   </button>
                 </div>
               ))}

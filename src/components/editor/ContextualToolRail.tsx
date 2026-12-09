@@ -1,16 +1,14 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import {
-  AudioIcon,
-  FileTextIcon,
-  FilmIcon,
-  FontSizeIcon,
-  GridIcon,
-  SparkleIcon,
-} from '@/components/icons';
+import { FilmIcon } from '@/components/icons';
 
-export type EditorTool = 'media' | 'captions' | 'text' | 'templates' | 'background' | 'audio' | 'stickers';
+/**
+ * Editor tools that own an inspector panel. The approved editor scope keeps
+ * Media as the only tool-owned panel; the Clip panel is a canvas-selection
+ * context and is opened by selecting a clip, not by a rail tool.
+ */
+export type EditorTool = 'media';
 
 interface ContextualToolRailProps {
   /** Null when the inspector shows a canvas-selection context (e.g. clip
@@ -24,22 +22,6 @@ interface ContextualToolRailProps {
 
 const TOOLS: Array<{ id: EditorTool; label: string; icon: ReactNode }> = [
   { id: 'media', label: 'Media', icon: <FilmIcon className="h-4 w-4" /> },
-  { id: 'captions', label: 'Captions', icon: <FileTextIcon className="h-4 w-4" /> },
-  { id: 'text', label: 'Text', icon: <FontSizeIcon className="h-4 w-4" /> },
-  { id: 'templates', label: 'Templates', icon: <GridIcon className="h-4 w-4" /> },
-  // Background renders a colour-chip glyph — the tool IS a colour surface.
-  {
-    id: 'background',
-    label: 'Background',
-    icon: (
-      <span
-        aria-hidden="true"
-        className="block h-3.5 w-3.5 rounded-[4px] border-2 border-current bg-gradient-to-br from-current to-transparent opacity-80"
-      />
-    ),
-  },
-  { id: 'audio', label: 'Audio', icon: <AudioIcon className="h-4 w-4" /> },
-  { id: 'stickers', label: 'Stickers', icon: <SparkleIcon className="h-4 w-4" /> },
 ];
 
 /**

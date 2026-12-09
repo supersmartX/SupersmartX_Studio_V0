@@ -17,22 +17,7 @@ export type FloatingSelection =
       rotation: number;
       volume: number;
     }
-  | { kind: 'audio'; trackId: string; clipId: string; volume: number }
-  | {
-      kind: 'text';
-      overlayId: string;
-      fontSize: number;
-      fontWeight: 'normal' | 'bold';
-      color: string;
-      align: 'left' | 'center' | 'right';
-    }
-  | {
-      kind: 'caption';
-      captionId: string;
-      fontSize: number;
-      color: string;
-      align: 'left' | 'center' | 'right';
-    };
+  | { kind: 'audio'; trackId: string; clipId: string; volume: number };
 
 export interface SelectionFloatingToolbarProps {
   selection: FloatingSelection | null;
@@ -46,14 +31,6 @@ export interface SelectionFloatingToolbarProps {
   onDuplicate: () => void;
   /** Audio only: split at the playhead. */
   onSplit: () => void;
-  /** Text and caption: change font size by a delta. */
-  onFontDelta: (delta: number) => void;
-  /** Text and caption: cycle left → center → right. */
-  onAlignCycle: () => void;
-  /** Text only: toggle normal/bold. */
-  onBoldToggle: () => void;
-  /** Text and caption: set color. */
-  onColor: (color: string) => void;
   onDelete: () => void;
   /** Opens the advanced (on-demand) properties panel for this selection. */
   onMore: () => void;
@@ -63,12 +40,6 @@ const FIT_LABEL: Record<'cover' | 'contain' | 'blur', string> = {
   cover: 'Fill',
   contain: 'Fit',
   blur: 'Blur',
-};
-
-const ALIGN_GLYPH: Record<'left' | 'center' | 'right', string> = {
-  left: '⯇',
-  center: '≡',
-  right: '⯈',
 };
 
 function ToolButton({
@@ -113,10 +84,6 @@ export function SelectionFloatingToolbar({
   onVolume,
   onDuplicate,
   onSplit,
-  onFontDelta,
-  onAlignCycle,
-  onBoldToggle,
-  onColor,
   onDelete,
   onMore,
 }: SelectionFloatingToolbarProps) {
@@ -179,38 +146,6 @@ export function SelectionFloatingToolbar({
           <ToolButton label="Split at playhead" onClick={onSplit}>
             ✂
           </ToolButton>
-        </>
-      )}
-
-      {(selection.kind === 'text' || selection.kind === 'caption') && (
-        <>
-          <ToolButton label="Smaller text" onClick={() => onFontDelta(-4)}>
-            A−
-          </ToolButton>
-          <ToolButton label="Larger text" onClick={() => onFontDelta(4)}>
-            A+
-          </ToolButton>
-          {selection.kind === 'text' && (
-            <ToolButton
-              label={selection.fontWeight === 'bold' ? 'Bold: on' : 'Bold: off'}
-              onClick={onBoldToggle}
-              active={selection.fontWeight === 'bold'}
-            >
-              B
-            </ToolButton>
-          )}
-          <ToolButton label={`Align: ${selection.align} (click to change)`} onClick={onAlignCycle}>
-            {ALIGN_GLYPH[selection.align]}
-          </ToolButton>
-          <label className="ml-1 grid h-7 w-7 cursor-pointer place-items-center rounded-md" title="Color">
-            <input
-              type="color"
-              value={selection.color}
-              onChange={(e) => onColor(e.target.value)}
-              aria-label="Text color"
-              className="h-4 w-4 cursor-pointer rounded-sm border border-border-strong bg-transparent p-0"
-            />
-          </label>
         </>
       )}
 
