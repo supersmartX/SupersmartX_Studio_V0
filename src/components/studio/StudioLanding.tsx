@@ -423,6 +423,41 @@ export function StudioLanding() {
               )}
             </div>
           </section>
+
+          <section aria-label="Featured on" className="space-y-6 pt-4 border-t border-border-subtle">
+            <p className="text-[12px] font-medium uppercase tracking-[0.1em] text-text-muted">Featured on</p>
+            <div className="flex flex-wrap items-center gap-4">
+              <a
+                href="https://capylaunch.com/tools/studio"
+                target="_blank"
+                rel="noopener"
+                className="flex items-center gap-2"
+                aria-label="Featured on CapyLaunch — launching 11 Jan 2027"
+              >
+                <img
+                  src="https://capylaunch.com/badge.svg?site=c3babba1-9444-4cdb-8d8f-fe6991b418ff"
+                  alt="SupersmartX Studio - Featured on CapyLaunch"
+                  width="200"
+                  height="48"
+                />
+              </a>
+              <a
+                href="https://larklaunch.com/?ref=badge"
+                target="_blank"
+                rel="noopener"
+                className="flex items-center gap-2"
+                aria-label="Featured on LarkLaunch — launching 14 Dec 2026"
+                title="Featured on LarkLaunch"
+              >
+                <img
+                  src="https://larklaunch.com/badge/light.svg"
+                  alt="Featured on LarkLaunch"
+                  width="180"
+                  height="52"
+                />
+              </a>
+            </div>
+          </section>
         </div>
       </div>
     </AppShell>
