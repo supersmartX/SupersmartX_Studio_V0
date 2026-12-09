@@ -1212,9 +1212,6 @@ export default function LandingPage() {
           <div className="lsx-footer-info">
             <p className="lsx-footer-info-title">SupersmartX Studio</p>
             <p className="lsx-footer-info-line">
-              {`Browser-based teleprompter and video recording. Plans: Free (${formatZero(0)}), Creator (${format(currentPricing.creatorMonthly)} per month or ${format(currentPricing.creatorYearly)} per year).`}
-            </p>
-            <p className="lsx-footer-info-line">
               Operated by SupersmartX, India &middot;{' '}
               <a
                 href="mailto:support@supersmartx.com"
