@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { createDefaultTimeline } from '@/lib/project-compositions';
 import { VideoEditor } from '@/components/editor/VideoEditor';
 
 vi.mock('next-auth/react', () => ({

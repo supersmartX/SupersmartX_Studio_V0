@@ -9,7 +9,15 @@ const storage = vi.hoisted(() => ({
   saveLocalProject: vi.fn(),
 }));
 
+const mediaBackup = vi.hoisted(() => ({
+  getBackupSessions: vi.fn().mockResolvedValue([]),
+  reconcileProjectBackups: vi.fn().mockResolvedValue(undefined),
+  onBackupChange: vi.fn(() => () => {}),
+  getBackupProgress: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock('@/lib/local-projects-store', () => storage);
+vi.mock('@/lib/media-backup', () => mediaBackup);
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null }) }));
 vi.mock('@/hooks/useSettings', () => ({
   useSettings: () => ({ defaultExportQuality: 'medium', soundEffectsEnabled: false }),
