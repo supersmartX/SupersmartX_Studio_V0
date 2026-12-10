@@ -19,7 +19,7 @@ vi.mock('@/lib/r2', () => ({
 import { auth } from '@/auth';
 import { getSignedUploadUrl } from '@/lib/r2';
 import { POST } from '@/app/api/exports/presigned-put/route';
-import { resetDb, getDb } from '@/__tests__/helpers/db';
+import { resetDb, getDb } from '@/test/helpers/db';
 import { setMigrated, createUser, updateUserPlanById } from '@/lib/db';
 import { FREE_MAX_DURATION_SECONDS } from '@/lib/entitlements';
 import {
@@ -30,7 +30,7 @@ import {
   EXPORT_VIDEO_BITRATE,
   EXPORT_AUDIO_BITRATE,
 } from '@/lib/export/export-limits';
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';
 
 // Database-backed suite: runs only when DATABASE_URL points at a throwaway
 // PostgreSQL database; otherwise the cases are reported as skipped.

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { resetDb } from '@/__tests__/helpers/db';
+import { resetDb } from '@/test/helpers/db';
 import { setMigrated } from '@/lib/db/index';
 
 vi.mock('@/auth', () => ({ auth: vi.fn() }));
@@ -512,4 +512,4 @@ describeDb('R2 cleanup', () => {
     });
   });
 });
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';

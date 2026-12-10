@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { CountdownOverlay } from '@/components/studio/CountdownOverlay';
+import { CountdownOverlay } from '@/components/studio/recording/CountdownOverlay';
 
 /**
  * The countdown is a visual cue before capture, and its beats are part of the

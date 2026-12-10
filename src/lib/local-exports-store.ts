@@ -19,6 +19,11 @@ export interface LocalExport {
   id: string;
   /** The project this artifact came from, so Exports can link back to it. */
   projectId?: string | null;
+  /** Originating master recording, so recording-export variants stay grouped
+   *  with their source take (never a copy of it — the blob lives only here). */
+  masterRecordingId?: string | null;
+  /** One universal-export run: every variant of one Export click shares it. */
+  exportGroupId?: string | null;
   blob: Blob;
   platform: string;
   outputWidth: number;
@@ -49,7 +54,13 @@ export async function saveLocalExport(exp: Omit<LocalExport, 'expiresAt' | 'crea
       tx.onerror = () => { db.close(); reject(tx.error); };
     });
     notifyLocalExportsChanged();
-  } catch (e) { console.warn('saveLocalExport failed', e); }
+  } catch (e) {
+    // Propagate: callers that promise a saved Library export must be able to
+    // fail honestly instead of reporting completion for a write that never
+    // happened. (The Editor caller already wraps this in try/catch.)
+    console.warn('saveLocalExport failed', e);
+    throw e;
+  }
 }
 
 export async function getAllLocalExports(): Promise<LocalExport[]> {

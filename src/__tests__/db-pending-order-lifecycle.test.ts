@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import '@/__tests__/helpers/db'; // registers the per-test TRUNCATE isolation
+import '@/test/helpers/db'; // registers the per-test TRUNCATE isolation
 import { getPrisma } from '@/lib/db/prisma';
 import {
   PendingOrderConflictError,
@@ -389,4 +389,4 @@ describeDb('checkout_locks', () => {
     expect(await acquireCheckoutLock(two.id, 't2', 60_000)).toBe(true);
   });
 });
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';

@@ -129,15 +129,30 @@ export interface ExportJob {
   id: string;
   masterId: string;
   config: ExportConfig;
-  status: 'pending' | 'encoding' | 'uploading' | 'done' | 'error';
-  exportId?: string;
-  r2Key?: string;
+  status: 'pending' | 'encoding' | 'uploading' | 'done' | 'error' | 'cancelled';
+  /** Honest lifecycle stage; `completed` only after verification + save. */
+  stage?: ExportJobStage;
+  /** Universal-export run this job belongs to (all variants of one click). */
+  exportGroupId?: string;
   previewUrl?: string;
   resultBlob?: Blob;
-  error?: string;
+  exportId?: string;
+  r2Key?: string;
   serverJobId?: string;
-  progress?: number;
+  error?: string;
+  progress: number; // 0-100, capped at 99 until stage === 'completed'
 }
+
+export type ExportJobStage =
+  | 'preparing'
+  | 'rendering'
+  | 'encoding'
+  | 'finalizing'
+  | 'saving'
+  | 'verifying'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
 
 export interface TeleprompterSettings {
   fontFamily: string;

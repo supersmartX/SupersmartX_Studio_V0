@@ -38,7 +38,7 @@ vi.mock('@/lib/db', async (importOriginal) => {
 import { auth } from '@/auth';
 import { listUserRecordings, deleteRecording } from '@/lib/r2';
 import { DELETE as deleteAccount } from '@/app/api/user/delete/route';
-import { resetDb, getDb } from '@/__tests__/helpers/db';
+import { resetDb, getDb } from '@/test/helpers/db';
 import {
   setMigrated,
   createUser,
@@ -261,4 +261,4 @@ describeDb('session-version reconciliation', () => {
     expect(reconcileSessionVersion(null, 12)).toBe(12);
   });
 });
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';

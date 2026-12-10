@@ -3,10 +3,11 @@
 import { computeCodedSourceRect } from '@/lib/composition';
 import { drawWatermark } from './export-watermark';
 import { EXPORT_AUDIO_BITRATE, EXPORT_VIDEO_BITRATE } from './export-limits';
-import type { EncodeResult, ExportEngineOptions } from './export-types';
+import type { EncodeResult, ExportEngineOptions, RecordingSourceProbe } from './export-types';
 import { recordExportTelemetry } from './export-telemetry';
 import { getExportHardwareAcceleration } from './browser-support';
-import type { Conversion as ConversionInstance } from 'mediabunny';
+import type { Conversion as ConversionInstance, VideoSample } from 'mediabunny';
+import type { MasterRecording } from '@/types';
 
 // Maps a source-space crop rect to Mediabunny's CropRectangle. Values are
 // rounded to even integers: H.264 (4:2:0) requires even crop dimensions and
@@ -27,11 +28,53 @@ function mapExportError(error: unknown): Error {
   return error instanceof Error ? error : new Error(message);
 }
 
+/**
+ * Probes the master blob once: real coded video dimensions and whether a
+ * decodable audio track exists. The universal export runs this a single time
+ * per recording and shares the result across every variant encode; the
+ * single-format path calls it internally. The probe input is disposed before
+ * returning — encodes open their own inputs over the same blob.
+ */
+export async function probeRecordingSource(master: MasterRecording): Promise<RecordingSourceProbe> {
+  const { ALL_FORMATS, BlobSource, Input } = await import('mediabunny');
+  const input = new Input({ source: new BlobSource(master.blob), formats: ALL_FORMATS });
+  try {
+    const videoTrack = await input.getPrimaryVideoTrack().catch(() => null);
+    if (!videoTrack) throw new Error('No video track found in recording.');
+    let sourceWidth = 1920;
+    let sourceHeight = 1080;
+    try {
+      sourceWidth = (await videoTrack.getCodedWidth()) || 1920;
+      sourceHeight = (await videoTrack.getCodedHeight()) || 1080;
+    } catch {
+      // Keep defaults; composition stays defined.
+    }
+    // Ground-truth audio check against the actual blob, not the hasAudio hint.
+    let includeAudio = false;
+    try {
+      const audioTrack = await input.getPrimaryAudioTrack();
+      if (audioTrack) includeAudio = await audioTrack.canDecode();
+    } catch {
+      includeAudio = false;
+    }
+    return { sourceWidth, sourceHeight, includeAudio };
+  } finally {
+    try { input.dispose(); } catch {}
+  }
+}
+
 // Mediabunny production engine. Same contract as the legacy WebCodecs engine:
 // same options in, video/mp4 Blob out (plus the ground-truth audio decision
 // for Phase 3 verification). Composition (computeCanvasSourceRect) and
 // watermark (drawWatermark) behavior are reused unchanged.
-export async function encodeExportMediabunny({ master, config, signal, onProgress, watermarkRequired = false }: ExportEngineOptions): Promise<EncodeResult> {
+//
+// Fast path: when no watermark is drawn there is NO per-frame canvas
+// round-trip — Mediabunny applies crop/fit/resize itself and `forceTranscode`
+// is left off, so a source already compatible with the requested output
+// (codec, dimensions, no transform) is packet-copied instead of decoded and
+// re-encoded. The canvas path runs only for the Free watermark, where frames
+// are genuinely modified.
+export async function encodeExportMediabunny({ master, config, signal, onProgress, watermarkRequired = false, probe }: ExportEngineOptions): Promise<EncodeResult> {
   const startedAt = performance.now();
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const { crop, outputWidth, outputHeight } = config;
@@ -43,27 +86,9 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
   // encode path only ever runs in browsers.
   const { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, InputAudioTrack, Mp4OutputFormat, Output } = await import('mediabunny');
 
-  const input = new Input({ source: new BlobSource(master.blob), formats: ALL_FORMATS });
-
-  const videoTrack = await input.getPrimaryVideoTrack().catch(() => null);
-  if (!videoTrack) throw new Error('No video track found in recording.');
-  let sourceW = 1920;
-  let sourceH = 1080;
-  try {
-    sourceW = (await videoTrack.getCodedWidth()) || 1920;
-    sourceH = (await videoTrack.getCodedHeight()) || 1080;
-  } catch {
-    // Keep defaults; composition stays defined.
-  }
-
-  // Ground-truth audio check against the actual blob, not the hasAudio hint.
-  let includeAudio = false;
-  try {
-    const audioTrack = await input.getPrimaryAudioTrack();
-    if (audioTrack) includeAudio = await audioTrack.canDecode();
-  } catch {
-    includeAudio = false;
-  }
+  const { sourceWidth, sourceHeight, includeAudio } = probe ?? await probeRecordingSource(master);
+  const sourceW = sourceWidth;
+  const sourceH = sourceHeight;
 
   const codedCrop = computeCodedSourceRect(
     crop,
@@ -75,12 +100,18 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
     outputHeight
   );
 
-  const canvas = document.createElement('canvas');
-  canvas.width = outputWidth;
-  canvas.height = outputHeight;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas context not available.');
+  // Canvas exists only on the watermark path. Without a watermark the
+  // conversion below carries no `process` callback at all: Mediabunny crops,
+  // fits and hands the decoded frame straight to the encoder (and copies
+  // packets outright when the source already matches the output).
+  const canvas = watermarkRequired ? document.createElement('canvas') : null;
+  if (canvas) {
+    canvas.width = outputWidth;
+    canvas.height = outputHeight;
+    if (!canvas.getContext('2d')) throw new Error('Canvas context not available.');
+  }
 
+  const input = new Input({ source: new BlobSource(master.blob), formats: ALL_FORMATS });
   const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
 
   let conversion: ConversionInstance;
@@ -95,7 +126,6 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
         height: outputHeight,
         fit: 'cover',
         bitrate: EXPORT_VIDEO_BITRATE,
-        forceTranscode: true,
         hardwareAcceleration,
         // Source-space crop rectangle derived from the real coded dimensions
         // (not the assumed master size), and already at the output aspect.
@@ -108,28 +138,35 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
           width: codedCrop.width,
           height: codedCrop.height,
         }),
-        processedWidth: outputWidth,
-        processedHeight: outputHeight,
-        process: (sample) => {
-          const frame = sample.toVideoFrame();
-          try {
-            // The received frame is already cropped and fitted into the output
-            // box: paint it full-bleed so the destination always covers the
-            // complete canvas (no stretching, no letterboxing).
-            ctx.drawImage(frame, 0, 0, frame.codedWidth, frame.codedHeight, 0, 0, outputWidth, outputHeight);
-          } finally {
-            frame.close();
-          }
-          if (watermarkRequired) drawWatermark(ctx, outputWidth, outputHeight);
-          return canvas;
-        },
+        ...(canvas
+          ? {
+              processedWidth: outputWidth,
+              processedHeight: outputHeight,
+              process: (sample: VideoSample) => {
+                const ctx = canvas.getContext('2d')!;
+                const frame = sample.toVideoFrame();
+                try {
+                  // The received frame is already cropped and fitted into the output
+                  // box: paint it full-bleed so the destination always covers the
+                  // complete canvas (no stretching, no letterboxing).
+                  ctx.drawImage(frame, 0, 0, frame.codedWidth, frame.codedHeight, 0, 0, outputWidth, outputHeight);
+                } finally {
+                  frame.close();
+                }
+                drawWatermark(ctx, outputWidth, outputHeight);
+                return canvas;
+              },
+            }
+          : {}),
       },
       audio: includeAudio
-        ? { codec: 'aac', bitrate: EXPORT_AUDIO_BITRATE, forceTranscode: true }
+        ? { codec: 'aac', bitrate: EXPORT_AUDIO_BITRATE }
         : { discard: true },
       showWarnings: false,
     });
   } catch (error) {
+    try { input.dispose(); } catch {}
+    if (canvas) { canvas.width = 0; canvas.height = 0; }
     throw mapExportError(error);
   }
 
@@ -161,11 +198,16 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
     throw mapExportError(error);
   } finally {
     signal?.removeEventListener('abort', onAbort);
-    canvas.width = 0;
-    canvas.height = 0;
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    try { input.dispose(); } catch {}
   }
 
-  onProgress?.(1);
+  // No onProgress(1) here: execute() resolving only means the mux finished.
+  // The caller owns verification + save/upload and is the only place allowed
+  // to report completion (progress 1.0 / 100).
 
   const buffer = output.target.buffer;
   if (!buffer || buffer.byteLength < 100) throw new Error('Export produced an empty file.');

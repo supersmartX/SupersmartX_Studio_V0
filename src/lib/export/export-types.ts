@@ -1,11 +1,25 @@
 import type { ExportConfig, MasterRecording } from '@/types';
 
+/**
+ * Ground-truth source facts probed once from the master blob (coded video
+ * dimensions + whether a decodable audio track exists). The universal
+ * recording export probes once per run and passes this to every variant
+ * encode instead of re-probing per format.
+ */
+export interface RecordingSourceProbe {
+  sourceWidth: number;
+  sourceHeight: number;
+  includeAudio: boolean;
+}
+
 export interface ExportEngineOptions {
   master: MasterRecording;
   config: ExportConfig;
   signal?: AbortSignal;
   onProgress?: (progress: number) => void;
   watermarkRequired?: boolean;
+  /** Shared source probe; when absent the engine probes the source itself. */
+  probe?: RecordingSourceProbe;
 }
 
 /**

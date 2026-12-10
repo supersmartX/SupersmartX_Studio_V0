@@ -23,11 +23,11 @@ import { auth } from '@/auth';
 import { POST as createJobPOST } from '@/app/api/export-jobs/route';
 import { POST as presignedPOST } from '@/app/api/exports/presigned-put/route';
 import { POST as completePOST } from '@/app/api/exports/complete/route';
-import { resetDb } from '@/__tests__/helpers/db';
+import { resetDb } from '@/test/helpers/db';
 import { setMigrated, createUser, updateUserPlanById, createExportJob, updateExportJobStatus } from '@/lib/db';
 import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
 import type { PlatformId } from '@/types';
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';
 
 // Database-backed suite: runs only when DATABASE_URL points at a throwaway
 // PostgreSQL database; otherwise the cases are reported as skipped.

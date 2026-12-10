@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { NextRequest } from 'next/server';
-import { classifyDownloadResponse } from '@/components/studio/LibraryPanel';
-import { RecordingsPanel } from '@/components/studio/LibraryPanel';
+import { classifyDownloadResponse } from '@/components/studio/library/LibraryPanel';
+import { RecordingsPanel } from '@/components/studio/library/LibraryPanel';
 import { LOCAL_EXPORTS_CHANGED_EVENT } from '@/lib/local-exports-store';
 import { proxy as middleware } from '@/proxy';
 

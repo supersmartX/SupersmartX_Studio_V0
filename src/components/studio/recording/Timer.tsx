@@ -1,6 +1,6 @@
 'use client';
 
-import { formatTime } from '@/utils/format';
+import { formatTime } from '@/lib/utils/format';
 
 interface TimerProps {
   isRunning: boolean;

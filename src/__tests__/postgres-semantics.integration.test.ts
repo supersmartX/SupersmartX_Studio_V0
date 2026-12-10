@@ -18,7 +18,7 @@
  *     src/__tests__/postgres-semantics.integration.test.ts
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';
 import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { getPrisma, resetPrisma } from '@/lib/db/prisma';

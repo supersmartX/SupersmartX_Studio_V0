@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioIcon, PauseIcon, PlayIcon, ReplayIcon, SpeakerMutedIcon } from '@/components/icons';
-import { formatTime } from '@/utils/format';
+import { formatTime } from '@/lib/utils/format';
 import { Tooltip } from '@/components/ui/Tooltip';
 import type { PremiumVisualConfig } from '@/config/composition-presets';
 import { useAutoHideControls } from './useAutoHideControls';

@@ -5,7 +5,7 @@ vi.mock('@/auth', () => ({ auth: vi.fn() }));
 
 import { auth } from '@/auth';
 import { PATCH } from '@/app/api/export-jobs/[id]/route';
-import { resetDb } from '@/__tests__/helpers/db';
+import { resetDb } from '@/test/helpers/db';
 import {
   setMigrated,
   createUser,
@@ -233,4 +233,4 @@ describeDb('PATCH /api/export-jobs/[id] transitions', () => {
     expect((await findExportJobByIdAndUser(job.id, user.id))?.status).toBe('pending');
   });
 });
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';

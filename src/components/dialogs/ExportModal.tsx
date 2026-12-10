@@ -1,23 +1,22 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Progress } from '@/components/ui/Progress';
 import { DownloadIcon, CloseIcon, ShareIcon, ArrowLeftIcon } from '@/components/icons';
 import { PostDownloadEngagement } from './PostDownloadEngagement';
 import { shouldShowPostDownloadEngagement, markPostDownloadEngagementShown } from '@/lib/engagement';
-import { VideoPlayer } from '@/components/studio/VideoPlayer';
-import { generateFilename } from '@/services/download.service';
+import { VideoPlayer } from '@/components/studio/playback/VideoPlayer';
+import { generateFilename } from '@/lib/services/download.service';
 import { useDialogFocus } from '@/hooks/useDialogFocus';
 import { setPendingDownload, stashPendingDownloadExportId } from '@/lib/auth-guard';
-import { getEntitlements, isCreatorPlan, isPlatformLockedForUser } from '@/lib/entitlements';
-import type { ExportStep, PlatformId, ExportConfig, MasterRecording, ExportJob } from '@/types';
-import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
-import { formatTime, platformDisplayName, formatQualityLabel } from '@/utils/format';
-import { getPreviewCropGeometry } from '@/lib/composition';
-import { resolveInitialExportPlatform } from '@/lib/export/export-config';
-import { DEFAULT_SOURCE_DIMENSIONS } from '@/config/composition-presets';
+import { getEntitlements, isCreatorPlan } from '@/lib/entitlements';
+import { planRecordingExportVariants, unlockedVariantPlans, buildVariantConfig } from '@/lib/export/recording-export-plan';
+import type { UniversalExportOptions } from '@/hooks/useExportPipeline';
+import type { ExportStep, ExportJob, ExportJobStage, MasterRecording } from '@/types';
+import type { PlanType } from '@/types/db';
+import { platformDisplayName, formatQualityLabel, formatTime } from '@/lib/utils/format';
 import { useModalAnimation } from '@/hooks/useModalAnimation';
 
 interface ExportModalProps {
@@ -38,16 +37,19 @@ interface ExportModalProps {
   userPlan: string;
   onAuthRequired: () => void;
   onDownloadLimitReached: () => void;
-  exportConfig: ExportConfig | null;
-  onSelectPlatform: (platformId: PlatformId, sourceWidth: number, sourceHeight: number, maxResolution?: { width: number; height: number }) => ExportConfig;
-  /** Reveal the surface that owns the format switch (the review screen) before
-      "Change format" closes the sheet — it may be hidden behind the Library. */
-  onChangeFormat?: () => void;
-  /** Last previewed platform — retained when the modal opens so a header or
-      repeat open doesn't reset to YouTube. Falls back to YouTube when unset
-      or not available to the current user. */
-  initialPlatformId?: PlatformId;
-  onStartExport: (master: MasterRecording, onProgress?: (progress: number) => void, watermarkRequired?: boolean) => Promise<ExportJob>;
+  /** Server-linked project the variants belong to, when the take has one. */
+  projectId?: string | null;
+  /**
+   * Universal export: one click prepares every unlocked aspect-ratio variant
+   * of the same recording. `onVariantUpdate` streams per-variant stage
+   * snapshots; the returned jobs are the run's final per-variant results.
+   */
+  onStartUniversalExport: (
+    master: MasterRecording,
+    configs: import('@/types').ExportConfig[],
+    options?: UniversalExportOptions,
+  ) => Promise<ExportJob[]>;
+  onRetryExportVariant?: (jobId: string, options?: UniversalExportOptions) => Promise<ExportJob>;
   onCancelExport?: () => void;
 }
 
@@ -72,6 +74,28 @@ export function humanizeExportError(message: string): string {
     : message;
 }
 
+const STAGE_LABELS: Record<ExportJobStage, string> = {
+  preparing: 'Preparing',
+  rendering: 'Rendering',
+  encoding: 'Encoding',
+  finalizing: 'Finalizing',
+  saving: 'Saving',
+  verifying: 'Verifying',
+  completed: 'Completed',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
+function variantKeyForJob(job: ExportJob): string {
+  return job.config.aspectRatio;
+}
+
+function variantFilename(job: ExportJob): string {
+  const base = generateFilename('video', 'mp4');
+  const aspect = job.config.aspectRatio.replace(':', 'x');
+  return base.replace(/\.mp4$/i, `-${aspect}-${job.config.outputWidth}x${job.config.outputHeight}.mp4`);
+}
+
 export function ExportModal({
   isVisible,
   masterRecording,
@@ -85,43 +109,30 @@ export function ExportModal({
   userPlan,
   onAuthRequired,
   onDownloadLimitReached,
-  exportConfig,
-  onSelectPlatform,
-  onChangeFormat,
-  initialPlatformId,
-  onStartExport,
+  projectId,
+  onStartUniversalExport,
+  onRetryExportVariant,
   onCancelExport,
 }: ExportModalProps) {
   const { isClosing, shouldRender, handleClose: closeModal, swipeHandlers } = useModalAnimation(isVisible, onClose);
   const [step, setStep] = useState<ExportStep>('platform');
   const [isExporting, setIsExporting] = useState(false);
-  const [exportResult, setExportResult] = useState<ExportJob | null>(null);
-  const [exportProgress, setExportProgress] = useState(0);
-  // Guards the Download button against double-fire. A second click while the
-  // first is still resolving started a duplicate download (and, on the server
-  // path, a second signed-URL fetch) with no visible difference to the user.
-  const [isDownloading, setIsDownloading] = useState(false);
-  // Free users have no crop decision (their only output is YouTube 16:9) — set when
-  // the platform step should skip "Adjust your crop" and jump straight to encoding.
-  const [pendingAutoExport, setPendingAutoExport] = useState(false);
-  // Both actions below throw work away, so they confirm first through the same
-  // shared dialog the rest of the Studio uses (no native window.confirm).
+  const [variantJobs, setVariantJobs] = useState<Record<string, ExportJob>>({});
+  const [downloadingKeys, setDownloadingKeys] = useState<Set<string>>(new Set());
+  const [isDownloadingAll, setIsDownloadingAll] = useState(false);
+  const [retryingKey, setRetryingKey] = useState<string | null>(null);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [confirmPracticeOpen, setConfirmPracticeOpen] = useState(false);
-  // Post-download engagement is raised only after a download has started, and
-  // only when the weekly frequency cap allows it.
   const [isEngagementOpen, setIsEngagementOpen] = useState(false);
 
-  // Modal lifecycle: whenever the drawer closes, return to the first step and drop the
-  // previous job's results. Otherwise the next take would reopen on a stale "Export complete"
-  // screen showing the last export's (possibly revoked) preview URL.
   useEffect(() => {
     if (!isVisible) {
       setStep('platform');
-      setExportResult(null);
+      setVariantJobs({});
       setIsExporting(false);
-      setExportProgress(0);
-      setPendingAutoExport(false);
+      setDownloadingKeys(new Set());
+      setIsDownloadingAll(false);
+      setRetryingKey(null);
       setConfirmCancelOpen(false);
       setConfirmPracticeOpen(false);
       setIsEngagementOpen(false);
@@ -129,66 +140,29 @@ export function ExportModal({
   }, [isVisible]);
 
   const isGuest = !isAuthenticated;
-  const entitlementsView = getEntitlements(userPlan as 'free' | 'creator_monthly' | 'creator_yearly' | 'pro_monthly' | 'pro_yearly');
-  // Access policy: a guest never renders an export — Export is the sign-in
-  // moment. The sheet stays mounted behind the auth modal (the AuthModal is
-  // raised on top by the studio page without closing this drawer), so the
-  // take, preview and platform choice survive sign-in and this ref resumes
-  // the exact export the guest asked for once they come back authenticated.
-  const resumeExportAfterAuthRef = useRef(false);
-  useEffect(() => {
-    if (!isAuthenticated || !resumeExportAfterAuthRef.current) return;
-    resumeExportAfterAuthRef.current = false;
-    if (!masterRecording || !exportConfig) return;
-    setPendingAutoExport(true);
-    setStep('encoding');
-  }, [isAuthenticated, masterRecording, exportConfig]);
-  // Free plan has unlimited local downloads — mirror entitlements instead of an old hardcoded reject.
+  const plan = userPlan as PlanType;
+  const entitlementsView = getEntitlements(plan);
+  const isCreatorUser = isCreatorPlan(userPlan);
   const canDownloadFile = isAuthenticated && entitlementsView.canDownload;
 
-  // Free plan: only YouTube 16:9 is included. All other formats are Creator-locked.
-  const isCreatorUser = isCreatorPlan(userPlan);
-  const isLockedPlatform = (platformId: PlatformId) => isPlatformLockedForUser(platformId, userPlan);
+  // One plan per aspect ratio; lock state comes straight from entitlements
+  // (Free: 16:9 only, Creator: all four). Nothing here widens a plan's access.
+  const variantPlans = useMemo(() => planRecordingExportVariants(plan), [plan]);
+  const readyPlans = useMemo(() => unlockedVariantPlans(variantPlans), [variantPlans]);
 
-  // YouTube 16:9 is the default/free format — preselect it so Free users never
-  // have to pick a platform before a basic export. Runs on open and after login.
-  // A retained preview choice (initialPlatformId) wins over the default so a
-  // header/repeat open doesn't reset a deliberate Shorts/Reels/Square pick —
-  // but only when that format is actually available to the current user.
-  //
-  // An existing exportConfig is NOT a reason to skip: reopening via the header
-  // button (which never calls selectPlatform) would otherwise pin the sheet to
-  // whatever was exported last. We instead remember which platform we resolved
-  // to, so a genuine change re-selects once and a no-op re-render doesn't loop.
-  const autoSelectedRef = useRef<PlatformId | null>(null);
-  useEffect(() => {
-    if (!isVisible) {
-      autoSelectedRef.current = null;
-      return;
-    }
-    if (!masterRecording) return;
-    if (autoSelectedRef.current && exportConfig?.platformId === autoSelectedRef.current) return;
-    const entitlements = getEntitlements(userPlan as 'free' | 'creator_monthly' | 'creator_yearly' | 'pro_monthly' | 'pro_yearly');
-    if (!entitlements.canExport) return;
-    const chosen = resolveInitialExportPlatform(
-      initialPlatformId,
-      (id) => isGuest || isPlatformLockedForUser(id, userPlan),
-    );
-    if (autoSelectedRef.current === chosen) return;
-    autoSelectedRef.current = chosen;
-    onSelectPlatform(
-      chosen,
-      masterRecording.sourceWidth || DEFAULT_SOURCE_DIMENSIONS.width,
-      masterRecording.sourceHeight || DEFAULT_SOURCE_DIMENSIONS.height,
-      entitlements.maxResolution,
-    );
-  }, [isVisible, masterRecording, exportConfig, isGuest, userPlan, initialPlatformId, onSelectPlatform]);
+  const applyVariantUpdate = useCallback((job: ExportJob) => {
+    setVariantJobs((prev) => ({ ...prev, [variantKeyForJob(job)]: job }));
+  }, []);
+
+  // Access policy: a guest never renders an export — Export is the sign-in
+  // moment. The sheet stays mounted behind the auth modal, so the take
+  // survives sign-in and this resumes the exact universal export requested.
+  const resumeExportAfterAuthRef = useRef(false);
+  const handleExportRef = useRef<() => Promise<void>>(async () => {});
 
   const handleExport = useCallback(async () => {
-    if (!masterRecording || !exportConfig) return;
-
-    const entitlements = getEntitlements(userPlan as 'free' | 'creator_monthly' | 'creator_yearly' | 'pro_monthly' | 'pro_yearly');
-    if (!entitlements.canExport) {
+    if (!masterRecording) return;
+    if (!entitlementsView.canExport) {
       onDownloadLimitReached();
       return;
     }
@@ -200,32 +174,32 @@ export function ExportModal({
       onAuthRequired();
       return;
     }
-    if (isLockedPlatform(exportConfig.platformId)) {
-      // Stale config (e.g. plan changed) — never export a locked format for Free
+    if (readyPlans.length === 0) {
       onDownloadLimitReached();
       return;
     }
 
-    setIsExporting(true);
+    const configs = readyPlans.map((variantPlan) => buildVariantConfig(variantPlan, masterRecording, entitlementsView.maxResolution));
+    setVariantJobs({});
     setStep('encoding');
-    setExportProgress(0);
-
+    setIsExporting(true);
     try {
-      const result = await onStartExport(masterRecording, (progress) => {
-        setExportProgress(progress);
-      }, entitlements.watermarkRequired);
-      setExportResult(result);
-
-      if (result.status === 'done') {
-        setStep('done');
-      } else {
-        setStep('platform');
-        showToast(result.error ? humanizeExportError(result.error) : 'Export failed. Please try again.');
-      }
+      const jobs = await onStartUniversalExport(masterRecording, configs, {
+        watermarkRequired: entitlementsView.watermarkRequired,
+        projectId: projectId ?? null,
+        onVariantUpdate: applyVariantUpdate,
+      });
+      setVariantJobs((prev) => {
+        const next = { ...prev };
+        jobs.forEach((job) => { next[variantKeyForJob(job)] = job; });
+        return next;
+      });
+      // The run is finished whatever the per-variant mix: successes are
+      // downloadable on the results screen and failures stay retryable there.
+      // `completed` per variant was earned inside the pipeline (verified +
+      // saved) — this screen is not what makes it true.
+      setStep('done');
     } catch (err) {
-      setStep('platform');
-      // Only a plain message is ever considered for display; anything with a
-      // stack or a technical shape is replaced by humanizeExportError below.
       const raw = err instanceof Error ? err.message : '';
       if (raw && isAuthFailureMessage(raw)) {
         showToast('Your session expired. Sign in again to export.');
@@ -233,19 +207,18 @@ export function ExportModal({
         return;
       }
       showToast(raw ? humanizeExportError(raw) : 'Export failed. Please try again.');
+      setStep('platform');
     } finally {
       setIsExporting(false);
-      setExportProgress(0);
     }
-  }, [masterRecording, exportConfig, onStartExport, showToast, isGuest, isLockedPlatform, onDownloadLimitReached, onAuthRequired, userPlan]);
+  }, [masterRecording, entitlementsView, isGuest, readyPlans, onStartUniversalExport, applyVariantUpdate, onAuthRequired, onDownloadLimitReached, projectId, showToast]);
 
-  // Free users skip the crop step entirely: the platform step flags a pending export and,
-  // once a fresh config exists (auto-selected YouTube 16:9), encoding starts immediately.
+  handleExportRef.current = handleExport;
   useEffect(() => {
-    if (!pendingAutoExport || !exportConfig) return;
-    setPendingAutoExport(false);
-    void handleExport();
-  }, [pendingAutoExport, exportConfig, handleExport]);
+    if (!isAuthenticated || !resumeExportAfterAuthRef.current) return;
+    resumeExportAfterAuthRef.current = false;
+    void handleExportRef.current();
+  }, [isAuthenticated]);
 
   const openEngagement = useCallback(() => {
     if (!shouldShowPostDownloadEngagement()) return;
@@ -253,116 +226,153 @@ export function ExportModal({
     setIsEngagementOpen(true);
   }, []);
 
-  const handleDownload = useCallback(async () => {
-    // Already downloading: a second click would start a duplicate fetch and a
-    // second save dialog with no visible way to tell them apart.
-    if (isDownloading) return;
-    const filename = generateFilename('video', 'mp4');
-    setIsDownloading(true);
-    try {
-      // Check download entitlement
-      const entitlements = getEntitlements(userPlan as 'free' | 'creator_monthly' | 'creator_yearly' | 'pro_monthly' | 'pro_yearly');
-      if (!entitlements.canDownload) {
-        onDownloadLimitReached();
-        return;
-      }
-
-      // Direct download from blob (works without R2)
-      if (exportResult?.resultBlob) {
-        const url = URL.createObjectURL(exportResult.resultBlob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        // Defer revoke until the browser has started fetching the blob —
-        // synchronous revoke can abort the download and orphan in-flight blob GETs.
-        setTimeout(() => URL.revokeObjectURL(url), 10_000);
-        showToast(`Downloaded: ${filename}`);
-        // The file is already on its way, so nothing below can delay it.
-        openEngagement();
-        return;
-      }
-
-      // Server download via R2 (requires auth + R2)
-      if (!exportResult?.exportId) return;
-
-      if (!isAuthenticated) {
-        setPendingDownload(() => doDownload());
-        // OAuth reloads wipe the closure above — stash the intent so the
-        // studio page can resume it after login.
-        if (exportResult?.exportId) stashPendingDownloadExportId(exportResult.exportId);
-        onAuthRequired();
-        return;
-      }
-
-      if (!canDownloadFile) {
-        onDownloadLimitReached();
-        return;
-      }
-
-      const started = await doDownload();
-      if (started) openEngagement();
-    } finally {
-      setIsDownloading(false);
+  /** Downloads one completed variant. True only once the browser has the file. */
+  const downloadJob = useCallback(async (job: ExportJob): Promise<boolean> => {
+    const filename = variantFilename(job);
+    const entitlements = getEntitlements(plan);
+    if (!entitlements.canDownload) {
+      onDownloadLimitReached();
+      return false;
     }
 
-    /** True only once the browser has actually been handed the file, so a
-        failed or blocked download can never be followed by the popup. */
-    async function doDownload(): Promise<boolean> {
-      if (!exportResult?.exportId) return false;
+    // Direct download from the verified in-memory blob (works without R2).
+    if (job.resultBlob) {
+      const url = URL.createObjectURL(job.resultBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      // Defer revoke until the browser has started fetching the blob —
+      // synchronous revoke can abort the download and orphan in-flight blob GETs.
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      showToast(`Downloaded: ${filename}`);
+      return true;
+    }
 
-      try {
-        const response = await fetch(`/api/download?exportId=${encodeURIComponent(exportResult.exportId)}`);
-        if (!response.ok) {
-          const errorData = await response.json().catch(() => ({ error: 'Download failed' }));
-          if (response.status === 401) {
-            showToast('Your session expired. Sign in again to download.');
-            onAuthRequired();
-            return false;
-          }
-          showToast(errorData.error || 'Download failed. Please try again.');
+    if (!job.exportId) return false;
+    if (!isAuthenticated) {
+      setPendingDownload(() => downloadJob(job));
+      stashPendingDownloadExportId(job.exportId);
+      onAuthRequired();
+      return false;
+    }
+    if (!canDownloadFile) {
+      onDownloadLimitReached();
+      return false;
+    }
+    try {
+      const response = await fetch(`/api/download?exportId=${encodeURIComponent(job.exportId)}`);
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ error: 'Download failed' }));
+        if (response.status === 401) {
+          showToast('Your session expired. Sign in again to download.');
+          onAuthRequired();
           return false;
         }
-        const { url } = await response.json();
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        showToast(`Downloaded: ${filename}`);
-        return true;
-      } catch {
-        showToast('Download failed. Please try again.');
+        showToast(errorData.error || 'Download failed. Please try again.');
         return false;
       }
+      const { url } = await response.json();
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      showToast(`Downloaded: ${filename}`);
+      return true;
+    } catch {
+      showToast('Download failed. Please try again.');
+      return false;
     }
-  }, [exportResult, isAuthenticated, userPlan, canDownloadFile, isDownloading, onAuthRequired, onDownloadLimitReached, showToast, openEngagement]);
+  }, [plan, canDownloadFile, isAuthenticated, onAuthRequired, onDownloadLimitReached, showToast]);
+
+  const handleDownloadVariant = useCallback(async (job: ExportJob) => {
+    const key = variantKeyForJob(job);
+    if (downloadingKeys.has(key) || isDownloadingAll) return;
+    setDownloadingKeys((prev) => new Set(prev).add(key));
+    try {
+      const started = await downloadJob(job);
+      if (started) openEngagement();
+    } finally {
+      setDownloadingKeys((prev) => { const next = new Set(prev); next.delete(key); return next; });
+    }
+  }, [downloadJob, downloadingKeys, isDownloadingAll, openEngagement]);
+
+  const completedJobs = readyPlans
+    .map((variantPlan) => variantJobs[variantPlan.key])
+    .filter((job): job is ExportJob => !!job && job.status === 'done' && job.stage === 'completed');
+  const allReadyCompleted = readyPlans.length > 0 && readyPlans.every((variantPlan) => {
+    const job = variantJobs[variantPlan.key];
+    return job?.status === 'done' && job?.stage === 'completed';
+  });
+
+  const handleDownloadAll = useCallback(async () => {
+    if (isDownloadingAll || completedJobs.length === 0) return;
+    setIsDownloadingAll(true);
+    let engagementOpened = false;
+    try {
+      // Sequential anchor clicks with a beat between them: browsers prompt on
+      // or throttle simultaneous programmatic multi-downloads.
+      for (const job of completedJobs) {
+        const started = await downloadJob(job);
+        if (started && !engagementOpened) {
+          engagementOpened = true;
+          openEngagement();
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    } finally {
+      setIsDownloadingAll(false);
+    }
+  }, [completedJobs, downloadJob, isDownloadingAll, openEngagement]);
+
+  const handleRetryVariant = useCallback(async (job: ExportJob) => {
+    if (!onRetryExportVariant || retryingKey) return;
+    const key = variantKeyForJob(job);
+    setRetryingKey(key);
+    try {
+      const retried = await onRetryExportVariant(job.id, {
+        watermarkRequired: entitlementsView.watermarkRequired,
+        projectId: projectId ?? null,
+        onVariantUpdate: applyVariantUpdate,
+      });
+      applyVariantUpdate(retried);
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : '';
+      showToast(raw ? humanizeExportError(raw) : 'Export failed. Please try again.');
+    } finally {
+      setRetryingKey(null);
+    }
+  }, [onRetryExportVariant, retryingKey, entitlementsView.watermarkRequired, projectId, applyVariantUpdate, showToast]);
 
   const handleBack = useCallback(() => {
     if (step === 'done') {
       setStep('platform');
-      setExportResult(null);
+      setVariantJobs({});
     }
-    setExportProgress(0);
   }, [step]);
+
+  const overallProgress = useMemo(() => {
+    if (readyPlans.length === 0) return 0;
+    const sum = readyPlans.reduce((total, variantPlan) => total + (variantJobs[variantPlan.key]?.progress ?? 0), 0);
+    const mean = sum / readyPlans.length;
+    // While anything is still running the bar can approach but never claim
+    // 100 — a variant shows 100 only in its own completed state.
+    return isExporting ? Math.min(99, mean) : mean;
+  }, [readyPlans, variantJobs, isExporting]);
+
+  const previewAspect = masterRecording && masterRecording.sourceWidth >= masterRecording.sourceHeight ? '16:9' as const : '9:16' as const;
 
   // The dialog panel — the boundary for the Tab trap and initial focus below.
   const panelRef = useRef<HTMLDivElement>(null);
-  // The control that opened this dialog, so closing hands focus back to it.
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  // Set when "Change format" closes the sheet: focus should land on the format
-  // chip, not on the trigger, because that is the thing the user asked for.
-  const changeFormatTargetRef = useRef<HTMLElement | null>(null);
   const hasMaster = !!masterRecording;
 
-  // Remember the trigger while the sheet is still closed. Snapshotting
-  // activeElement on open no longer works: opening the sheet also makes the
-  // studio shell inert, and a focused element inside a subtree that becomes
-  // inert is blurred to <body> before effects run. The trigger's pointerdown /
-  // focusin fires before `shouldRender` flips, so these listeners catch it.
+  // Remember the trigger while the sheet is still closed (opening makes the
+  // studio shell inert, which blurs the trigger to <body> before effects run).
   const shouldRenderRef = useRef(shouldRender);
   shouldRenderRef.current = shouldRender;
   useEffect(() => {
@@ -370,9 +380,6 @@ export function ExportModal({
       if (shouldRenderRef.current) return;
       if (!(target instanceof HTMLElement)) return;
       if (target === document.body || target === document.documentElement) return;
-      // A pointerdown usually lands on the icon/text span inside the trigger,
-      // not the button itself. Remembering that span would make the restore
-      // focus() a no-op and strand focus on <body> — resolve the control.
       const control = target.closest<HTMLElement>(
         'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
       );
@@ -388,52 +395,21 @@ export function ExportModal({
     };
   }, []);
 
-  // Hand focus back once the sheet is gone, but only if it would otherwise be
-  // lost, so we never steal focus from a dialog that opened on top.
   useEffect(() => {
     if (shouldRender) return;
-    const chip = changeFormatTargetRef.current;
-    changeFormatTargetRef.current = null;
     const trigger = returnFocusRef.current;
     returnFocusRef.current = null;
-    // The chip is the better destination for "Change format", but the review
-    // tray is display:none while the Library panel is the visible one (the
-    // studio panel stays mounted). Focusing a hidden element silently drops
-    // focus to <body>, so fall back to the trigger in that case.
-    const target =
-      chip && chip.isConnected && chip.offsetParent !== null ? chip : trigger;
     const active = document.activeElement;
     const focusIsLost =
       active === null ||
       active === document.body ||
       active === document.documentElement ||
       !active.isConnected;
-    if (target && target.isConnected && target.offsetParent !== null && focusIsLost) {
-      target.focus();
+    if (trigger && trigger.isConnected && trigger.offsetParent !== null && focusIsLost) {
+      trigger.focus();
     }
   }, [shouldRender]);
 
-  // "Change format" is a navigation, not a dismissal: the only place a format
-  // is chosen is the review screen's "Preview as" switcher (this step confirms
-  // the target, which is why it no longer claims to be a chooser).
-  const handleChangeFormat = useCallback(() => {
-    onChangeFormat?.();
-    changeFormatTargetRef.current = document.querySelector<HTMLElement>(
-      '[data-review-tray] [data-platform-switcher] [aria-pressed="true"]'
-    );
-    closeModal();
-  }, [closeModal, onChangeFormat]);
-
-  // Escape dismisses, Tab is trapped, and focus lands on the step's task on
-  // open — the same contract as the shared Modal and PricingModal. Trigger
-  // capture and focus return stay local to this dialog (triggerCapture
-  // 'none'): opening the sheet makes the studio shell inert, which blurs the
-  // trigger to <body> before any effect could snapshot it, and "Change
-  // format" prefers restoring to the review tray's format chip. `step` and
-  // `hasMaster` re-run the initial focus because each step is a new task and
-  // the loading skeleton is replaced by real content when a restored take
-  // finishes reading back. The skeleton panel takes the same ref, so the
-  // trap is active before the take is readable too.
   useDialogFocus({
     shouldRender,
     onClose: closeModal,
@@ -446,9 +422,8 @@ export function ExportModal({
   if (!shouldRender) return null;
 
   // The sheet's whole body depends on the take. Rather than rendering nothing
-  // (or a blank box) while the master blob is still being read back out of
-  // IndexedDB after a reload, show a skeleton shaped like the platform step so
-  // the dialog opens immediately and content swaps in without a height jump.
+  // while the master blob is still being read back out of IndexedDB after a
+  // reload, show a skeleton shaped like the overview step.
   if (!masterRecording) {
     return (
       <div className={`fixed inset-0 z-modal isolate flex items-center justify-center p-4 ${isClosing ? 'pointer-events-none' : ''}`} role="dialog" aria-modal="true" aria-label="Export recording" {...swipeHandlers}>
@@ -484,6 +459,17 @@ export function ExportModal({
     );
   }
 
+  const stageLabelFor = (job: ExportJob | undefined): string => {
+    if (!job) return 'Waiting';
+    if (job.stage) return STAGE_LABELS[job.stage];
+    if (job.status === 'done') return 'Completed';
+    if (job.status === 'error') return 'Failed';
+    if (job.status === 'cancelled') return 'Cancelled';
+    if (job.status === 'uploading') return 'Saving';
+    if (job.status === 'encoding') return 'Encoding';
+    return 'Preparing';
+  };
+
   return (
     <div className={`fixed inset-0 z-modal isolate flex items-center justify-center p-4 ${isClosing ? 'pointer-events-none' : ''}`} role="dialog" aria-modal="true" aria-label="Export recording" {...swipeHandlers}>
       <div
@@ -494,7 +480,7 @@ export function ExportModal({
       <div ref={panelRef} className={`relative w-full max-w-lg bg-surface border border-border-default rounded-xl shadow-2xl ${isClosing ? 'animate-scale-out' : 'animate-scale-in'} overflow-hidden max-h-[90vh] overflow-y-auto`}>
         <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-border-subtle">
           <div className="flex items-center gap-2">
-            {step !== 'platform' && (
+            {step === 'done' && (
               <button
                 onClick={handleBack}
                 className="p-1.5 rounded-md text-text-muted hover:text-text-secondary hover:bg-elevated transition-colors"
@@ -506,7 +492,7 @@ export function ExportModal({
             <h2 className="text-sm font-semibold text-text-primary">
               {step === 'platform' && 'Ready to export'}
               {step === 'encoding' && 'Exporting...'}
-              {step === 'done' && 'Video exported'}
+              {step === 'done' && 'Your downloads are ready'}
             </h2>
           </div>
           <button
@@ -548,81 +534,46 @@ export function ExportModal({
                 videoUrl={masterRecording.url}
                 recordedDuration={masterRecording.duration}
                 onError={() => {}}
-                aspectRatio={exportConfig ? (LAUNCH_PLATFORM_PRESETS.find((p) => p.id === exportConfig.platformId)?.aspectRatio ?? '16:9') : '16:9'}
-                videoStyle={
-                  exportConfig
-                    ? getPreviewCropGeometry(
-                        masterRecording.sourceWidth || DEFAULT_SOURCE_DIMENSIONS.width,
-                        masterRecording.sourceHeight || DEFAULT_SOURCE_DIMENSIONS.height,
-                        exportConfig.outputWidth,
-                        exportConfig.outputHeight,
-                      ).style
-                    : undefined
-                }
+                aspectRatio={previewAspect}
               />
 
-              {/* The platform is chosen once, in the Studio's "Preview as"
-                  switcher. Repeating the grid here created two competing
-                  sources of truth, so this step only confirms the choice. */}
-              {exportConfig && (
-                <div className="flex items-center gap-3 p-3 rounded-lg bg-elevated border border-border-subtle">
-                  <div
-                    className="flex-shrink-0 w-10 h-10 rounded-md flex items-center justify-center text-[10px] font-bold text-white"
-                    style={{ backgroundColor: LAUNCH_PLATFORM_PRESETS.find((p) => p.id === exportConfig.platformId)?.color || '#666' }}
-                  >
-                    {LAUNCH_PLATFORM_PRESETS.find((p) => p.id === exportConfig.platformId)?.icon || 'YT'}
-                  </div>
-                  <div className="flex flex-col min-w-0 flex-1">
-                    <span className="text-[13px] font-medium text-text-primary truncate">
-                      {platformDisplayName(exportConfig.platformId)}
-                    </span>
-                    <span className="text-[12px] text-text-secondary truncate">
-                      {LAUNCH_PLATFORM_PRESETS.find((p) => p.id === exportConfig.platformId)?.aspectRatio} · {exportConfig.outputWidth} × {exportConfig.outputHeight}
-                    </span>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={handleChangeFormat}
-                  >
-                    Change format
-                  </Button>
-                </div>
-              )}
+              {/* One Export prepares every unlocked variant of this same
+                  recording together — no per-format repeat clicks. */}
+              <div className="flex flex-col gap-2">
+                {variantPlans.map((variantPlan) => {
+                  const config = buildVariantConfig(variantPlan, masterRecording, entitlementsView.maxResolution);
+                  const quality = formatQualityLabel(config.outputHeight);
+                  return (
+                    <div key={variantPlan.key} className="flex items-center gap-3 p-3 rounded-lg bg-elevated border border-border-subtle">
+                      <div className="flex flex-col min-w-0 flex-1">
+                        <span className="text-[13px] font-medium text-text-primary truncate">
+                          {variantPlan.label} · {variantPlan.aspectRatio}
+                        </span>
+                        <span className="text-[12px] text-text-secondary truncate">
+                          {platformDisplayName(config.platformId)} · {config.outputWidth} × {config.outputHeight}
+                          {quality ? ` · ${quality}` : ''}
+                        </span>
+                      </div>
+                      {variantPlan.locked && (
+                        <span className="shrink-0 text-[11px] font-medium text-text-secondary">Creator</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
 
-              {exportConfig && (
-                <Button
-                  variant="primary"
-                  size="lg"
-                  data-modal-initial-focus
-                  onClick={() => {
-                    if (isGuest) {
-                      // Contextual conversion: the export intent is remembered and
-                      // resumed right after sign-in (same sheet, same format).
-                      resumeExportAfterAuthRef.current = true;
-                      onAuthRequired();
-                      return;
-                    }
-                    if (isLockedPlatform(exportConfig.platformId)) {
-                      onDownloadLimitReached();
-                      return;
-                    }
-                    if (entitlementsView.canExport) {
-                      setPendingAutoExport(true);
-                      setStep('encoding');
-                    } else {
-                      onDownloadLimitReached();
-                    }
-                  }}
-                  className="w-full gap-2"
-                  disabled={isExporting}
-                >
-                  <DownloadIcon className="w-4 h-4" />
-                  Export {platformDisplayName(exportConfig.platformId)} ·{' '}
-                  {exportConfig.outputWidth}×{exportConfig.outputHeight}
-                </Button>
-              )}
+              <Button
+                variant="primary"
+                size="lg"
+                data-modal-initial-focus
+                onClick={() => { void handleExport(); }}
+                className="w-full gap-2"
+                disabled={isExporting}
+                aria-label="Export video"
+              >
+                <DownloadIcon className="w-4 h-4" />
+                {readyPlans.length > 1 ? 'Export all formats' : 'Export'}
+              </Button>
 
               <div className="flex items-center gap-2 text-[12px] text-text-secondary">
                 <span>{formatTime(masterRecording.duration)}</span>
@@ -635,30 +586,50 @@ export function ExportModal({
           )}
 
           {step === 'encoding' && (
-            <div className="flex flex-col items-center gap-4 py-8">
-              {/* Shared Progress component: it carries role="progressbar" with
-                  aria-valuenow/min/max, so assistive tech can read how far along
-                  the export is. The status text below is the live region — the
-                  percentage alone is not a useful announcement. */}
-              <Progress value={exportProgress * 100} size="md" className="w-full" />
+            <div className="flex flex-col gap-4 py-4">
+              {/* Shared Progress component: role="progressbar" with aria values.
+                  Overall is the mean of variant progress and is capped at 99
+                  while any variant is still running. */}
+              <Progress value={overallProgress} size="md" className="w-full" />
               <div role="status" aria-live="polite" aria-atomic="true" className="flex flex-col items-center gap-1 text-center">
                 <p className="text-sm text-text-secondary">
-                  {exportProgress < 0.05 ? 'Initializing encoder...' :
-                   exportProgress < 0.15 ? 'Loading video frames...' :
-                   exportProgress < 0.5 ? 'Encoding video frames...' :
-                   exportProgress < 0.8 ? 'Encoding audio track...' :
-                   exportProgress < 0.95 ? 'Muxing final file...' :
-                   'Finalizing export...'}
+                  Preparing {readyPlans.length} format{readyPlans.length === 1 ? '' : 's'} from your recording…
                 </p>
                 <p className="text-xs text-text-secondary">
-                  {Math.round(exportProgress * 100)}% complete
+                  {Math.round(overallProgress)}% complete
                 </p>
               </div>
+
+              <div className="flex flex-col gap-3">
+                {readyPlans.map((variantPlan) => {
+                  const job = variantJobs[variantPlan.key];
+                  const config = buildVariantConfig(variantPlan, masterRecording, entitlementsView.maxResolution);
+                  return (
+                    <div key={variantPlan.key} className="flex flex-col gap-1.5 p-3 rounded-lg bg-elevated border border-border-subtle">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-medium text-text-primary">
+                          {variantPlan.label} · {variantPlan.aspectRatio}
+                          <span className="text-text-secondary font-normal"> · {config.outputWidth}×{config.outputHeight}</span>
+                        </span>
+                        <span className="text-[12px] text-text-secondary shrink-0">
+                          {stageLabelFor(job)}{job ? ` · ${job.progress}%` : ''}
+                        </span>
+                      </div>
+                      <Progress value={job?.progress ?? 0} size="sm" className="w-full" />
+                      {job?.error && (
+                        <span className="text-[12px] text-text-secondary">{humanizeExportError(job.error)}</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
               {onCancelExport && (
                 <Button
                   variant="secondary"
                   size="md"
                   onClick={() => setConfirmCancelOpen(true)}
+                  className="self-center"
                 >
                   Cancel
                 </Button>
@@ -666,40 +637,79 @@ export function ExportModal({
             </div>
           )}
 
-          {step === 'done' && exportResult && (
+          {step === 'done' && (
             <>
-              {exportResult.previewUrl && (
+              {completedJobs[0]?.previewUrl && (
                 <VideoPlayer
-                  videoUrl={exportResult.previewUrl}
+                  videoUrl={completedJobs[0].previewUrl}
                   recordedDuration={masterRecording.duration}
                   onError={() => {}}
-                  aspectRatio={exportResult.config?.aspectRatio || exportConfig?.aspectRatio || '16:9'}
+                  aspectRatio={completedJobs[0].config.aspectRatio}
                 />
-              )}
-              {/* Final composition, stated plainly: the file itself already
-                  carries these exact dimensions — this caption names them so
-                  the user knows what they are downloading. */}
-              {(exportResult.config || exportConfig) && (
-                <p className="text-[12px] text-text-secondary">
-                  {platformDisplayName((exportResult.config || exportConfig)!.platformId)}
-                  {' · '}{(exportResult.config || exportConfig)!.outputWidth} × {(exportResult.config || exportConfig)!.outputHeight}
-                  {formatQualityLabel((exportResult.config || exportConfig)!.outputHeight)
-                    ? ` · ${formatQualityLabel((exportResult.config || exportConfig)!.outputHeight)}`
-                    : ''}
-                </p>
               )}
 
               <div className="flex flex-col gap-2">
-                <Button
-                  variant="primary"
-                  size="lg"
-                  data-modal-initial-focus
-                  onClick={handleDownload}
-                  className="w-full gap-2"
-                >
-                  <DownloadIcon className="w-4 h-4" />
-                  Download Video
-                </Button>
+                {readyPlans.map((variantPlan) => {
+                  const job = variantJobs[variantPlan.key];
+                  const config = job?.config ?? buildVariantConfig(variantPlan, masterRecording, entitlementsView.maxResolution);
+                  const isCompleted = job?.status === 'done' && job?.stage === 'completed';
+                  const isFailed = job?.status === 'error' || job?.status === 'cancelled';
+                  const isRetrying = retryingKey === variantPlan.key;
+                  return (
+                    <div key={variantPlan.key} className="flex items-center gap-3 p-3 rounded-lg bg-elevated border border-border-subtle">
+                      <div className="flex flex-col min-w-0 flex-1">
+                        <span className="text-[13px] font-medium text-text-primary truncate">
+                          {variantPlan.label} · {variantPlan.aspectRatio}
+                        </span>
+                        <span className="text-[12px] text-text-secondary truncate">
+                          {platformDisplayName(config.platformId)} · {config.outputWidth} × {config.outputHeight}
+                          {isFailed && job?.error ? ` · ${humanizeExportError(job.error)}` : isCompleted ? ' · Ready' : job ? ` · ${stageLabelFor(job)}` : ''}
+                        </span>
+                      </div>
+                      {isCompleted && job && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          className="shrink-0 gap-1.5"
+                          onClick={() => { void handleDownloadVariant(job); }}
+                          disabled={downloadingKeys.has(variantPlan.key) || isDownloadingAll}
+                          aria-label={`Download ${variantPlan.label} ${variantPlan.aspectRatio}`}
+                        >
+                          <DownloadIcon className="w-3.5 h-3.5" />
+                          Download
+                        </Button>
+                      )}
+                      {isFailed && onRetryExportVariant && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="shrink-0"
+                          onClick={() => { void handleRetryVariant(job!); }}
+                          disabled={isRetrying || isExporting}
+                          aria-label={`Retry ${variantPlan.label} ${variantPlan.aspectRatio}`}
+                        >
+                          {isRetrying ? 'Retrying…' : 'Retry'}
+                        </Button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {allReadyCompleted && completedJobs.length > 0 && (
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    data-modal-initial-focus
+                    onClick={() => { void handleDownloadAll(); }}
+                    className="w-full gap-2"
+                    disabled={isDownloadingAll || downloadingKeys.size > 0}
+                  >
+                    <DownloadIcon className="w-4 h-4" />
+                    {isDownloadingAll ? 'Downloading…' : completedJobs.length > 1 ? 'Download all' : 'Download Video'}
+                  </Button>
+                )}
 
                 {onOpenLibrary && (
                   <Button
@@ -720,23 +730,8 @@ export function ExportModal({
                 >
                   <ShareIcon className="w-4 h-4" />
                   {/* Deliberately not "share your video": this hands off the
-                      app's URL (see useShare), never the recording. The label
-                      names the app so the affordance cannot be misread right
-                      after a download completes. */}
+                      app's URL (see useShare), never the recording. */}
                   Invite someone to Studio
-                </Button>
-
-                <Button
-                  variant="secondary"
-                  size="md"
-                  onClick={() => {
-                    setStep('platform');
-                    setExportResult(null);
-                    setExportProgress(0);
-                  }}
-                  className="w-full"
-                >
-                  Export for Another Platform
                 </Button>
 
                 <Button
@@ -781,15 +776,14 @@ export function ExportModal({
       <ConfirmDialog
         isOpen={confirmCancelOpen}
         title="Cancel export?"
-        message="The export progress so far will be lost. Your recording stays in the library."
+        message="Formats already finished stay available to download. The rest will stop and can be retried. Your recording stays in the library."
         confirmLabel="Cancel export"
         cancelLabel="Keep exporting"
         onConfirm={() => {
           setConfirmCancelOpen(false);
           onCancelExport?.();
-          setStep('platform');
-          setIsExporting(false);
-          setExportProgress(0);
+          // The runner settles (aborted variant + cancelled queue) and drives
+          // the sheet to the results screen with finished formats intact.
         }}
         onCancel={() => setConfirmCancelOpen(false)}
       />

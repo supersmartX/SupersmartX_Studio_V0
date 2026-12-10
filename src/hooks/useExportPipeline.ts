@@ -4,10 +4,10 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import type { ExportConfig, ExportJob, PlatformId, MasterRecording } from '@/types';
 import { saveLocalExport } from '@/lib/local-exports-store';
 import { createExportConfig } from '@/lib/export/export-config';
-import { encodeExport } from '@/lib/export/export-engine';
+import { encodeExport, probeExportSource } from '@/lib/export/export-engine';
+import type { RecordingSourceProbe } from '@/lib/export/export-engine';
 import { uploadCreatorExportToR2, ExportUploadError, describeUploadError } from '@/lib/export/export-upload';
 import { generateExportThumbnail } from '@/lib/export/export-thumbnail';
-import { assertEncodedFrame } from '@/lib/export/mp4-metadata';
 import { collectMp4Metadata, describeArtifactFailureForClient, verifyExportArtifact } from '@/lib/export/artifact-verification';
 import { assertExportSupported, UnsupportedBrowserError } from '@/lib/export/browser-support';
 
@@ -21,15 +21,18 @@ export { drawWatermark } from '@/lib/export/export-watermark';
  * (`verifyExportArtifact` — one authoritative path); this local gate means a
  * wrong file is caught BEFORE it is saved to the Library (Free local) or
  * uploaded (Creator), not after.
+ *
+ * This bounded ranged read is the ONLY local byte gate. (There used to be a
+ * second, full-buffer `assertEncodedFrame` pass ahead of it that copied the
+ * entire output into memory to re-derive the same dimensions — removed: the
+ * bounded verifier already checks coded dimensions from the moov the server
+ * will re-check, and a whole-file arrayBuffer() on a device already holding
+ * source + encode is the memory failure this path exists to avoid.)
  */
 async function verifyEncodedArtifact(
   blob: Blob,
   expected: { width: number; height: number; durationSeconds?: number | null; hasAudio?: boolean | null },
 ): Promise<void> {
-  // Bounded verification: reads ftyp+moov box bytes only (never the potentially
-  // multi-hundred-MB mdat payload) — same as the editor path and the server's
-  // /api/exports/complete. A full arrayBuffer() would duplicate the whole
-  // export in memory on a device already holding the encode alive.
   const collected = await collectMp4Metadata(
     async (offset, length) => new Uint8Array(await blob.slice(offset, offset + length).arrayBuffer()),
     blob.size,
@@ -73,7 +76,14 @@ function reportServerJob(serverJobId: string | undefined, body: { status: 'faile
 // Jobs that already reached a terminal state must not be PATCHed to 'failed'
 // (the unmount cleanup reports every in-flight job; done/error jobs have a
 // settled server row that a stray 'failed' would only contradict).
-const TERMINAL_EXPORT_STATUSES: ReadonlySet<ExportJob['status']> = new Set(['done', 'error']);
+const TERMINAL_EXPORT_STATUSES: ReadonlySet<ExportJob['status']> = new Set(['done', 'error', 'cancelled']);
+
+function safeRevokeObjectURL(url: string | undefined): void {
+  if (!url) return;
+  try {
+    if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+  } catch {}
+}
 
 // fetch() network failures reject with TypeError (Chromium 'Failed to fetch',
 // Safari 'Load failed', Firefox 'NetworkError...'). Map only that signature to
@@ -92,12 +102,41 @@ export function toExportErrorMessage(error: unknown, aborted: boolean): string |
   return error instanceof Error ? error.message : 'Export failed';
 }
 
+export interface UniversalExportOptions {
+  watermarkRequired?: boolean;
+  /** Linked project the variants belong to (Creator attach happens server-side). */
+  projectId?: string | null;
+  exportGroupId?: string;
+  onVariantUpdate?: (job: ExportJob) => void;
+}
+
+interface VariantRunOptions {
+  watermarkRequired?: boolean;
+  projectId?: string | null;
+  exportGroupId?: string;
+  probe?: RecordingSourceProbe;
+  onProgress?: (progress: number) => void;
+  onVariantUpdate?: (job: ExportJob) => void;
+}
+
+interface VariantContext {
+  master: MasterRecording;
+  config: ExportConfig;
+  watermarkRequired?: boolean;
+  projectId?: string | null;
+  exportGroupId?: string;
+  probe?: RecordingSourceProbe;
+}
+
 interface UseExportPipelineReturn {
   exportConfig: ExportConfig | null;
   exportJobs: ExportJob[];
   setExportConfig: (config: ExportConfig | null) => void;
   selectPlatform: (platformId: PlatformId, sourceWidth: number, sourceHeight: number, maxResolution?: { width: number; height: number }) => ExportConfig;
   startExport: (master: MasterRecording, onProgress?: (progress: number) => void, watermarkRequired?: boolean) => Promise<ExportJob>;
+  startUniversalExport: (master: MasterRecording, configs: ExportConfig[], options?: UniversalExportOptions) => Promise<ExportJob[]>;
+  retryExportVariant: (jobId: string, options?: UniversalExportOptions) => Promise<ExportJob>;
+  cancelUniversalExport: () => void;
   cancelExport: (jobId: string) => void;
   clearJobs: () => void;
   generateThumbnail: (master: MasterRecording, timeSeconds?: number) => Promise<string>;
@@ -109,6 +148,8 @@ export function useExportPipeline(): UseExportPipelineReturn {
   const abortControllerRef = useRef<Map<string, AbortController>>(new Map());
   const mountedRef = useRef(true);
   const jobsRef = useRef<ExportJob[]>([]);
+  const variantContextRef = useRef<Map<string, VariantContext>>(new Map());
+  const universalCancelledRef = useRef(false);
 
   useEffect(() => { jobsRef.current = exportJobs; }, [exportJobs]);
 
@@ -119,7 +160,7 @@ export function useExportPipeline(): UseExportPipelineReturn {
       jobsRef.current.forEach((job) => { if (job.serverJobId && !TERMINAL_EXPORT_STATUSES.has(job.status)) reportServerJob(job.serverJobId, { status: 'failed', errorMessage: 'Export interrupted' }); });
       abortControllerRef.current.forEach((controller) => controller.abort());
       abortControllerRef.current.clear();
-      jobsRef.current.forEach((job) => { if (job.previewUrl) URL.revokeObjectURL(job.previewUrl); });
+      jobsRef.current.forEach((job) => safeRevokeObjectURL(job.previewUrl));
     };
   }, []);
 
@@ -129,105 +170,153 @@ export function useExportPipeline(): UseExportPipelineReturn {
     return config;
   }, []);
 
-  const startExport = useCallback(async (master: MasterRecording, onProgress?: (progress: number) => void, watermarkRequired?: boolean): Promise<ExportJob> => {
-    if (!exportConfig) throw new Error('No export config');
+  /**
+   * One variant end-to-end: support gate → (Creator) server job → encode →
+   * bounded byte verification → save/upload → completed. Progress is capped
+   * at 99 in every stage; 100 is written only with the verified+saved
+   * `completed` transition, so the UI can never show a finished export whose
+   * file does not exist yet.
+   */
+  const runVariant = useCallback(async (
+    master: MasterRecording,
+    config: ExportConfig,
+    opts: VariantRunOptions,
+  ): Promise<ExportJob> => {
+    const { watermarkRequired, projectId, exportGroupId, probe, onProgress, onVariantUpdate } = opts;
     const jobId = newJobId();
     const abortController = new AbortController();
     abortControllerRef.current.set(jobId, abortController);
-    const job: ExportJob = { id: jobId, masterId: master.id, config: exportConfig, status: 'pending', progress: 0 };
-    setExportJobs((prev) => [...prev, job]);
+    variantContextRef.current.set(jobId, { master, config, watermarkRequired, projectId, exportGroupId, probe });
+
+    let current: ExportJob = {
+      id: jobId, masterId: master.id, config, status: 'pending', stage: 'preparing', progress: 0,
+      ...(exportGroupId ? { exportGroupId } : {}),
+    };
+    const apply = (patch: Partial<ExportJob>) => {
+      current = { ...current, ...patch, progress: patch.stage === 'completed' ? 100 : Math.min(99, patch.progress ?? current.progress) };
+      if (mountedRef.current) setExportJobs((prev) => prev.map((item) => item.id === jobId ? current : item));
+      if (mountedRef.current) {
+        try { onVariantUpdate?.({ ...current }); } catch {}
+      }
+    };
+    setExportJobs((prev) => [...prev, current]);
+    try { onVariantUpdate?.({ ...current }); } catch {}
 
     let serverJobId: string | undefined;
+    const fail = (message: string): ExportJob => {
+      apply({ status: 'error', stage: 'failed', error: message });
+      reportServerJob(serverJobId, { status: 'failed', errorMessage: message });
+      return current;
+    };
+
     try {
       // STATE 20: refuse BEFORE the job is announced as encoding. A browser that
       // cannot encode H.264 would otherwise sit at "Exporting... 0%" with no
       // error and no way out, because the failure is a stall rather than a throw.
       // This must run before the server job is created so a refusal costs no
       // quota and leaves no row behind.
-      await assertExportSupported(exportConfig.outputWidth, exportConfig.outputHeight);
-    } catch (error) {
-      const message =
-        error instanceof UnsupportedBrowserError
-          ? error.message
-          : toExportErrorMessage(error, false) ?? 'Export failed';
-      const failedJob: ExportJob = { ...job, status: 'error', error: message };
-      if (mountedRef.current) setExportJobs((prev) => prev.map((item) => item.id === jobId ? failedJob : item));
-      abortControllerRef.current.delete(jobId);
-      return failedJob;
-    }
+      try {
+        await assertExportSupported(config.outputWidth, config.outputHeight);
+      } catch (error) {
+        const message =
+          error instanceof UnsupportedBrowserError
+            ? error.message
+            : toExportErrorMessage(error, false) ?? 'Export failed';
+        return fail(message);
+      }
 
-    try {
       if (!watermarkRequired) {
         try {
-          const response = await fetch('/api/export-jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ config: exportConfig }), signal: abortController.signal });
+          const response = await fetch('/api/export-jobs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              config: {
+                ...config,
+                masterRecordingId: master.id,
+                ...(exportGroupId ? { exportGroupId } : {}),
+                ...(projectId ? { projectId } : {}),
+              },
+            }),
+            signal: abortController.signal,
+          });
           if (response.ok) { const data = await response.json(); if (typeof data.jobId === 'string' && data.jobId.length > 0) serverJobId = data.jobId; }
         } catch {}
       }
       if (serverJobId) await fetch(`/api/export-jobs/${serverJobId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'encoding' }), signal: abortController.signal }).catch(() => {});
-      setExportJobs((prev) => prev.map((item) => item.id === jobId ? { ...item, status: 'encoding', serverJobId, progress: 0 } : item));
+      apply({ status: 'encoding', stage: 'encoding', serverJobId, progress: 0 });
 
       let lastReportedBucket = -1;
       let lastReportedProgress = 0;
-      const encoded = await encodeExport({ master, config: exportConfig, signal: abortController.signal, watermarkRequired: watermarkRequired || false, onProgress: (progress) => {
-        onProgress?.(progress);
-        const bucket = Math.floor(progress * 10);
-        if (serverJobId && bucket > lastReportedBucket) { lastReportedBucket = bucket; lastReportedProgress = Math.max(lastReportedProgress, Math.round(progress * 100)); fetch(`/api/export-jobs/${serverJobId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'encoding', progress: Math.round(progress * 100) }), signal: abortController.signal }).catch(() => {}); }
-      }});
+      const encoded = await encodeExport({
+        master, config, signal: abortController.signal, watermarkRequired: watermarkRequired || false, probe,
+        onProgress: (progress) => {
+          onProgress?.(progress);
+          const clamped = Math.min(1, Math.max(0, progress));
+          apply({ stage: 'encoding', progress: Math.round(clamped * 90) });
+          const bucket = Math.floor(clamped * 10);
+          if (serverJobId && bucket > lastReportedBucket) {
+            lastReportedBucket = bucket;
+            lastReportedProgress = Math.max(lastReportedProgress, Math.min(99, Math.round(clamped * 100)));
+            fetch(`/api/export-jobs/${serverJobId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'encoding', progress: Math.min(99, Math.round(clamped * 100)) }), signal: abortController.signal }).catch(() => {});
+          }
+        },
+      });
       const resultBlob = encoded.blob;
 
-      if (!mountedRef.current) { abortControllerRef.current.delete(jobId); return job; }
-      if (resultBlob.size < 100) {
-        const failedJob: ExportJob = { ...job, status: 'error', error: 'Empty file produced', serverJobId };
-        setExportJobs((prev) => prev.map((item) => item.id === jobId ? failedJob : item));
-        fetch(`/api/export-jobs/${serverJobId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'failed', errorMessage: 'Empty file produced' }), signal: abortController.signal }).catch(() => {});
-        abortControllerRef.current.delete(jobId);
-        return failedJob;
-      }
+      if (!mountedRef.current) return current;
+      if (resultBlob.size < 100) return fail('Empty file produced');
 
-      // STATE 7: the requested frame is an intention; these are the bytes the
-      // user would actually download. A mismatch is rejected here so the object
-      // is never uploaded and the quota is never spent on a wrong file.
-      // PHASE 3: the same block then runs the FULL artifact verification —
-      // container, streams, duration vs the authoritative master duration,
-      // audio the encoder really muxed — so an artifact that parses but is
-      // wrong (silent, wrong length, truncated) also dies here, for Free
-      // local saves and Creator uploads alike.
+      // The encoder finished muxing — that is `finalizing`, not completion.
+      // The file earns completion only after the bounded byte verification
+      // below passes and the artifact is saved (Free) or uploaded+completed
+      // (Creator, server-verified inside /complete).
+      apply({ stage: 'finalizing', progress: 90 });
+      apply({ stage: 'verifying', progress: 95 });
       try {
-        await assertEncodedFrame(resultBlob, { width: exportConfig.outputWidth, height: exportConfig.outputHeight }, exportConfig.platformId);
         await verifyEncodedArtifact(resultBlob, {
-          width: exportConfig.outputWidth,
-          height: exportConfig.outputHeight,
+          width: config.outputWidth,
+          height: config.outputHeight,
           durationSeconds: master.duration,
           hasAudio: encoded.hasAudio,
         });
       } catch (e) {
-        const message = e instanceof Error ? e.message : 'Export failed verification';
-        const failedJob: ExportJob = { ...job, status: 'error', error: message, serverJobId };
-        setExportJobs((prev) => prev.map((item) => item.id === jobId ? failedJob : item));
-        fetch(`/api/export-jobs/${serverJobId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'failed', errorMessage: message }), signal: abortController.signal }).catch(() => {});
-        abortControllerRef.current.delete(jobId);
-        return failedJob;
+        return fail(e instanceof Error ? e.message : 'Export failed verification');
       }
-      setExportJobs((prev) => prev.map((item) => item.id === jobId ? { ...item, status: 'uploading' } : item));
 
+      apply({ stage: 'saving', progress: 97 });
       let exportId: string | undefined;
       let r2Key: string | undefined;
       if (watermarkRequired) {
-        try { await saveLocalExport({ id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, blob: resultBlob, platform: exportConfig.platformId, outputWidth: exportConfig.outputWidth, outputHeight: exportConfig.outputHeight, fileSize: resultBlob.size }); } catch {}
+        // Awaited: a failed local save fails THIS variant (retryable) instead
+        // of reporting completion for a Library row that was never written.
+        try {
+          await saveLocalExport({
+            id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            blob: resultBlob,
+            platform: config.platformId,
+            outputWidth: config.outputWidth,
+            outputHeight: config.outputHeight,
+            fileSize: resultBlob.size,
+            masterRecordingId: master.id,
+            exportGroupId: exportGroupId ?? null,
+            projectId: projectId ?? null,
+          });
+        } catch (e) {
+          return fail(e instanceof Error ? `Could not save the export on this device: ${e.message}` : 'Could not save the export on this device.');
+        }
       } else {
-        // Upload progress rides the existing 10%-bucket PATCH pattern, mapped
-        // into the tail band (90-99) and never allowed to regress below the
-        // progress the encode phase already reported. `completed` (100) stays
-        // server-only.
+        // Upload progress rides the tail band 97-99 and never regresses;
+        // `completed` (100) stays server-owned.
         let lastUploadBucket = -1;
-        const uploaded = await uploadCreatorExportToR2(resultBlob, exportConfig, master.duration, abortController.signal, serverJobId, encoded.hasAudio, (fraction) => {
-          const bucket = Math.floor(fraction * 10);
+        const uploaded = await uploadCreatorExportToR2(resultBlob, config, master.duration, abortController.signal, serverJobId, encoded.hasAudio, (fraction) => {
+          const bucket = Math.floor(Math.min(1, Math.max(0, fraction)) * 10);
           if (bucket > lastUploadBucket) {
             lastUploadBucket = bucket;
-            const next = Math.min(99, Math.max(lastReportedProgress, 90 + bucket));
+            const next = Math.min(99, Math.max(lastReportedProgress, 97 + bucket));
             if (next > lastReportedProgress) {
               lastReportedProgress = next;
-              setExportJobs((prev) => prev.map((item) => item.id === jobId ? { ...item, status: 'uploading', progress: next } : item));
+              apply({ status: 'uploading', stage: 'saving', progress: next });
               if (serverJobId) fetch(`/api/export-jobs/${serverJobId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'uploading', progress: next }), signal: abortController.signal }).catch(() => {});
             }
           }
@@ -236,37 +325,129 @@ export function useExportPipeline(): UseExportPipelineReturn {
         r2Key = uploaded.r2Key;
         if (uploaded.serverJobId) serverJobId = uploaded.serverJobId;
       }
-      if (!mountedRef.current) { abortControllerRef.current.delete(jobId); return job; }
-      const completedJob: ExportJob = { ...job, status: 'done', exportId, r2Key, previewUrl: URL.createObjectURL(resultBlob), resultBlob, serverJobId, progress: 100 };
-      setExportJobs((prev) => prev.map((item) => item.id === jobId ? completedJob : item));
-      abortControllerRef.current.delete(jobId);
-      return completedJob;
+      if (!mountedRef.current) return current;
+      apply({ status: 'done', stage: 'completed', exportId, r2Key, previewUrl: URL.createObjectURL(resultBlob), resultBlob, serverJobId, progress: 100 });
+      return current;
     } catch (error) {
       const aborted = abortController.signal.aborted || (error instanceof DOMException && error.name === 'AbortError');
       reportServerJob(serverJobId, { status: 'failed', errorMessage: aborted ? 'Cancelled by user' : error instanceof Error ? error.message : 'Export failed' });
-      const failedJob: ExportJob = { ...job, status: aborted ? 'pending' : 'error', error: toExportErrorMessage(error, aborted) };
-      if (mountedRef.current) setExportJobs((prev) => prev.map((item) => item.id === jobId ? failedJob : item));
+      if (aborted) {
+        apply({ status: 'cancelled', stage: 'cancelled' });
+      } else {
+        apply({ status: 'error', stage: 'failed', error: toExportErrorMessage(error, false) });
+      }
+      return current;
+    } finally {
       abortControllerRef.current.delete(jobId);
-      return failedJob;
     }
-  }, [exportConfig]);
+  }, []);
+
+  /** Legacy single-platform entry point (kept for existing callers/tests). */
+  const startExport = useCallback(async (master: MasterRecording, onProgress?: (progress: number) => void, watermarkRequired?: boolean): Promise<ExportJob> => {
+    if (!exportConfig) throw new Error('No export config');
+    return runVariant(master, exportConfig, { watermarkRequired, onProgress });
+  }, [exportConfig, runVariant]);
+
+  /**
+   * Universal export: probe the source once, then run each variant
+   * sequentially (bounded memory — one encode at a time; each blob is
+   * verified and saved/uploaded before the next starts). A failed variant
+   * never discards successful ones; cancel marks the rest cancelled.
+   */
+  const startUniversalExport = useCallback(async (
+    master: MasterRecording,
+    configs: ExportConfig[],
+    options: UniversalExportOptions = {},
+  ): Promise<ExportJob[]> => {
+    const exportGroupId = options.exportGroupId ?? `group-${master.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    universalCancelledRef.current = false;
+
+    let probe: RecordingSourceProbe | undefined;
+    try {
+      probe = await probeExportSource(master);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not read the recording.';
+      const failed = configs.map((config) => {
+        const job: ExportJob = {
+          id: newJobId(), masterId: master.id, config, status: 'error', stage: 'failed', progress: 0, error: message, exportGroupId,
+        };
+        variantContextRef.current.set(job.id, { master, config, watermarkRequired: options.watermarkRequired, projectId: options.projectId, exportGroupId });
+        return job;
+      });
+      setExportJobs((prev) => [...prev, ...failed]);
+      failed.forEach((job) => { try { options.onVariantUpdate?.({ ...job }); } catch {} });
+      return failed;
+    }
+
+    const results: ExportJob[] = [];
+    for (const config of configs) {
+      if (universalCancelledRef.current) {
+        const job: ExportJob = {
+          id: newJobId(), masterId: master.id, config, status: 'cancelled', stage: 'cancelled', progress: 0, exportGroupId,
+        };
+        variantContextRef.current.set(job.id, { master, config, watermarkRequired: options.watermarkRequired, projectId: options.projectId, exportGroupId, probe });
+        setExportJobs((prev) => [...prev, job]);
+        try { options.onVariantUpdate?.({ ...job }); } catch {}
+        results.push(job);
+        continue;
+      }
+      const job = await runVariant(master, config, {
+        watermarkRequired: options.watermarkRequired,
+        projectId: options.projectId,
+        exportGroupId,
+        probe,
+        onVariantUpdate: options.onVariantUpdate,
+      });
+      results.push(job);
+    }
+    return results;
+  }, [runVariant]);
+
+  /** Re-runs ONE failed variant with its original master/config/probe. */
+  const retryExportVariant = useCallback(async (jobId: string, options: UniversalExportOptions = {}): Promise<ExportJob> => {
+    const ctx = variantContextRef.current.get(jobId);
+    if (!ctx) throw new Error('This variant can no longer be retried. Export again from the recording.');
+    variantContextRef.current.delete(jobId);
+    setExportJobs((prev) => {
+      const found = prev.find((item) => item.id === jobId);
+      safeRevokeObjectURL(found?.previewUrl);
+      return prev.filter((item) => item.id !== jobId);
+    });
+    universalCancelledRef.current = false;
+    return runVariant(ctx.master, ctx.config, {
+      watermarkRequired: ctx.watermarkRequired,
+      projectId: options.projectId ?? ctx.projectId,
+      exportGroupId: ctx.exportGroupId,
+      probe: ctx.probe,
+      onVariantUpdate: options.onVariantUpdate,
+    });
+  }, [runVariant]);
+
+  /** Stops the active universal run: current variant aborts, queued variants
+   *  are marked cancelled by the runner loop; completed variants stay. */
+  const cancelUniversalExport = useCallback(() => {
+    universalCancelledRef.current = true;
+    abortControllerRef.current.forEach((controller) => controller.abort());
+  }, []);
 
   const cancelExport = useCallback((jobId: string) => {
     const controller = abortControllerRef.current.get(jobId);
     if (controller) { controller.abort(); abortControllerRef.current.delete(jobId); }
     const job = jobsRef.current.find((item) => item.id === jobId);
     if (job?.serverJobId) reportServerJob(job.serverJobId, { status: 'failed', errorMessage: 'Cancelled by user' });
-    setExportJobs((prev) => { const found = prev.find((item) => item.id === jobId); if (found?.previewUrl) URL.revokeObjectURL(found.previewUrl); return prev.filter((item) => item.id !== jobId); });
+    setExportJobs((prev) => { const found = prev.find((item) => item.id === jobId); safeRevokeObjectURL(found?.previewUrl); return prev.filter((item) => item.id !== jobId); });
   }, []);
 
   const clearJobs = useCallback(() => {
-    jobsRef.current.forEach((job) => { if (job.serverJobId) reportServerJob(job.serverJobId, { status: 'failed', errorMessage: 'Cancelled by user' }); });
+    universalCancelledRef.current = true;
+    jobsRef.current.forEach((job) => { if (job.serverJobId && !TERMINAL_EXPORT_STATUSES.has(job.status)) reportServerJob(job.serverJobId, { status: 'failed', errorMessage: 'Cancelled by user' }); });
     abortControllerRef.current.forEach((controller) => controller.abort());
     abortControllerRef.current.clear();
-    setExportJobs((prev) => { prev.forEach((job) => { if (job.previewUrl) URL.revokeObjectURL(job.previewUrl); }); return []; });
+    variantContextRef.current.clear();
+    setExportJobs((prev) => { prev.forEach((job) => safeRevokeObjectURL(job.previewUrl)); return []; });
   }, []);
 
   const generateThumbnail = useCallback(generateExportThumbnail, []);
 
-  return { exportConfig, exportJobs, setExportConfig, selectPlatform, startExport, cancelExport, clearJobs, generateThumbnail };
+  return { exportConfig, exportJobs, setExportConfig, selectPlatform, startExport, startUniversalExport, retryExportVariant, cancelUniversalExport, cancelExport, clearJobs, generateThumbnail };
 }

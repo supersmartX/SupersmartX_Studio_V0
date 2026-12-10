@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { resetDb } from '@/__tests__/helpers/db';
+import { resetDb } from '@/test/helpers/db';
 import { setMigrated } from '@/lib/db/index';
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';
 
 // Regression tests for the MIME enforcement at upload completion (finding #1).
 // The presigned PUT does not sign the Content-Type header, so the complete

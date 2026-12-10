@@ -54,8 +54,8 @@ vi.mock('@/lib/r2', () => ({
 import { auth } from '@/auth';
 import { headObject, deleteRecording, getObjectRange } from '@/lib/r2';
 import { POST as completePOST } from '@/app/api/exports/complete/route';
-import { resetDb, getDb } from '@/__tests__/helpers/db';
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { resetDb, getDb } from '@/test/helpers/db';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';
 import {
   setMigrated,
   createUser,

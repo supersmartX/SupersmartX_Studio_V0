@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { PlatformPreviewSwitcher } from '@/components/studio/PlatformPreviewSwitcher';
+import { PlatformPreviewSwitcher } from '@/components/studio/library/PlatformPreviewSwitcher';
 import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
 
 /**

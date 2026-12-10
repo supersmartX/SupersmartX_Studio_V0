@@ -11,7 +11,7 @@ import { MediaAssetListRow } from '@/components/library/MediaAssetListRow';
 import { ProjectPickerModal } from '@/components/library/ProjectPickerModal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ViewToggle, type ViewMode } from '@/components/ui/ViewToggle';
-import { RecordingsPanel } from '@/components/studio/LibraryPanel';
+import { RecordingsPanel } from '@/components/studio/library/LibraryPanel';
 import { getNextRovingTabValue } from '@/lib/ui/roving-tabs';
 import {
   filterLibraryAssets,
@@ -348,7 +348,9 @@ export default function LibraryPage() {
               // recording intent; the Studio adopts it verbatim — no fork,
               // no re-save — and opens Review with export settings raised.
               onExportRecording={(recording) => {
-                router.push(`/studio?recording=${encodeURIComponent(recording.id)}`);
+                // The export flow lives on /studio/record — the /studio landing
+                // page ignores ?recording= and would silently drop the take.
+                router.push(`/studio/record?recording=${encodeURIComponent(recording.id)}`);
               }}
             />
           )}

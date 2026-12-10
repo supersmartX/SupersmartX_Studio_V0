@@ -20,7 +20,7 @@ import { InteractionPreferencesCard } from '@/components/settings/InteractionPre
 import { PrivacyCard } from '@/components/settings/PrivacyCard';
 import { formatBillingDate, humanizeAccountStatus } from '@/lib/billing/humanize';
 import { isCreatorPlan } from '@/lib/entitlements';
-import { isSafeHttpUrl } from '@/utils/url';
+import { isSafeHttpUrl } from '@/lib/utils/url';
 
 /**
  * The account surface: profile, plan state, and the billing actions.

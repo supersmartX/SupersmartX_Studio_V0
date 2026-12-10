@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { resetDb } from '@/__tests__/helpers/db';
+import { resetDb } from '@/test/helpers/db';
 import { setMigrated } from '@/lib/db/index';
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';
 
 // The media-assets lib talks to R2 for signed URLs and object deletion. The
 // accounting under test lives in the database layer, so R2 is replaced with

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { ReviewStatusLine } from '@/components/studio/ReviewStatusLine';
+import { ReviewStatusLine } from '@/components/studio/playback/ReviewStatusLine';
 
 /**
  * IA §3.2 — review-time status honesty. The pill that survives into review

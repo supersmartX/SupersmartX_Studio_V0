@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import '@/__tests__/helpers/db'; // registers the per-test TRUNCATE isolation
+import '@/test/helpers/db'; // registers the per-test TRUNCATE isolation
 import {
   createUser,
   createPendingOrder,
@@ -69,4 +69,4 @@ describeDb('createPendingOrder verifies the row actually landed', () => {
     expect(await tryClaimWebhookOrder('o-dup')).toBe(false);
   });
 });
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';

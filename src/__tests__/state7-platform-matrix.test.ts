@@ -37,7 +37,7 @@ import { auth } from '@/auth';
 import { headObject } from '@/lib/r2';
 import { POST as presignedPOST } from '@/app/api/exports/presigned-put/route';
 import { POST as completePOST } from '@/app/api/exports/complete/route';
-import { resetDb } from '@/__tests__/helpers/db';
+import { resetDb } from '@/test/helpers/db';
 import { setMigrated, createUser, updateUserPlanById, findExportByIdAndUser } from '@/lib/db';
 import { createExportConfig, getDefaultCrop } from '@/lib/export/export-config';
 import { computeCanvasSourceRect } from '@/lib/composition';
@@ -379,17 +379,18 @@ describeDb('the encoded bytes are checked before anything is uploaded', () => {
   it('the pipeline gates every upload on real MP4 bytes', () => {
     const pipeline = readFileSync(join(process.cwd(), 'src/hooks/useExportPipeline.ts'), 'utf-8');
 
-    // Previously absent: the pipeline only checked size and shipped whatever
-    // came back. At launch only the single-export path exists (batch removed),
-    // so exactly one gate must guard the one upload path.
-    const calls = pipeline.match(/await assertEncodedFrame\(/g) ?? [];
+    // Universal export: every variant runs through the one bounded artifact
+    // verifier before save/upload. The former full-buffer assertEncodedFrame
+    // pass (whole output copied into memory to re-derive dimensions the
+    // bounded moov parse already checks) is gone from the pipeline — the
+    // function itself stays covered directly by the next test.
+    const calls = pipeline.match(/await verifyEncodedArtifact\(/g) ?? [];
     expect(calls.length).toBe(1);
-    expect(pipeline).toContain(
-      "import { assertEncodedFrame } from '@/lib/export/mp4-metadata'"
-    );
+    expect(pipeline).not.toContain("from '@/lib/export/mp4-metadata'");
+    expect(pipeline).not.toContain('await assertEncodedFrame(');
 
     // The gate must sit before the upload, or it is decorative.
-    const singleGate = pipeline.indexOf('await assertEncodedFrame(resultBlob');
+    const singleGate = pipeline.indexOf('await verifyEncodedArtifact(resultBlob');
     const singleUpload = pipeline.indexOf('uploadCreatorExportToR2(resultBlob', singleGate);
     expect(singleGate).toBeGreaterThan(-1);
     expect(singleUpload).toBeGreaterThan(singleGate);
@@ -432,4 +433,4 @@ describeDb('the encoded bytes are checked before anything is uploaded', () => {
     ).rejects.toThrow(/failed verification/i);
   });
 });
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';

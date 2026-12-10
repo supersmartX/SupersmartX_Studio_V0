@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import type { Session } from 'next-auth';
-import { resetDb, getDb } from '@/__tests__/helpers/db';
+import { resetDb, getDb } from '@/test/helpers/db';
 import { setMigrated } from '@/lib/db/index';
 
 vi.mock('@/auth', () => ({ auth: vi.fn() }));
@@ -92,4 +92,4 @@ describeDb('export concurrency guard', () => {
     expect(res.status).toBe(201);
   });
 });
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';

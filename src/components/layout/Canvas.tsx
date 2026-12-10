@@ -2,7 +2,7 @@
 
 import { ReactNode } from 'react';
 import { EyeIcon } from '@/components/icons';
-import { ReviewPlayer } from '@/components/studio/ReviewPlayer';
+import { ReviewPlayer } from '@/components/studio/playback/ReviewPlayer';
 import type { AspectRatio } from '@/types';
 import { getPreviewBoxContainerStyle, getPreviewBoxStyle } from '@/lib/composition';
 import type { PremiumVisualConfig } from '@/config/composition-presets';

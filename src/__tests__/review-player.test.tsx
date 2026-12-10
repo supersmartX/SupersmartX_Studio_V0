@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, act } from '@testing-library/react';
-import { ReviewPlayer } from '@/components/studio/ReviewPlayer';
+import { ReviewPlayer } from '@/components/studio/playback/ReviewPlayer';
 
 /**
  * Review playback contract.

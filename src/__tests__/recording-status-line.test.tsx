@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { RecordingStatusLine } from '@/components/studio/RecordingStatusLine';
+import { RecordingStatusLine } from '@/components/studio/recording/RecordingStatusLine';
 
 /**
  * Phase 13 status line — every state it can display is REAL, so a fake one

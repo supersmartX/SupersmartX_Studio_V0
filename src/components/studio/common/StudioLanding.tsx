@@ -13,7 +13,7 @@ import { importFileAsDeviceProject } from '@/lib/device-project-import';
 import { mediaTypeOfFile, probeMediaDuration } from '@/lib/media-import';
 import { uploadMediaToStorage } from '@/lib/media-upload';
 import { validateUploadFile } from '@/lib/upload-validation';
-import { formatTime, formatDate } from '@/utils/format';
+import { formatTime, formatDate } from '@/lib/utils/format';
 import { CameraIcon, FilmIcon, LibraryIcon, ProjectsIcon, SparkleIcon } from '@/components/icons';
 
 interface ProjectSummary {

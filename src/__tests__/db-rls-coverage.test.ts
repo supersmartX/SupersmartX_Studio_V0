@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getPrisma } from '@/lib/db/prisma';
-import { HAS_TEST_DB } from './helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';
 
 // Supabase database linters 0013 (rls_disabled_in_public) and 0023
 // (sensitive_columns_exposed) flagged the public tables introduced by the

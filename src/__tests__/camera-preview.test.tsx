@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
-import { CameraPreview } from '@/components/studio/CameraPreview';
+import { CameraPreview } from '@/components/studio/recording/CameraPreview';
 
 // The remount-after-review play() race: attaching a fresh stream to a fresh
 // video element can transiently reject. The preview must retry once before

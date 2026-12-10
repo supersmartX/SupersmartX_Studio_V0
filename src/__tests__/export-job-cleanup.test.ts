@@ -9,7 +9,7 @@ vi.mock('@/lib/r2', () => ({
 
 import { deleteRecording } from '@/lib/r2';
 import { GET, POST } from '@/app/api/export-jobs/cleanup/route';
-import { resetDb, getDb } from '@/__tests__/helpers/db';
+import { resetDb, getDb } from '@/test/helpers/db';
 import { setMigrated, createUser, createExport, findExportById } from '@/lib/db';
 
 // Database-backed suite: runs only when DATABASE_URL points at a throwaway
@@ -248,4 +248,4 @@ describeDb('GET /api/export-jobs/cleanup — what it may and may not delete', ()
     expect(await jobExists(outside.jobId)).toBe(false);
   });
 });
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';

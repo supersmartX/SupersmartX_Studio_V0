@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { TransportBar } from '@/components/layout/TransportBar';
-import { WebcamToolbar } from '@/components/studio/WebcamToolbar';
+import { WebcamToolbar } from '@/components/studio/recording/WebcamToolbar';
 import { DEFAULT_WEBCAM_OVERLAY } from '@/lib/recording/webcam-overlay';
 
 /**

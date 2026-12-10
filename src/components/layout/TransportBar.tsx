@@ -3,7 +3,7 @@
 import { useRef, useCallback, useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import type { RecordingState, CaptureSource } from '@/types';
-import { formatTime } from '@/utils/format';
+import { formatTime } from '@/lib/utils/format';
 import {
   CameraIcon,
   CameraOffIcon,
@@ -18,7 +18,7 @@ import {
   ScreenWebcamIcon,
   StopIcon,
 } from '@/components/icons';
-import { DailyRecordingIndicator } from '@/components/studio/DailyRecordingIndicator';
+import { DailyRecordingIndicator } from '@/components/studio/recording/DailyRecordingIndicator';
 
 /**
  * Stable id for the line that names the current Start blocker.

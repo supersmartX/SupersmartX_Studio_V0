@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { StudioLanding } from '@/components/studio/StudioLanding';
+import { StudioLanding } from '@/components/studio/common/StudioLanding';
 
 export const metadata: Metadata = {
   title: 'Studio — SupersmartX Studio',

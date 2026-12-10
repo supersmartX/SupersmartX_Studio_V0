@@ -90,7 +90,7 @@ vi.mock('@/components/library/MediaAssetCard', () => ({
   ),
 }));
 
-import { RecordingsPanel } from '@/components/studio/LibraryPanel';
+import { RecordingsPanel } from '@/components/studio/library/LibraryPanel';
 import LibraryPage from '@/app/library/page';
 
 const TAKE_A = new Blob(['take-a-bytes'], { type: 'video/webm' });

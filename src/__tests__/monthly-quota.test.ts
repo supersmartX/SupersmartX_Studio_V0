@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { resetDb } from '@/__tests__/helpers/db';
+import { resetDb } from '@/test/helpers/db';
 import { setMigrated } from '@/lib/db/index';
 import { createUser, getMonthlyExportCount, atomicTryConsumeMonthlyExport, atomicRevertMonthlyExport, createExport } from '@/lib/db';
 import { getCurrentPeriod } from '@/lib/db';
@@ -87,4 +87,4 @@ describeDb('monthly export quota atomic', () => {
     expect(getCurrentPeriod(new Date(Date.UTC(2026,11,31)))).toBe('2026-12');
   });
 });
-import { HAS_TEST_DB } from '@/__tests__/helpers/test-database';
+import { HAS_TEST_DB } from '@/test/helpers/test-database';

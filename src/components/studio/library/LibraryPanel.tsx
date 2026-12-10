@@ -3,14 +3,14 @@
 import { useState, useEffect, useCallback, useRef, memo } from 'react';
 import { getAllRecordings, deleteRecording, renameRecording, type StoredRecording } from '@/lib/recording-store';
 import { getAllLocalExports, deleteLocalExport, LOCAL_EXPORTS_CHANGED_EVENT, type LocalExport } from '@/lib/local-exports-store';
-import { formatTime, formatRelativeTime, formatDate, formatFileSize, formatQualityLabel, formatRecordingFormat, exportStatusLabel, platformDisplayName } from '@/utils/format';
+import { formatTime, formatRelativeTime, formatDate, formatFileSize, formatQualityLabel, formatRecordingFormat, exportStatusLabel, platformDisplayName } from '@/lib/utils/format';
 import { isCreatorPlan } from '@/lib/entitlements';
 import { setPendingDownload, stashPendingDownloadExportId } from '@/lib/auth-guard';
 import { useDismissOnOutsideClick } from '@/hooks/useDismissOnOutsideClick';
 import { Modal } from '@/components/ui/Modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
-import { PlatformPreviewSwitcher } from '@/components/studio/PlatformPreviewSwitcher';
+import { PlatformPreviewSwitcher } from './PlatformPreviewSwitcher';
 import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
 import type { PlanType } from '@/types/db';
 import type { PlatformId } from '@/types';

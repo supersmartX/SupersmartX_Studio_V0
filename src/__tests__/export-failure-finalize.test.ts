@@ -4,7 +4,7 @@ import { useExportPipeline } from '@/hooks/useExportPipeline';
 import { encodeExport } from '@/lib/export/export-engine';
 import type { ExportJob, MasterRecording } from '@/types';
 
-vi.mock('@/lib/export/export-engine', () => ({ encodeExport: vi.fn() }));
+vi.mock('@/lib/export/export-engine', () => ({ encodeExport: vi.fn(), probeExportSource: vi.fn(async () => ({ sourceWidth: 1920, sourceHeight: 1080, includeAudio: false })) }));
 
 // This suite is about STATE 10 — a failed export must finalize its server job
 // so the concurrency slot is released. The STATE 20 capability gate sits ahead

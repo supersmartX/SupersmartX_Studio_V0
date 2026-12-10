@@ -54,6 +54,7 @@ const bundle = await esbuild.build({
   target: 'chrome120',
   write: false,
   alias: { '@': path.join(root, 'src') },
+  define: { 'process.env': '{}' },
   logLevel: 'warning',
 });
 const code = bundle.outputFiles[0].text;

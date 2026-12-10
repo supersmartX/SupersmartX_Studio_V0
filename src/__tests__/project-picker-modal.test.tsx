@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { ProjectPickerModal } from '@/components/studio/ProjectPickerModal';
+import { ProjectPickerModal } from '@/components/studio/library/ProjectPickerModal';
 
 /**
  * IA §3.2 — the in-studio project picker. Contract with the wire:

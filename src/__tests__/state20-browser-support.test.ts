@@ -100,22 +100,24 @@ describe('STATE 20 the pipeline gates before it announces work', () => {
     // Read through fs so this asserts on shipped source. A guard placed after
     // the POST would still pass every behavioural test above while letting an
     // unsupported browser create a job, burn quota, and then stall.
+    // (The single-variant legacy startExport now delegates to runVariant,
+    // which is where the gate lives for every export path.)
     const { readFileSync } = require('fs') as typeof import('fs');
     const { join } = require('path') as typeof import('path');
     const source = readFileSync(join(process.cwd(), 'src', 'hooks', 'useExportPipeline.ts'), 'utf8');
 
-    const start = source.indexOf('const startExport = useCallback');
+    const start = source.indexOf('const runVariant = useCallback');
     expect(start).toBeGreaterThan(-1);
-    const body = source.slice(start, source.indexOf('const cancelExport'));
+    const body = source.slice(start, source.indexOf('const startExport = useCallback'));
 
     const gate = body.indexOf('assertExportSupported(');
     const post = body.indexOf("fetch('/api/export-jobs'");
     const patch = body.indexOf("'encoding'");
 
-    expect(gate, 'the capability check must exist in startExport').toBeGreaterThan(-1);
-    expect(post, 'the server job POST must exist in startExport').toBeGreaterThan(-1);
+    expect(gate, 'the capability check must exist in runVariant').toBeGreaterThan(-1);
+    expect(post, 'the server job POST must exist in runVariant').toBeGreaterThan(-1);
     expect(gate, 'the capability check must precede the server job POST').toBeLessThan(post);
-    expect(patch, 'the encoding transition must exist in startExport').toBeGreaterThan(-1);
+    expect(patch, 'the encoding transition must exist in runVariant').toBeGreaterThan(-1);
     expect(gate, 'the capability check must precede the encoding transition').toBeLessThan(patch);
   });
 
@@ -124,15 +126,15 @@ describe('STATE 20 the pipeline gates before it announces work', () => {
     const { join } = require('path') as typeof import('path');
     const source = readFileSync(join(process.cwd(), 'src', 'hooks', 'useExportPipeline.ts'), 'utf8');
 
-    const start = source.indexOf('const startExport = useCallback');
-    const body = source.slice(start, source.indexOf('const cancelExport'));
+    const start = source.indexOf('const runVariant = useCallback');
+    const body = source.slice(start, source.indexOf('const startExport = useCallback'));
     const gateIdx = body.indexOf('assertExportSupported(');
-    const catchIdx = body.indexOf('const failedJob', gateIdx);
+    const refusalIdx = body.indexOf('return fail(message)', gateIdx);
 
     expect(gateIdx).toBeGreaterThan(-1);
-    expect(catchIdx, 'the refusal path must set a terminal status').toBeGreaterThan(gateIdx);
-    // A terminal 'error' is what lets the modal return to the platform step and
-    // offer Retry; a job left in 'encoding' is the 0% hang.
-    expect(body.slice(catchIdx, catchIdx + 300)).toMatch(/status:\s*'error'/);
+    expect(refusalIdx, 'the refusal path must fail the job').toBeGreaterThan(gateIdx);
+    // A terminal 'error' is what lets the modal return to the results screen
+    // and offer Retry; a job left in 'encoding' is the 0% hang.
+    expect(body).toMatch(/status:\s*'error',\s*stage:\s*'failed'/);
   });
 });

@@ -70,7 +70,7 @@ vi.mock('@/lib/local-exports-store', () => ({
 }));
 
 import { useMasterRecording } from '@/hooks/useMasterRecording';
-import { RecordingsPanel } from '@/components/studio/LibraryPanel';
+import { RecordingsPanel } from '@/components/studio/library/LibraryPanel';
 
 const TAKE_A = new Blob(['take-a-bytes'], { type: 'video/webm' });
 const TAKE_B = new Blob(['take-b-bytes'], { type: 'video/webm' });

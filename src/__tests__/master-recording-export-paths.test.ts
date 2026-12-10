@@ -32,7 +32,7 @@ vi.mock('@/lib/recording-store', () => ({
   deleteRecording: (id: string) => store.deleteRecording(id),
 }));
 
-vi.mock('@/lib/export/export-engine', () => ({ encodeExport: vi.fn() }));
+vi.mock('@/lib/export/export-engine', () => ({ encodeExport: vi.fn(), probeExportSource: vi.fn(async () => ({ sourceWidth: 1920, sourceHeight: 1080, includeAudio: true })) }));
 
 // jsdom has neither WebCodecs nor a 2d canvas, so the STATE 20 gate would
 // refuse first and these tests would never reach the paths they are about.

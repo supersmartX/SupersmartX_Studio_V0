@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { PauseIcon, PlayIcon, AudioIcon, SpeakerMutedIcon, FullscreenIcon } from '@/components/icons';
-import { formatTime } from '@/utils/format';
+import { formatTime } from '@/lib/utils/format';
 import type { AspectRatio } from '@/types';
 import { ASPECT_RATIO_PRESETS } from '@/constants';
 import { GUEST_PREVIEW_MAX_SECONDS } from '@/lib/preview';

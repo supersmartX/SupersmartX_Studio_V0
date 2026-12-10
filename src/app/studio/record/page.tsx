@@ -29,7 +29,7 @@ import { useStudioCamera } from '@/hooks/useStudioCamera';
 import { useRecordingTimer } from '@/hooks/useRecordingTimer';
 import { useStudioUI } from '@/hooks/useStudioUI';
 import { useHydrated } from '@/hooks/useHydrated';
-import { getEntitlements, isCreatorPlan, isPlatformLockedForUser, canVoiceFollow } from '@/lib/entitlements';
+import { isCreatorPlan, isPlatformLockedForUser, canVoiceFollow } from '@/lib/entitlements';
 import { getPreviewCropGeometry } from '@/lib/composition';
 import { consumePendingDownloadExportId, hasPendingDownload } from '@/lib/auth-guard';
 import { isReviewState, resolveStudioPhase } from '@/lib/review-state';
@@ -48,35 +48,35 @@ import {
 } from '@/lib/recording/recovery';
 import { deleteChunkSession, type RecordingBackupState, type RecordingChunkSessionMeta } from '@/lib/recording/chunk-store';
 import { deriveRecorderLifecycle } from '@/lib/recording/lifecycle';
-import { RecordingRecoveryDialog } from '@/components/studio/RecordingRecoveryDialog';
+import { RecordingRecoveryDialog } from '@/components/studio/recording/RecordingRecoveryDialog';
 
 import { Header } from '@/components/layout/Header';
 import { AppShellFrame } from '@/components/shell/AppShell';
 import { useShell } from '@/components/shell/ShellContext';
 import { InspectorPanel } from '@/components/layout/InspectorPanel';
 import { Canvas } from '@/components/layout/Canvas';
-import { RecordingFormatPicker, FreeRotateNudge } from '@/components/studio/RecordingFormatPicker';
+import { RecordingFormatPicker, FreeRotateNudge } from '@/components/studio/recording/RecordingFormatPicker';
 import { TransportBar } from '@/components/layout/TransportBar';
 import { Footer } from '@/components/layout/Footer';
-import { CameraPreview } from '@/components/studio/CameraPreview';
-import { CameraOffOverlay } from '@/components/studio/CameraOffOverlay';
-import { TeleprompterOverlay } from '@/components/studio/TeleprompterOverlay';
-import { RecordingBadge } from '@/components/studio/RecordingBadge';
-import { Timer } from '@/components/studio/Timer';
-import { CountdownOverlay } from '@/components/studio/CountdownOverlay';
-import { InitOverlay } from '@/components/studio/InitOverlay';
-import { FocalGuideway } from '@/components/studio/FocalGuideway';
+import { CameraPreview } from '@/components/studio/recording/CameraPreview';
+import { CameraOffOverlay } from '@/components/studio/recording/CameraOffOverlay';
+import { TeleprompterOverlay } from '@/components/studio/teleprompter/TeleprompterOverlay';
+import { RecordingBadge } from '@/components/studio/recording/RecordingBadge';
+import { Timer } from '@/components/studio/recording/Timer';
+import { CountdownOverlay } from '@/components/studio/recording/CountdownOverlay';
+import { InitOverlay } from '@/components/studio/recording/InitOverlay';
+import { FocalGuideway } from '@/components/studio/recording/FocalGuideway';
 import { WelcomeModal } from '@/components/dialogs/WelcomeModal';
 import { ExportModal } from '@/components/dialogs/ExportModal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { PricingModal } from '@/components/dialogs/PricingModal';
 import { UpgradePromptModal } from '@/components/dialogs/UpgradePromptModal';
 import { AuthModal } from '@/components/auth/AuthModal';
-import { PlatformPreviewSwitcher } from '@/components/studio/PlatformPreviewSwitcher';
-import { RecordingsPanel } from '@/components/studio/LibraryPanel';
-import { RecordingStatusLine } from '@/components/studio/RecordingStatusLine';
-import { ReviewStatusLine } from '@/components/studio/ReviewStatusLine';
-import { ProjectPickerModal } from '@/components/studio/ProjectPickerModal';
+import { PlatformPreviewSwitcher } from '@/components/studio/library/PlatformPreviewSwitcher';
+import { RecordingsPanel } from '@/components/studio/library/LibraryPanel';
+import { RecordingStatusLine } from '@/components/studio/recording/RecordingStatusLine';
+import { ReviewStatusLine } from '@/components/studio/playback/ReviewStatusLine';
+import { ProjectPickerModal } from '@/components/studio/library/ProjectPickerModal';
 import {
   projectSaveStatusLabel,
   projectSaveStatusSupportsRetry,
@@ -84,11 +84,11 @@ import {
   type ProjectSaveStatus,
 } from '@/lib/studio/project-save';
 import { uploadRecordingToProject } from '@/lib/studio/project-upload';
-import { ScreenWebcamPreview } from '@/components/studio/ScreenWebcamPreview';
-import { WebcamToolbar, ScreenShareActions } from '@/components/studio/WebcamToolbar';
+import { ScreenWebcamPreview } from '@/components/studio/recording/ScreenWebcamPreview';
+import { WebcamToolbar, ScreenShareActions } from '@/components/studio/recording/WebcamToolbar';
 import { Toast } from '@/components/common/Toast';
 import { ScreenShareIcon, TrashIcon } from '@/components/icons';
-import { formatTime } from '@/utils/format';
+import { formatTime } from '@/lib/utils/format';
 import { playInteractionSound } from '@/lib/interaction-sounds';
 import { PREMIUM_VISUAL_PRESETS, type PremiumVisualPresetId } from '@/config/composition-presets';
 import type { TabType, PlatformId, PlatformPreset, MasterRecording, CaptureSource } from '@/types';
@@ -1009,12 +1009,11 @@ function StudioWorkspace() {
   const { engagedRef: voiceEngagedRef, reset: resetVoiceFollow } = voiceFollow;
 
   const {
-    exportConfig,
     exportJobs,
     setExportConfig,
-    selectPlatform,
-    startExport,
-    cancelExport,
+    startUniversalExport,
+    retryExportVariant,
+    cancelUniversalExport,
     clearJobs,
   } = useExportPipeline();
 
@@ -1276,20 +1275,30 @@ function StudioWorkspace() {
     if (!hydrated || !recordingParam) return;
     if (recordingParamHandledRef.current === recordingParam) return;
     recordingParamHandledRef.current = recordingParam;
-    router.replace('/studio', { scroll: false });
     let cancelled = false;
     (async () => {
+      // Strip the param only AFTER the take is adopted (or definitively not
+      // found): replacing first navigated away mid-read and the effect
+      // cleanup then cancelled the open — the library deep link lost the
+      // recording. The strip target is this route, never the Studio landing
+      // page (which ignores ?recording= entirely).
+      const stripParam = () => {
+        if (!cancelled) router.replace('/studio/record', { scroll: false });
+      };
       try {
         const stored = await getRecording(recordingParam);
         if (!stored) {
           showToast('That recording is not on this device. Record or import it here first.');
+          stripParam();
           return;
         }
         if (cancelled) return;
         openStoredRecording(stored);
         setDrawerVisible(true);
+        stripParam();
       } catch {
         showToast('That recording could not be opened from this device.');
+        stripParam();
       }
     })();
     return () => { cancelled = true; };
@@ -2580,18 +2589,12 @@ function StudioWorkspace() {
                         </button>
                         <button
                           onClick={() => {
-                            // Drive the export from the previewed platform directly:
-                            // the modal must open on the SAME platform the user just
-                            // previewed (single source of truth: PLATFORM_PRESETS).
-                            const srcW = masterRecordingData.sourceWidth || 1920;
-                            const srcH = masterRecordingData.sourceHeight || 1080;
-                            settings.setPlatformId(previewPlatformId);
-                            selectPlatform(
-                              previewPlatformId,
-                              srcW,
-                              srcH,
-                              getEntitlements(userPlan).maxResolution,
-                            );
+                            // Universal export: one Export action prepares every
+                            // supported aspect-ratio variant of this recording in
+                            // a single run (the sheet plans variants from the
+                            // take + entitlements). The tray switcher above stays
+                            // a preview-only control and no longer selects the
+                            // export format.
                             ui.setIsDrawerVisible(true);
                           }}
                           className="min-h-[44px] px-5 rounded-lg bg-accent text-white text-[13px] font-semibold hover:bg-accent/90 transition-colors"
@@ -2762,7 +2765,6 @@ function StudioWorkspace() {
         isVisible={ui.isDrawerVisible}
         masterRecording={masterRecordingData}
         onClose={handleDismissDrawer}
-        initialPlatformId={previewPlatformId}
         onPracticeAgain={handlePracticeAgain}
         // Workflow A destroys this session's take, so the sheet must ask;
         // Workflow B only detaches a library original, so it must not.
@@ -2777,14 +2779,10 @@ function StudioWorkspace() {
           ui.handleAuthRequired();
         }}
         onDownloadLimitReached={handleUpgradeClick}
-        exportConfig={exportConfig}
-        onSelectPlatform={selectPlatform}
-        // The format switch lives in the review tray, which is hidden while the
-        // Library panel is visible (exporting a stored recording from there).
-        // Reveal it so the "Change format" handoff has a visible target.
-        onChangeFormat={() => setActivePanel('studio')}
-        onStartExport={startExport}
-        onCancelExport={() => cancelExport(exportJobs[exportJobs.length - 1]?.id || '')}
+        projectId={linkedProject && !linkedProject.id.startsWith('local-') ? linkedProject.id : null}
+        onStartUniversalExport={startUniversalExport}
+        onRetryExportVariant={retryExportVariant}
+        onCancelExport={cancelUniversalExport}
       />
 
       {/* New Video / Review delete both end a session, sometimes destroying the

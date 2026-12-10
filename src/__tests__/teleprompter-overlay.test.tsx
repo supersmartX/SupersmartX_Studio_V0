@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { TeleprompterOverlay } from '@/components/studio/TeleprompterOverlay';
+import { TeleprompterOverlay } from '@/components/studio/teleprompter/TeleprompterOverlay';
 import { DEFAULT_SETTINGS, TELEPROMPTER_SAFE_TOP_PX } from '@/constants';
 import type { TeleprompterSettings } from '@/types';
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { DailyRecordingIndicator } from '@/components/studio/DailyRecordingIndicator';
+import { DailyRecordingIndicator } from '@/components/studio/recording/DailyRecordingIndicator';
 
 describe('DailyRecordingIndicator', () => {
   it('communicates unlimited recording for every plan state', () => {

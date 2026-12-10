@@ -26,7 +26,7 @@ async function loadDecision(databaseUrl: string | undefined, allow?: string) {
   else process.env.DATABASE_URL = databaseUrl;
   if (allow === undefined) delete process.env.ALLOW_TEST_DB;
   else process.env.ALLOW_TEST_DB = allow;
-  return import('@/__tests__/helpers/test-database');
+  return import('@/test/helpers/test-database');
 }
 
 afterEach(restore);
@@ -67,6 +67,6 @@ describe('test database guard', () => {
     process.env.DATABASE_URL = 'postgresql://user:pw@127.0.0.1:1/prod';
     delete process.env.ALLOW_TEST_DB;
 
-    await expect(import('@/__tests__/setup')).rejects.toThrow(/Refusing to run tests/);
+    await expect(import('@/test/setup')).rejects.toThrow(/Refusing to run tests/);
   });
 });

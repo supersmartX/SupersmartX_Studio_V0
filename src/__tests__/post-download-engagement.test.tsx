@@ -127,15 +127,17 @@ describe('ExportModal post-download gating', () => {
       userPlan: 'free',
       onAuthRequired: vi.fn(),
       onDownloadLimitReached: vi.fn(),
-      exportConfig: EXPORT_CONFIG,
-      onSelectPlatform: vi.fn(() => EXPORT_CONFIG),
-      onStartExport: vi.fn(async () => ({
-        id: 'job-1',
-        masterId: 'master-1',
-        config: EXPORT_CONFIG,
-        status: 'done',
-        resultBlob: new Blob(['file'], { type: 'video/mp4' }),
-      }) as ExportJob),
+      onStartUniversalExport: vi.fn(async () => ([
+        {
+          id: 'job-1',
+          masterId: 'master-1',
+          config: EXPORT_CONFIG,
+          status: 'done',
+          stage: 'completed',
+          progress: 100,
+          resultBlob: new Blob(['file'], { type: 'video/mp4' }),
+        },
+      ] as ExportJob[])),
       ...overrides,
     };
     render(<ExportModal {...props} />);
@@ -143,8 +145,11 @@ describe('ExportModal post-download gating', () => {
   }
 
   async function exportAndDownload() {
-    fireEvent.click(screen.getByRole('button', { name: /^Export YouTube/ }));
-    const download = await screen.findByRole('button', { name: 'Download Video' });
+    fireEvent.click(screen.getByRole('button', { name: 'Export video' }));
+    // Single completed variant → primary "Download Video". Multi-variant
+    // mocks (Creator) fall back to the per-variant Download button.
+    const primary = await screen.findByRole('button', { name: 'Download Video' }).catch(() => null);
+    const download = primary ?? await screen.findByRole('button', { name: /^Download (Horizontal|Vertical|Square|Portrait)/ });
     fireEvent.click(download);
     return download;
   }
@@ -179,13 +184,17 @@ describe('ExportModal post-download gating', () => {
       vi.fn(async () => ({ ok: false, status: 403, json: async () => ({ error: 'Plan has expired' }) }) as unknown as Response),
     );
     const props = renderModal({
-      onStartExport: vi.fn(async () => ({
-        id: 'job-1',
-        masterId: 'master-1',
-        config: EXPORT_CONFIG,
-        status: 'done',
-        exportId: 'export-1',
-      }) as ExportJob),
+      onStartUniversalExport: vi.fn(async () => ([
+        {
+          id: 'job-1',
+          masterId: 'master-1',
+          config: EXPORT_CONFIG,
+          status: 'done',
+          stage: 'completed',
+          progress: 100,
+          exportId: 'export-1',
+        },
+      ] as ExportJob[])),
     });
 
     await exportAndDownload();
@@ -200,19 +209,23 @@ describe('ExportModal post-download gating', () => {
   it('does not open the popup when a guest is asked to sign in', async () => {
     const props = renderModal({
       isAuthenticated: false,
-      onStartExport: vi.fn(async () => ({
-        id: 'job-1',
-        masterId: 'master-1',
-        config: EXPORT_CONFIG,
-        status: 'done',
-        exportId: 'export-1',
-      }) as ExportJob),
+      onStartUniversalExport: vi.fn(async () => ([
+        {
+          id: 'job-1',
+          masterId: 'master-1',
+          config: EXPORT_CONFIG,
+          status: 'done',
+          stage: 'completed',
+          progress: 100,
+          exportId: 'export-1',
+        },
+      ] as ExportJob[])),
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^Export YouTube/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Export video' }));
 
     await waitFor(() => expect(props.onAuthRequired).toHaveBeenCalled());
-    expect(props.onStartExport).not.toHaveBeenCalled();
+    expect(props.onStartUniversalExport).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: HEADING })).toBeNull();
   });
 
