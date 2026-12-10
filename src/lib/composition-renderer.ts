@@ -1,7 +1,7 @@
 'use client';
 
-import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, QUALITY_HIGH, QUALITY_MEDIUM, QUALITY_LOW, AudioBufferSource } from 'mediabunny';
 import { findMirroredVideoClip, hasMirroredAudioClip, getCompositionDurationMs } from './project-compositions';
+import type { AudioBufferSource, BufferTarget } from 'mediabunny';
 import type { CompositionTimeline, CompositionClip, CompositionCaption, TextOverlay } from './project-compositions';
 import { DEFAULT_EXPORT_FPS, AAC_AUDIO_BITRATE } from '@/config/composition-presets';
 import { resolveClipCrop, FULL_SOURCE_CROP, type SourceCrop } from '@/lib/editor/framing';
@@ -549,6 +549,9 @@ export async function renderCompositionToMp4(opts: RenderCompositionOptions): Pr
 
   // Setup mediabunny output
   opts.onProgress?.(0.18, 'Encoding');
+  // Dynamic import: mediabunny is browser-only (WebCodecs/canvas). This keeps
+  // it out of server-side function traces — it only runs in the browser.
+  const { BufferTarget, CanvasSource, Mp4OutputFormat, Output, QUALITY_HIGH, QUALITY_MEDIUM, QUALITY_LOW, AudioBufferSource } = await import('mediabunny');
   const output = new Output({
     format: new Mp4OutputFormat({ fastStart: 'in-memory' }),
     target: new BufferTarget(),

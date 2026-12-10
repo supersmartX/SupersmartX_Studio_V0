@@ -29,6 +29,26 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  serverExternalPackages: ['@prisma/client'],
+  outputFileTracingExcludes: {
+    '**': [
+      // Non-Linux Prisma query engine binaries (Vercel runs Linux).
+      'node_modules/.prisma/client/query_engine-*.dll.node',
+      'node_modules/.prisma/client/query_engine-*.dylib.node',
+      // Prisma CLI and migration engine (not needed at runtime).
+      'node_modules/.prisma/client/**/*.{engine,query_engine}',
+      // Playwright browsers and binaries (test-only, never server-side).
+      'node_modules/playwright-core/**',
+      'node_modules/playwright/**',
+      // Mediabunny is browser-only (WebCodecs/canvas) — never used on server.
+      'node_modules/mediabunny/**',
+      // Test files and fixtures (never needed in server functions).
+      'node_modules/**/*.test.{ts,tsx,js}',
+      'node_modules/**/__tests__/**',
+      // Unused public media directories.
+      'public/**',
+    ],
+  },
   async redirects() {
     return [
       {
