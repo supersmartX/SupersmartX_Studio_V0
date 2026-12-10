@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor, render, screen, fireEvent } from '@testing-library/react';
 import { readFileSync } from 'fs';
@@ -50,7 +51,7 @@ vi.mock('@/lib/export/export-upload', async (importOriginal) => ({
 }));
 
 import { useExportPipeline } from '@/hooks/useExportPipeline';
-import { planRecordingExportVariants, unlockedVariantPlans, buildVariantConfig } from '@/lib/export/recording-export-plan';
+import { planRecordingExportVariants, unlockedVariantPlans, buildVariantConfig, defaultVariantKey, capOutputToSource } from '@/lib/export/recording-export-plan';
 import { createExportConfig } from '@/lib/export/export-config';
 import { ExportModal } from '@/components/dialogs/ExportModal';
 import type { ExportConfig, ExportJob, MasterRecording } from '@/types';
@@ -117,6 +118,33 @@ describe('variant planner', () => {
     const config = buildVariantConfig(plans[0], MASTER, { width: 1280, height: 720 });
     expect(config.outputWidth).toBe(1280);
     expect(config.outputHeight).toBe(720);
+  });
+
+  it('uses one naming scheme: Wide, Vertical, Square, Portrait', () => {
+    expect(planRecordingExportVariants('creator_monthly').map((p) => p.label)).toEqual([
+      'Wide', 'Vertical', 'Square', 'Portrait',
+    ]);
+  });
+
+  it('preselects the format that matches the recording shape', () => {
+    const plans = planRecordingExportVariants('creator_monthly');
+    expect(defaultVariantKey({ sourceWidth: 1920, sourceHeight: 1080 }, plans)).toBe('16:9');
+    expect(defaultVariantKey({ sourceWidth: 1080, sourceHeight: 1920 }, plans)).toBe('9:16');
+    expect(defaultVariantKey({ sourceWidth: 1080, sourceHeight: 1080 }, plans)).toBe('1:1');
+    expect(defaultVariantKey({ sourceWidth: 1080, sourceHeight: 1350 }, plans)).toBe('4:5');
+    // A locked default is never offered.
+    expect(defaultVariantKey({ sourceWidth: 1080, sourceHeight: 1920 }, planRecordingExportVariants('free'))).toBe('16:9');
+  });
+
+  it('never asks the encoder to upscale a cropped variant', () => {
+    // A 1080p landscape take only has 607 real pixels across a 9:16 crop.
+    expect(capOutputToSource(1080, 1920, 1920, 1080)).toEqual({ width: 608, height: 1080 });
+    // Full-frame output keeps its resolution.
+    expect(capOutputToSource(1920, 1080, 1920, 1080)).toEqual({ width: 1920, height: 1080 });
+    const vertical = planRecordingExportVariants('creator_monthly').find((p) => p.aspectRatio === '9:16')!;
+    const config = buildVariantConfig(vertical, MASTER);
+    expect(config.outputWidth).toBe(608);
+    expect(config.outputHeight).toBe(1080);
   });
 });
 
@@ -238,11 +266,8 @@ describe('ExportModal universal surface', () => {
     } as ExportJob;
   }
 
-  it('one Export click prepares all formats onto one download screen with Download all', async () => {
-    const onStartUniversalExport = vi.fn(async (_m: MasterRecording, cfgs: ExportConfig[]) =>
-      cfgs.map((c, i) => doneJob(c, `job-${i}`)));
-    const showToast = vi.fn();
-    render(
+  function renderModal(onStartUniversalExport: ComponentProps<typeof ExportModal>['onStartUniversalExport'], showToast = vi.fn()) {
+    return render(
       <ExportModal
         isVisible
         masterRecording={MASTER}
@@ -257,7 +282,33 @@ describe('ExportModal universal surface', () => {
         onStartUniversalExport={onStartUniversalExport}
       />,
     );
+  }
 
+  it('selects only the recording-matched format by default and prepares it in one click', async () => {
+    const onStartUniversalExport = vi.fn(async (_m: MasterRecording, cfgs: ExportConfig[]) =>
+      cfgs.map((c, i) => doneJob(c, `job-${i}`)));
+    renderModal(onStartUniversalExport);
+
+    // Landscape 16:9 source → Wide preselected, nothing else.
+    expect((screen.getByLabelText('Wide 16:9') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText('Vertical 9:16') as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export video' }));
+    await waitFor(() => expect(onStartUniversalExport).toHaveBeenCalledTimes(1));
+    expect(onStartUniversalExport.mock.calls[0][1]).toHaveLength(1);
+    expect(onStartUniversalExport.mock.calls[0][1][0].aspectRatio).toBe('16:9');
+    expect(await screen.findByRole('button', { name: 'Download Wide 16:9' })).toBeTruthy();
+  });
+
+  it('selected formats are prepared together onto one download screen with Download all', async () => {
+    const onStartUniversalExport = vi.fn(async (_m: MasterRecording, cfgs: ExportConfig[]) =>
+      cfgs.map((c, i) => doneJob(c, `job-${i}`)));
+    const showToast = vi.fn();
+    renderModal(onStartUniversalExport, showToast);
+
+    fireEvent.click(screen.getByLabelText('Vertical 9:16'));
+    fireEvent.click(screen.getByLabelText('Square 1:1'));
+    fireEvent.click(screen.getByLabelText('Portrait 4:5'));
     fireEvent.click(screen.getByRole('button', { name: 'Export video' }));
     await waitFor(() => expect(onStartUniversalExport).toHaveBeenCalledTimes(1));
     expect(onStartUniversalExport.mock.calls[0][1]).toHaveLength(4);
@@ -296,10 +347,10 @@ describe('ExportModal universal surface', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Export video' }));
-    const retry = await screen.findByRole('button', { name: 'Retry Horizontal 16:9' });
+    const retry = await screen.findByRole('button', { name: 'Retry Wide 16:9' });
     fireEvent.click(retry);
     await waitFor(() => expect(onRetryExportVariant).toHaveBeenCalledWith('job-fail', expect.anything()));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Download Horizontal 16:9' })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Download Wide 16:9' })).toBeTruthy());
   });
 });
 

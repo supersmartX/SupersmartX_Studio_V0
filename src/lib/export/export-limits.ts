@@ -20,6 +20,22 @@
 export const EXPORT_VIDEO_BITRATE = 10_000_000;
 export const EXPORT_AUDIO_BITRATE = 192_000;
 
+/**
+ * Encoder bitrate for the ACTUAL output geometry, in the same bits-per-pixel
+ * terms as the 1080p anchor. A cropped 9:16 variant is now capped at the
+ * source's native pixels (608×1080 from a 1080p take), so encoding it at the
+ * 1080p bitrate wastes time and upload bandwidth on bits no display can show.
+ * Scaling by pixel count keeps the anchor's quality-per-pixel, with a 6 Mbps
+ * floor so the smallest variant is never bit-starved.
+ */
+export function exportVideoBitrateFor(width: number, height: number): number {
+  const ANCHOR_AREA = 1920 * 1080;
+  const MIN_BITRATE = 6_000_000;
+  const area = Math.max(1, Math.round(width)) * Math.max(1, Math.round(height));
+  const scaled = EXPORT_VIDEO_BITRATE * (area / ANCHOR_AREA);
+  return Math.round(Math.min(EXPORT_VIDEO_BITRATE, Math.max(MIN_BITRATE, scaled)));
+}
+
 // Worst-case steady-state artifact size per second of recording. Audio is
 // transcoded only when the source has a decodable audio track, so this is an
 // upper bound on size per second, which is the safe direction for a cap.

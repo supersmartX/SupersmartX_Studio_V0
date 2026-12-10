@@ -2,7 +2,7 @@
 
 import { computeCodedSourceRect } from '@/lib/composition';
 import { drawWatermark } from './export-watermark';
-import { EXPORT_AUDIO_BITRATE, EXPORT_VIDEO_BITRATE } from './export-limits';
+import { EXPORT_AUDIO_BITRATE, exportVideoBitrateFor } from './export-limits';
 import type { EncodeResult, ExportEngineOptions, RecordingSourceProbe } from './export-types';
 import { recordExportTelemetry } from './export-telemetry';
 import { getExportHardwareAcceleration } from './browser-support';
@@ -26,6 +26,66 @@ function mapExportError(error: unknown): Error {
     return new Error('Video encoding failed due to a browser compatibility issue. Please try updating your browser or graphics drivers.');
   }
   return error instanceof Error ? error : new Error(message);
+}
+
+/**
+ * Reuses the recording as the export when the output genuinely IS the source:
+ * same dimensions, no crop, no watermark. Packets are re-muxed into a clean
+ * MP4 (no decode, no encode, no quality loss) — a few seconds even for a long
+ * take, instead of a full decode+encode pass that re-derived the same frames.
+ *
+ * Always re-muxed rather than handing back the raw blob: a MediaRecorder MP4
+ * can be fragmented with a zero movie duration, which the artifact contract
+ * would (correctly) reject. The fresh mux writes real timing.
+ *
+ * Returns null whenever the source cannot be copied as-is (codec the MP4
+ * muxer cannot hold, audio that would be dropped, invalid conversion) so the
+ * caller falls back to a normal transcode instead of shipping a silent or
+ * broken file.
+ */
+async function reuseMatchingSource(
+  master: MasterRecording,
+  includeAudio: boolean,
+  signal?: AbortSignal,
+): Promise<EncodeResult | null> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, InputAudioTrack, InputVideoTrack, Mp4OutputFormat, Output } = await import('mediabunny');
+  const input = new Input({ source: new BlobSource(master.blob), formats: ALL_FORMATS });
+  const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
+  try {
+    const conversion = await Conversion.init({
+      input,
+      output,
+      tracks: 'primary',
+      // No codec/bitrate/size/crop requested: Mediabunny copies the encoded
+      // packets across instead of re-encoding them.
+      video: {},
+      audio: includeAudio ? {} : { discard: true },
+      showWarnings: false,
+    });
+    if (!conversion.isValid) return null;
+    const keepsVideo = conversion.utilizedTracks.some((track) => track instanceof InputVideoTrack);
+    const keepsAudio = conversion.utilizedTracks.some((track) => track instanceof InputAudioTrack);
+    if (!keepsVideo) return null;
+    // Never silently ship a video whose source audio was dropped by the muxer.
+    if (includeAudio && !keepsAudio) return null;
+
+    const onAbort = () => { conversion.cancel().catch(() => {}); };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      await conversion.execute();
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const buffer = output.target.buffer;
+    if (!buffer || buffer.byteLength < 100) return null;
+    return { blob: new Blob([buffer], { type: 'video/mp4' }), hasAudio: keepsAudio };
+  } catch {
+    return null;
+  } finally {
+    try { input.dispose(); } catch {}
+  }
 }
 
 /**
@@ -78,8 +138,6 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
   const startedAt = performance.now();
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const { crop, outputWidth, outputHeight } = config;
-  const hardwareAcceleration = await getExportHardwareAcceleration(outputWidth, outputHeight, 30);
-  if (!hardwareAcceleration) throw new Error('This browser cannot encode AVC at the requested export size.');
 
   // Dynamic import: mediabunny is browser-only. This keeps it out of the main
   // bundle (code-split chunk) and out of the unit-test module graph. The
@@ -99,6 +157,42 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
     outputWidth,
     outputHeight
   );
+
+  // EXACT-MATCH FAST PATH (the default Wide/Vertical export of an untouched
+  // take): no watermark, no crop, no scaling. The requested file already
+  // exists as the recording itself. Re-encoding it was the single largest
+  // cost in the old flow — a full decode + encode per variant — for bytes
+  // identical to the source. An MP4 master is handed over directly; a WebM
+  // master is packet-copied into MP4 (no decode, no re-encode, no quality
+  // loss). Anything that cannot be copied falls through to the normal encode.
+  const exactSourceMatch = !watermarkRequired
+    && Math.abs(codedCrop.left) <= 1
+    && Math.abs(codedCrop.top) <= 1
+    && Math.abs(codedCrop.width - sourceW) <= 2
+    && Math.abs(codedCrop.height - sourceH) <= 2
+    && outputWidth === Math.round(sourceW)
+    && outputHeight === Math.round(sourceH);
+  if (exactSourceMatch) {
+    const reused = await reuseMatchingSource(master, includeAudio, signal);
+    if (reused) {
+      recordExportTelemetry({
+        path: 'recording-studio',
+        stages: { total: performance.now() - startedAt },
+        width: outputWidth,
+        height: outputHeight,
+        fps: 30,
+        durationSeconds: master.duration,
+        realTimeFactor: (performance.now() - startedAt) / Math.max(1, master.duration * 1000),
+        fileSizeBytes: reused.blob.size,
+        hardwareAcceleration: 'no-preference',
+        success: true,
+      });
+      return reused;
+    }
+  }
+
+  const hardwareAcceleration = await getExportHardwareAcceleration(outputWidth, outputHeight, 30);
+  if (!hardwareAcceleration) throw new Error('This browser cannot encode AVC at the requested export size.');
 
   // Canvas exists only on the watermark path. Without a watermark the
   // conversion below carries no `process` callback at all: Mediabunny crops,
@@ -125,7 +219,7 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
         width: outputWidth,
         height: outputHeight,
         fit: 'cover',
-        bitrate: EXPORT_VIDEO_BITRATE,
+        bitrate: exportVideoBitrateFor(outputWidth, outputHeight),
         hardwareAcceleration,
         // Source-space crop rectangle derived from the real coded dimensions
         // (not the assumed master size), and already at the output aspect.

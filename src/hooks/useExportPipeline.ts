@@ -248,11 +248,20 @@ export function useExportPipeline(): UseExportPipelineReturn {
 
       let lastReportedBucket = -1;
       let lastReportedProgress = 0;
+      // Progress ticks can arrive many times per second. Every `apply` is a
+      // React state update plus a re-render of the whole export sheet, and the
+      // previous code did that per tick on top of the encode itself — visible
+      // as a stuttering UI that also lengthened the export. Coalesce to ~8
+      // updates/sec; the percentage the user reads never needs more.
+      let lastPaintAt = 0;
       const encoded = await encodeExport({
         master, config, signal: abortController.signal, watermarkRequired: watermarkRequired || false, probe,
         onProgress: (progress) => {
           onProgress?.(progress);
           const clamped = Math.min(1, Math.max(0, progress));
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          if (now - lastPaintAt < 120 && clamped < 1) return;
+          lastPaintAt = now;
           apply({ stage: 'encoding', progress: Math.round(clamped * 90) });
           const bucket = Math.floor(clamped * 10);
           if (serverJobId && bucket > lastReportedBucket) {

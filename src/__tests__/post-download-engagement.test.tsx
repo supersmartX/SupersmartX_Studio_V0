@@ -149,7 +149,7 @@ describe('ExportModal post-download gating', () => {
     // Single completed variant → primary "Download Video". Multi-variant
     // mocks (Creator) fall back to the per-variant Download button.
     const primary = await screen.findByRole('button', { name: 'Download Video' }).catch(() => null);
-    const download = primary ?? await screen.findByRole('button', { name: /^Download (Horizontal|Vertical|Square|Portrait)/ });
+    const download = primary ?? await screen.findByRole('button', { name: /^Download (Wide|Vertical|Square|Portrait)/ });
     fireEvent.click(download);
     return download;
   }

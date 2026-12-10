@@ -12,7 +12,7 @@ import { generateFilename } from '@/lib/services/download.service';
 import { useDialogFocus } from '@/hooks/useDialogFocus';
 import { setPendingDownload, stashPendingDownloadExportId } from '@/lib/auth-guard';
 import { getEntitlements, isCreatorPlan } from '@/lib/entitlements';
-import { planRecordingExportVariants, unlockedVariantPlans, buildVariantConfig } from '@/lib/export/recording-export-plan';
+import { planRecordingExportVariants, unlockedVariantPlans, buildVariantConfig, defaultVariantKey, type RecordingExportVariantPlan } from '@/lib/export/recording-export-plan';
 import type { UniversalExportOptions } from '@/hooks/useExportPipeline';
 import type { ExportStep, ExportJob, ExportJobStage, MasterRecording } from '@/types';
 import type { PlanType } from '@/types/db';
@@ -118,6 +118,12 @@ export function ExportModal({
   const [step, setStep] = useState<ExportStep>('platform');
   const [isExporting, setIsExporting] = useState(false);
   const [variantJobs, setVariantJobs] = useState<Record<string, ExportJob>>({});
+  // Formats are OPT-IN. Starting with every format selected meant one take was
+  // decoded and encoded four times before the user got a single download; the
+  // recording's own shape is preselected and anything else is a deliberate
+  // checkbox. `runPlans` freezes the selection for the results screen.
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [runPlans, setRunPlans] = useState<RecordingExportVariantPlan[]>([]);
   const [downloadingKeys, setDownloadingKeys] = useState<Set<string>>(new Set());
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
   const [retryingKey, setRetryingKey] = useState<string | null>(null);
@@ -129,6 +135,7 @@ export function ExportModal({
     if (!isVisible) {
       setStep('platform');
       setVariantJobs({});
+      setRunPlans([]);
       setIsExporting(false);
       setDownloadingKeys(new Set());
       setIsDownloadingAll(false);
@@ -149,6 +156,29 @@ export function ExportModal({
   // (Free: 16:9 only, Creator: all four). Nothing here widens a plan's access.
   const variantPlans = useMemo(() => planRecordingExportVariants(plan), [plan]);
   const readyPlans = useMemo(() => unlockedVariantPlans(variantPlans), [variantPlans]);
+  const selectedPlans = useMemo(
+    () => readyPlans.filter((variantPlan) => selectedKeys.includes(variantPlan.key)),
+    [readyPlans, selectedKeys],
+  );
+
+  // Preselect exactly ONE format: the aspect the recording was captured in.
+  useEffect(() => {
+    if (!isVisible || !masterRecording) {
+      setSelectedKeys([]);
+      return;
+    }
+    const key = defaultVariantKey(masterRecording, variantPlans);
+    setSelectedKeys(key ? [key] : []);
+  }, [isVisible, masterRecording, variantPlans]);
+
+  const toggleVariant = useCallback((variantPlan: RecordingExportVariantPlan) => {
+    if (variantPlan.locked) return;
+    setSelectedKeys((prev) => (
+      prev.includes(variantPlan.key)
+        ? prev.filter((key) => key !== variantPlan.key)
+        : [...prev, variantPlan.key]
+    ));
+  }, []);
 
   const applyVariantUpdate = useCallback((job: ExportJob) => {
     setVariantJobs((prev) => ({ ...prev, [variantKeyForJob(job)]: job }));
@@ -174,13 +204,14 @@ export function ExportModal({
       onAuthRequired();
       return;
     }
-    if (readyPlans.length === 0) {
-      onDownloadLimitReached();
+    if (selectedPlans.length === 0) {
+      showToast('Select at least one format to export.');
       return;
     }
 
-    const configs = readyPlans.map((variantPlan) => buildVariantConfig(variantPlan, masterRecording, entitlementsView.maxResolution));
+    const configs = selectedPlans.map((variantPlan) => buildVariantConfig(variantPlan, masterRecording, entitlementsView.maxResolution));
     setVariantJobs({});
+    setRunPlans(selectedPlans);
     setStep('encoding');
     setIsExporting(true);
     try {
@@ -211,7 +242,7 @@ export function ExportModal({
     } finally {
       setIsExporting(false);
     }
-  }, [masterRecording, entitlementsView, isGuest, readyPlans, onStartUniversalExport, applyVariantUpdate, onAuthRequired, onDownloadLimitReached, projectId, showToast]);
+  }, [masterRecording, entitlementsView, isGuest, selectedPlans, onStartUniversalExport, applyVariantUpdate, onAuthRequired, onDownloadLimitReached, projectId, showToast]);
 
   handleExportRef.current = handleExport;
   useEffect(() => {
@@ -301,10 +332,10 @@ export function ExportModal({
     }
   }, [downloadJob, downloadingKeys, isDownloadingAll, openEngagement]);
 
-  const completedJobs = readyPlans
+  const completedJobs = runPlans
     .map((variantPlan) => variantJobs[variantPlan.key])
     .filter((job): job is ExportJob => !!job && job.status === 'done' && job.stage === 'completed');
-  const allReadyCompleted = readyPlans.length > 0 && readyPlans.every((variantPlan) => {
+  const allReadyCompleted = runPlans.length > 0 && runPlans.every((variantPlan) => {
     const job = variantJobs[variantPlan.key];
     return job?.status === 'done' && job?.stage === 'completed';
   });
@@ -352,17 +383,18 @@ export function ExportModal({
     if (step === 'done') {
       setStep('platform');
       setVariantJobs({});
+      setRunPlans([]);
     }
   }, [step]);
 
   const overallProgress = useMemo(() => {
-    if (readyPlans.length === 0) return 0;
-    const sum = readyPlans.reduce((total, variantPlan) => total + (variantJobs[variantPlan.key]?.progress ?? 0), 0);
-    const mean = sum / readyPlans.length;
+    if (runPlans.length === 0) return 0;
+    const sum = runPlans.reduce((total, variantPlan) => total + (variantJobs[variantPlan.key]?.progress ?? 0), 0);
+    const mean = sum / runPlans.length;
     // While anything is still running the bar can approach but never claim
     // 100 — a variant shows 100 only in its own completed state.
     return isExporting ? Math.min(99, mean) : mean;
-  }, [readyPlans, variantJobs, isExporting]);
+  }, [runPlans, variantJobs, isExporting]);
 
   const previewAspect = masterRecording && masterRecording.sourceWidth >= masterRecording.sourceHeight ? '16:9' as const : '9:16' as const;
 
@@ -537,14 +569,36 @@ export function ExportModal({
                 aspectRatio={previewAspect}
               />
 
-              {/* One Export prepares every unlocked variant of this same
-                  recording together — no per-format repeat clicks. */}
+              {/* One Export prepares every SELECTED variant of this same
+                  recording together — no per-format repeat clicks. Only the
+                  recording's own shape starts checked, so the common case is
+                  one encode, not four. */}
               <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-medium text-text-primary">Formats to prepare</span>
+                  <span className="text-[11px] text-text-secondary">
+                    {selectedPlans.length} of {readyPlans.length} selected
+                  </span>
+                </div>
                 {variantPlans.map((variantPlan) => {
                   const config = buildVariantConfig(variantPlan, masterRecording, entitlementsView.maxResolution);
                   const quality = formatQualityLabel(config.outputHeight);
+                  const checked = selectedKeys.includes(variantPlan.key);
                   return (
-                    <div key={variantPlan.key} className="flex items-center gap-3 p-3 rounded-lg bg-elevated border border-border-subtle">
+                    <label
+                      key={variantPlan.key}
+                      className={`flex items-center gap-3 p-3 rounded-lg bg-elevated border transition-colors ${
+                        checked ? 'border-accent/40' : 'border-border-subtle'
+                      } ${variantPlan.locked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:border-border-default'}`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                        checked={checked && !variantPlan.locked}
+                        disabled={variantPlan.locked || isExporting}
+                        onChange={() => toggleVariant(variantPlan)}
+                        aria-label={`${variantPlan.label} ${variantPlan.aspectRatio}`}
+                      />
                       <div className="flex flex-col min-w-0 flex-1">
                         <span className="text-[13px] font-medium text-text-primary truncate">
                           {variantPlan.label} · {variantPlan.aspectRatio}
@@ -557,9 +611,12 @@ export function ExportModal({
                       {variantPlan.locked && (
                         <span className="shrink-0 text-[11px] font-medium text-text-secondary">Creator</span>
                       )}
-                    </div>
+                    </label>
                   );
                 })}
+                <p className="text-[11px] text-text-secondary">
+                  Your original recording is never modified. Each selected format is saved as its own file.
+                </p>
               </div>
 
               <Button
@@ -568,11 +625,11 @@ export function ExportModal({
                 data-modal-initial-focus
                 onClick={() => { void handleExport(); }}
                 className="w-full gap-2"
-                disabled={isExporting}
+                disabled={isExporting || selectedPlans.length === 0}
                 aria-label="Export video"
               >
                 <DownloadIcon className="w-4 h-4" />
-                {readyPlans.length > 1 ? 'Export all formats' : 'Export'}
+                {selectedPlans.length > 1 ? `Export ${selectedPlans.length} formats` : 'Export video'}
               </Button>
 
               <div className="flex items-center gap-2 text-[12px] text-text-secondary">
@@ -593,7 +650,7 @@ export function ExportModal({
               <Progress value={overallProgress} size="md" className="w-full" />
               <div role="status" aria-live="polite" aria-atomic="true" className="flex flex-col items-center gap-1 text-center">
                 <p className="text-sm text-text-secondary">
-                  Preparing {readyPlans.length} format{readyPlans.length === 1 ? '' : 's'} from your recording…
+                  Preparing {runPlans.length} format{runPlans.length === 1 ? '' : 's'} from your recording…
                 </p>
                 <p className="text-xs text-text-secondary">
                   {Math.round(overallProgress)}% complete
@@ -601,7 +658,7 @@ export function ExportModal({
               </div>
 
               <div className="flex flex-col gap-3">
-                {readyPlans.map((variantPlan) => {
+                {runPlans.map((variantPlan) => {
                   const job = variantJobs[variantPlan.key];
                   const config = buildVariantConfig(variantPlan, masterRecording, entitlementsView.maxResolution);
                   return (
@@ -649,7 +706,7 @@ export function ExportModal({
               )}
 
               <div className="flex flex-col gap-2">
-                {readyPlans.map((variantPlan) => {
+                {runPlans.map((variantPlan) => {
                   const job = variantJobs[variantPlan.key];
                   const config = job?.config ?? buildVariantConfig(variantPlan, masterRecording, entitlementsView.maxResolution);
                   const isCompleted = job?.status === 'done' && job?.stage === 'completed';

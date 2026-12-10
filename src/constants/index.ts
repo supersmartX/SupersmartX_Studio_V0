@@ -11,8 +11,8 @@ export const DISCORD_COMMUNITY_URL =
   process.env.NEXT_PUBLIC_DISCORD_INVITE_URL?.trim() || 'https://discord.gg/supersmartx';
 
 export const ASPECT_RATIO_PRESETS: Record<AspectRatio, { label: string; icon: string; width: number; height: number; cssClass: string }> = {
-  '16:9': { label: 'Landscape', icon: '🖥️', width: 1920, height: 1080, cssClass: 'aspect-video' },
-  '9:16': { label: 'Portrait', icon: '📱', width: 1080, height: 1920, cssClass: 'aspect-[9/16]' },
+  '16:9': { label: 'Wide', icon: '🖥️', width: 1920, height: 1080, cssClass: 'aspect-video' },
+  '9:16': { label: 'Vertical', icon: '📱', width: 1080, height: 1920, cssClass: 'aspect-[9/16]' },
   '4:3':  { label: 'Standard', icon: '📺', width: 1440, height: 1080, cssClass: 'aspect-[4/3]' },
   '1:1':  { label: 'Square', icon: '⬜', width: 1080, height: 1080, cssClass: 'aspect-square' },
   '4:5':  { label: 'Portrait', icon: '📱', width: 1080, height: 1350, cssClass: 'aspect-[4/5]' },
@@ -64,7 +64,7 @@ export const INTERNAL_PRO_PLAN = {
 } as const;
 
 export const PLATFORM_PRESETS: PlatformPreset[] = [
-  { id: 'youtube-landscape', label: 'YouTube',       sublabel: 'Landscape · 16:9',  icon: 'YT', color: '#FF0000', category: 'youtube',   aspectRatio: '16:9', width: 1920, height: 1080 },
+  { id: 'youtube-landscape', label: 'YouTube',       sublabel: 'Wide · 16:9',       icon: 'YT', color: '#FF0000', category: 'youtube',   aspectRatio: '16:9', width: 1920, height: 1080 },
   { id: 'youtube-shorts',    label: 'YouTube Shorts', sublabel: 'Vertical · 9:16',  icon: 'YT', color: '#FF0000', category: 'youtube',   aspectRatio: '9:16', width: 1080, height: 1920 },
   { id: 'instagram-reels',   label: 'Reels',         sublabel: 'Vertical · 9:16',  icon: 'IG', color: '#E1306C', category: 'instagram', aspectRatio: '9:16', width: 1080, height: 1920 },
   { id: 'instagram-post',    label: 'Instagram Square', sublabel: 'Square · 1:1',     icon: 'IG', color: '#E1306C', category: 'instagram', aspectRatio: '1:1',  width: 1080, height: 1080 },

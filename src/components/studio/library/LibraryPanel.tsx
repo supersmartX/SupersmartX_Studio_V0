@@ -184,11 +184,11 @@ function ExistingRecordingModal({
       <div className="mt-5 rounded-lg border border-border-subtle bg-elevated/40 p-4">
         <p className="text-sm font-medium text-text-primary">Export this video</p>
         <p className="mt-1 text-xs text-text-secondary">
-          Exporting creates a new copy for the chosen platform. Your original recording stays the same.
+          Exporting creates new files for the formats you choose. Your original recording stays the same.
         </p>
 
         <p className="mt-3 text-[12px] text-text-secondary">
-          {selected ? `Preview as: ${selected.label} · ${selected.sublabel}` : 'Preview as: YouTube · 16:9 landscape'}
+          {selected ? `Preview as: ${selected.label} · ${selected.sublabel}` : 'Preview as: Wide · 16:9'}
         </p>
 
         {isSelectable && isChoosingPlatform && (
