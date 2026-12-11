@@ -12,6 +12,8 @@ interface CanvasProps {
   focusViewEnabled: boolean;
   onFocusViewToggle: () => void;
   focusViewDisabled?: boolean;
+  /** Hide the Focus View toggle entirely (e.g. Screen + Camera mode). */
+  hideFocusView?: boolean;
   aspectRatio: AspectRatio;
   /** Optional live preview shape, e.g. the native ratio of a shared screen. */
   previewAspectRatio?: number;
@@ -54,6 +56,7 @@ export function Canvas({
   focusViewEnabled,
   onFocusViewToggle,
   focusViewDisabled = false,
+  hideFocusView = false,
   aspectRatio,
   previewAspectRatio,
   reviewVideoUrl,
@@ -122,6 +125,7 @@ export function Canvas({
             control instead of adding a second row over the script. */}
         {!isReview && (
           <div className="absolute top-2 left-2 sm:top-3 sm:left-3 z-20 flex items-center gap-2">
+            {!hideFocusView && (
             <button
               onClick={onFocusViewToggle}
               aria-label="Focus View"
@@ -137,6 +141,7 @@ export function Canvas({
               <EyeIcon className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Focus View</span>
             </button>
+            )}
             {statusBadge}
           </div>
         )}

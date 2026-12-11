@@ -2160,6 +2160,7 @@ function StudioWorkspace() {
     focusViewEnabled: focusView.isEnabled,
     onFocusViewToggle: focusView.toggle,
     focusViewDisabled: captureSource !== 'camera',
+    hideFocusView: captureSource === 'screen-camera',
     mirrorCamera: settings.isMirrored,
     onMirrorCameraToggle: () => settings.setIsMirrored((prev) => !prev),
     countdownEnabled: settings.countdownEnabled,
@@ -2397,7 +2398,8 @@ function StudioWorkspace() {
               <Canvas
                 focusViewEnabled={focusView.isEnabled}
                 onFocusViewToggle={focusView.toggle}
-                focusViewDisabled={captureSource !== 'camera'}
+                 focusViewDisabled={captureSource !== 'camera'}
+                 hideFocusView={captureSource === 'screen-camera'}
                 aspectRatio={isReview ? previewPreset.aspectRatio : settings.aspectRatio}
                 previewAspectRatio={
                   screenPreviewInfo

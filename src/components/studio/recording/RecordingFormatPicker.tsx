@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { isCreatorPlan } from '@/lib/entitlements';
+import { CORE_FORMAT_OPTIONS } from '@/constants';
 import type { PlatformId } from '@/types';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
 
@@ -31,17 +32,7 @@ export function RecordingFormatPicker({
   // the picker wrongly presented as Free (it only matched creator_*).
   const isCreator = isCreatorPlan(userPlan);
 
-  // Three core format presets mapped to their platform IDs
-  const formatOptions: ReadonlyArray<{
-    value: PlatformId;
-    label: string;
-    sublabel: string;
-  }> = [
-    { value: 'youtube-landscape', label: 'Wide', sublabel: '16:9' },
-    { value: 'instagram-post', label: 'Square', sublabel: '1:1' },
-    { value: 'youtube-shorts', label: 'Vertical', sublabel: '9:16' },
-  ];
-
+  const formatOptions = CORE_FORMAT_OPTIONS;
   const selectedFormat = formatOptions.find((f) => f.value === recordingPlatformId) ?? formatOptions[0];
 
   if (!isCreator) {

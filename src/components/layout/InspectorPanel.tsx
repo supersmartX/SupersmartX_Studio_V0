@@ -60,6 +60,8 @@ interface InspectorPanelProps {
   inspectorContext?: InspectorContext;
   /** Voice speech-follow control (CR-002) — Creator + supported browsers. */
   voiceFollow?: VoiceFollowOption;
+  /** Hide the Focus View toggle entirely (e.g. Screen + Camera mode). */
+  hideFocusView?: boolean;
 }
 
 export function InspectorPanel({
@@ -89,6 +91,7 @@ export function InspectorPanel({
   onClose,
   inspectorContext,
   voiceFollow,
+  hideFocusView = false,
 }: InspectorPanelProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
   // Focus restoration: remember what opened the drawer so focus can go back
@@ -204,6 +207,7 @@ export function InspectorPanel({
       onLoadInspiration={onLoadInspiration}
       inspectorContext={inspectorContext}
       voiceFollow={voiceFollow}
+      hideFocusView={hideFocusView}
     />
   );
 
@@ -397,6 +401,7 @@ function InspectorContent({
   onLoadInspiration,
   inspectorContext,
   voiceFollow,
+  hideFocusView = false,
 }: {
   settings: TeleprompterSettings;
   updateSettings: (partial: Partial<TeleprompterSettings>) => void;
@@ -420,6 +425,7 @@ function InspectorContent({
   onLoadInspiration: (key: string) => void;
   inspectorContext?: InspectorContext;
   voiceFollow?: VoiceFollowOption;
+  hideFocusView?: boolean;
 }) {
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>(() => {
     // Match the current creation phase immediately (no open-then-collapse flash).
@@ -757,6 +763,7 @@ function InspectorContent({
             description="Flip camera preview horizontally."
           />
 
+          {!hideFocusView && (
           <Toggle
             checked={focusViewEnabled}
             onChange={onFocusViewToggle}
@@ -766,6 +773,7 @@ function InspectorContent({
               : 'Soften preview while keeping recording clear.'}
             disabled={focusViewDisabled}
           />
+          )}
 
           <Toggle
             checked={countdownEnabled}

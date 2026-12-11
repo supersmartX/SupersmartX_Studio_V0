@@ -421,7 +421,7 @@ export function AppRail() {
           // account popover (z-drawer) would only compete inside the rail and
           // page content would paint over it.
           'relative z-drawer',
-          expanded ? 'w-[232px]' : 'w-[64px]',
+          expanded ? 'w-[200px]' : 'w-[64px]',
         ].join(' ')}
       >
         {railContent(false)}

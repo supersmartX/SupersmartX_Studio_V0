@@ -1,6 +1,7 @@
 'use client';
 
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
+import { CORE_FORMAT_OPTIONS } from '@/constants';
 import type { PlatformId } from '@/types';
 
 interface PlatformPreviewSwitcherProps {
@@ -32,17 +33,7 @@ export function PlatformPreviewSwitcher({
   compact = false,
   sidebar = false,
 }: PlatformPreviewSwitcherProps) {
-  // Three core format presets mapped to their platform IDs
-  const formatOptions: ReadonlyArray<{
-    value: PlatformId;
-    label: string;
-    sublabel: string;
-  }> = [
-    { value: 'youtube-landscape', label: 'Wide', sublabel: '16:9' },
-    { value: 'instagram-post', label: 'Square', sublabel: '1:1' },
-    { value: 'youtube-shorts', label: 'Vertical', sublabel: '9:16' },
-  ];
-
+  const formatOptions = CORE_FORMAT_OPTIONS;
   const selectedFormat = formatOptions.find((f) => f.value === selectedPlatformId) ?? formatOptions[0];
 
   return (

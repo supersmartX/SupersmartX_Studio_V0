@@ -77,6 +77,23 @@ export const PLATFORM_PRESETS: PlatformPreset[] = [
 export const DEFAULT_PLATFORM_ID: PlatformId = 'youtube-landscape';
 
 /**
+ * Three core format options for capture-time and export-time selection:
+ * Wide (16:9), Square (1:1), Vertical (9:16).
+ *
+ * Both RecordingFormatPicker (capture) and PlatformPreviewSwitcher (export)
+ * use these shared options so the two controls can never diverge.
+ */
+export const CORE_FORMAT_OPTIONS: ReadonlyArray<{
+  value: PlatformId;
+  label: string;
+  sublabel: string;
+}> = [
+  { value: 'youtube-landscape', label: 'Wide', sublabel: '16:9' },
+  { value: 'instagram-post', label: 'Square', sublabel: '1:1' },
+  { value: 'youtube-shorts', label: 'Vertical', sublabel: '9:16' },
+];
+
+/**
  * The launch matrix: every platform the product actually ships. `custom` is
  * retained in PLATFORM_PRESETS only so stored configs and the PlatformId type
  * stay backward compatible — it is not offered in any UI and is rejected by
