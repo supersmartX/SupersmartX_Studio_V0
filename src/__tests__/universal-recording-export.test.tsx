@@ -300,6 +300,33 @@ describe('ExportModal universal surface', () => {
     expect(await screen.findByRole('button', { name: 'Download Wide 16:9' })).toBeTruthy();
   });
 
+  it('library origin is a download tool: no Record Again, share or engagement actions', async () => {
+    const onStartUniversalExport = vi.fn(async (_m: MasterRecording, cfgs: ExportConfig[]) =>
+      cfgs.map((c, i) => doneJob(c, `job-${i}`)));
+    render(
+      <ExportModal
+        isVisible
+        origin="library"
+        masterRecording={MASTER}
+        onClose={vi.fn()}
+        onPracticeAgain={vi.fn()}
+        onShare={vi.fn()}
+        showToast={vi.fn()}
+        isAuthenticated
+        userPlan="creator_monthly"
+        onAuthRequired={vi.fn()}
+        onDownloadLimitReached={vi.fn()}
+        onStartUniversalExport={onStartUniversalExport}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export video' }));
+    expect(await screen.findByRole('button', { name: 'Download Wide 16:9' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Record Again' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Invite someone to Studio/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open My Library' })).not.toBeInTheDocument();
+  });
+
   it('selected formats are prepared together onto one download screen with Download all', async () => {
     const onStartUniversalExport = vi.fn(async (_m: MasterRecording, cfgs: ExportConfig[]) =>
       cfgs.map((c, i) => doneJob(c, `job-${i}`)));
@@ -354,12 +381,16 @@ describe('ExportModal universal surface', () => {
   });
 });
 
-describe('Library → Studio routing contract', () => {
-  it('/library routes exports to /studio/record, and the record page strips the param only after opening', () => {
+describe('Library export handoff contract', () => {
+  it('/library opens the export sheet in place instead of routing to the recorder', () => {
     const library = readFileSync(join(process.cwd(), 'src/app/library/page.tsx'), 'utf-8');
-    expect(library).toContain('/studio/record?recording=');
+    expect(library).not.toContain('/studio/record?recording=');
     expect(library).not.toContain('/studio?recording=');
+    expect(library).toContain('origin="library"');
+    expect(library).toContain('setIsExportOpen(true)');
+  });
 
+  it('the record page still strips the ?recording param only after opening', () => {
     const recordPage = readFileSync(join(process.cwd(), 'src/app/studio/record/page.tsx'), 'utf-8');
     expect(recordPage).toContain("router.replace('/studio/record'");
     expect(recordPage).not.toContain("router.replace('/studio',");

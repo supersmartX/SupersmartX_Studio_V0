@@ -17,3 +17,18 @@ export function drawWatermark(ctx: CanvasRenderingContext2D, width: number, heig
   ctx.fillText(text, width - 12 - padding, height - 12 - padding / 2);
   ctx.restore();
 }
+
+/**
+ * Renders the watermark ONCE into a transparent overlay of the output size.
+ * The export loop then only needs one `drawImage` per frame instead of
+ * re-measuring text and filling two rectangles 30–60 times a second.
+ */
+export function createWatermarkCanvas(width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas context not available for watermark.');
+  drawWatermark(ctx, width, height);
+  return canvas;
+}

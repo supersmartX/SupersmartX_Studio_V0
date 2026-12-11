@@ -1,12 +1,11 @@
 /**
- * Library unified tabs regression test.
+ * Library tabs regression test.
  *
- * The Library page must present ONE tab system for everything: original
- * recordings and saved exports are tabs alongside video/image/audio/generated
- * media assets — they must NOT be laid out as separate dashboard boxes with a
- * different arrangement. The panel's flat `sectionOnly` mode is what makes the
- * recordings/exports content render under the page's tabs, so these tests
- * drive both the panel mode and the real Library page composition.
+ * The Library page must present ONE tab system: original recordings plus the
+ * reusable video/image/audio/generated media assets. Saved exports live in the
+ * /exports hub only — duplicating them as a Library tab was confusing and is
+ * deliberately covered here so it cannot come back. Export itself is one click
+ * from the asset/recording, opening the sheet in place.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -34,8 +33,6 @@ const { db } = vi.hoisted(() => {
   };
 });
 
-const localExportRows: Array<{ id: string; platform: string; outputWidth: number; outputHeight: number; fileSize: number; createdAt: string; blob: Blob }> = [];
-
 vi.mock('@/lib/recording-store', () => ({
   saveRecording: (recording: { id: string }) => db.save(recording),
   deleteRecording: async (id: string) => { db.rows.delete(id); },
@@ -44,17 +41,6 @@ vi.mock('@/lib/recording-store', () => ({
   cleanupExpired: async () => 0,
   getRecording: async (id: string) => (db.rows.get(id) as { id: string } | undefined) ?? null,
   renameRecording: async () => {},
-}));
-
-vi.mock('@/lib/local-exports-store', () => ({
-  LOCAL_EXPORTS_CHANGED_EVENT: 'sxs:local-exports-changed',
-  getAllLocalExports: async () => localExportRows,
-  deleteLocalExport: async (id: string) => {
-    const index = localExportRows.findIndex((e) => e.id === id);
-    if (index >= 0) localExportRows.splice(index, 1);
-  },
-  saveLocalExport: async (exp: { id: string }) => { localExportRows.push(exp as never); },
-  cleanupExpiredLocalExports: async () => 0,
 }));
 
 vi.mock('next-auth/react', () => ({
@@ -72,19 +58,28 @@ vi.mock('@/components/shell/AppShell', () => ({
   ),
 }));
 
-// The page routes recording exports to the Studio with a ?recording=<id>
-// intent, which needs the App Router context in tests.
-const routerPush = vi.fn();
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: routerPush, replace: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
 vi.mock('@/components/auth/AuthModal', () => ({ AuthModal: () => null }));
 vi.mock('@/components/library/ProjectPickerModal', () => ({ ProjectPickerModal: () => null }));
+
+// The export sheet is heavy and has its own suite; here we only assert that the
+// Library hands it the right asset in place (no navigation).
+vi.mock('@/components/dialogs/ExportModal', () => ({
+  ExportModal: ({ isVisible, masterRecording, origin }: { isVisible: boolean; masterRecording: { id: string } | null; origin: string }) => (
+    isVisible ? <div data-testid="export-sheet" data-origin={origin} data-master={masterRecording?.id} /> : null
+  ),
+}));
+
 vi.mock('@/components/library/MediaAssetCard', () => ({
-  MediaAssetCard: ({ asset, onDelete }: { asset: MediaAsset; onDelete: (id: string) => void }) => (
+  MediaAssetCard: ({ asset, onDelete, onExport }: { asset: MediaAsset; onDelete: (id: string) => void; onExport?: (asset: MediaAsset) => void }) => (
     <article data-testid={`asset-${asset.id}`}>
       <div>{asset.name}</div>
+      {onExport && asset.type === 'video' && (
+        <button type="button" onClick={() => onExport(asset)}>Export {asset.name}</button>
+      )}
       <button type="button" onClick={() => onDelete(asset.id)}>Delete {asset.name}</button>
     </article>
   ),
@@ -112,17 +107,6 @@ function storedRow(id: string, blob: Blob, createdAt: string): StoredRecording {
   };
 }
 
-const CLOUD_EXPORT = {
-  id: 'exp-1',
-  r2Key: 'exports/exp-1.mp4',
-  platform: 'youtube-landscape',
-  outputWidth: 1920,
-  outputHeight: 1080,
-  fileSize: 1024,
-  createdAt: '2026-01-02T00:00:00.000Z',
-  status: 'ready',
-};
-
 const MEDIA_ASSET: MediaAsset = {
   id: 'asset-1',
   userId: 'user-1',
@@ -146,11 +130,14 @@ RealURL.revokeObjectURL = vi.fn();
 function stubFetch() {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.endsWith('/api/media-assets/asset-1')) {
+      return { ok: true, json: async () => ({ asset: { ...MEDIA_ASSET, signedUrl: '/signed/clip.mp4' } }) };
+    }
+    if (url.includes('/signed/clip.mp4')) {
+      return { ok: true, blob: async () => new Blob(['clip-bytes'], { type: 'video/mp4' }) };
+    }
     if (url.includes('/api/media-assets')) {
       return { ok: true, json: async () => ({ assets: [MEDIA_ASSET] }) };
-    }
-    if (url.includes('/api/exports')) {
-      return { ok: true, json: async () => ({ exports: [CLOUD_EXPORT] }) };
     }
     return { ok: true, json: async () => ({}) };
   }));
@@ -158,7 +145,6 @@ function stubFetch() {
 
 beforeEach(() => {
   db.reset();
-  localExportRows.length = 0;
   stubFetch();
 });
 
@@ -168,9 +154,9 @@ afterEach(() => {
 });
 
 describe('RecordingsPanel flat (Library tab) mode', () => {
-  it('dashboard mode keeps the boxed two-column layout with the dashboard header', async () => {
+  it('dashboard mode keeps the boxed layout with the dashboard header', async () => {
     await db.save(storedRow('rec-1', TAKE_A, '2026-01-01T00:00:00.000Z'));
-    render(<RecordingsPanel isAuthenticated userPlan="creator_monthly" />);
+    render(<RecordingsPanel />);
 
     expect(await screen.findByRole('heading', { name: 'Recordings' })).toBeInTheDocument();
     expect(screen.getByText('Original recordings')).toBeInTheDocument();
@@ -178,54 +164,45 @@ describe('RecordingsPanel flat (Library tab) mode', () => {
     expect(await screen.findByRole('button', { name: /Preview video/i })).toBeInTheDocument();
   });
 
-  it('sectionOnly "all" renders both groups flat and drops the dashboard header and boxes', async () => {
+  it('sectionOnly "all" renders recordings flat and drops the dashboard header and boxes', async () => {
     await db.save(storedRow('rec-1', TAKE_A, '2026-01-01T00:00:00.000Z'));
-    render(<RecordingsPanel sectionOnly="all" isAuthenticated userPlan="creator_monthly" />);
+    render(<RecordingsPanel sectionOnly="all" />);
 
-    // Group labels orient the combined view; the dashboard chrome is gone.
     expect(await screen.findByText('Original recordings')).toBeInTheDocument();
-    expect(screen.getByText('Saved exports')).toBeInTheDocument();
+    expect(screen.queryByText('Saved exports')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Recordings' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Available for 24 hours')).not.toBeInTheDocument();
-
-    // Recordings and exports content is really there.
     expect(await screen.findByRole('button', { name: /Preview video/i })).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument();
   });
 
-  it('sectionOnly "recordings" shows only the recordings group', async () => {
+  it('sectionOnly "recordings" shows recordings and offers one-click Export', async () => {
     await db.save(storedRow('rec-1', TAKE_A, '2026-01-01T00:00:00.000Z'));
-    render(<RecordingsPanel sectionOnly="recordings" isAuthenticated userPlan="creator_monthly" />);
+    const onExportRecording = vi.fn();
+    render(<RecordingsPanel sectionOnly="recordings" onExportRecording={onExportRecording} />);
 
     expect(await screen.findByRole('button', { name: /Preview video/i })).toBeInTheDocument();
     expect(screen.queryByText('Saved exports')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
-  });
-
-  it('sectionOnly "exports" shows only the exports group', async () => {
-    await db.save(storedRow('rec-1', TAKE_A, '2026-01-01T00:00:00.000Z'));
-    render(<RecordingsPanel sectionOnly="exports" isAuthenticated userPlan="creator_monthly" />);
-
-    expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Preview video/i })).not.toBeInTheDocument();
-    expect(screen.queryByText('Original recordings')).not.toBeInTheDocument();
+    // The card's own Export action hands the stored take straight to the sheet.
+    const exportButtons = screen.getAllByRole('button', { name: /^Export/ });
+    expect(exportButtons.length).toBeGreaterThan(0);
+    fireEvent.click(exportButtons[0]);
+    expect(onExportRecording).toHaveBeenCalledTimes(1);
+    expect(onExportRecording.mock.calls[0][0].id).toBe('rec-1');
   });
 });
 
 describe('Library page — one tab row for everything', () => {
-  it('All tab shows recordings, exports and media assets together', async () => {
+  it('All tab shows recordings and media assets together, with no Exports tab', async () => {
     await db.save(storedRow('rec-1', TAKE_A, '2026-01-01T00:00:00.000Z'));
     render(<LibraryPage />);
 
     const tabs = await screen.findAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['All', 'Recordings', 'Video', 'Image', 'Audio', 'Generated', 'Exports']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['All', 'Recordings', 'Video', 'Image', 'Audio', 'Generated']);
 
     expect(await screen.findByText('Original recordings')).toBeInTheDocument();
-    expect(screen.getByText('Saved exports')).toBeInTheDocument();
     expect(screen.getByText('Media assets')).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: /Preview video/i })).toBeInTheDocument();
     expect(screen.getByTestId('asset-asset-1')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Preview video/i })).toBeInTheDocument();
+    expect(screen.queryByText('Saved exports')).not.toBeInTheDocument();
   });
 
   it('Recordings tab shows only original recordings', async () => {
@@ -235,17 +212,30 @@ describe('Library page — one tab row for everything', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Recordings' }));
     expect(await screen.findByRole('button', { name: /Preview video/i })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTestId('asset-asset-1')).not.toBeInTheDocument());
-    expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
   });
 
-  it('Exports tab shows only saved exports', async () => {
+  it('exporting a recording opens the export sheet in place', async () => {
     await db.save(storedRow('rec-1', TAKE_A, '2026-01-01T00:00:00.000Z'));
     render(<LibraryPage />);
 
-    fireEvent.click(await screen.findByRole('tab', { name: 'Exports' }));
-    expect(await screen.findByRole('button', { name: 'Download' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Preview video/i })).not.toBeInTheDocument());
-    expect(screen.queryByTestId('asset-asset-1')).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Recordings' }));
+    const exportButtons = await screen.findAllByRole('button', { name: /^Export/ });
+    fireEvent.click(exportButtons[0]);
+
+    const sheet = await screen.findByTestId('export-sheet');
+    expect(sheet).toHaveAttribute('data-origin', 'library');
+    expect(sheet).toHaveAttribute('data-master', 'rec-1');
+  });
+
+  it('exporting an imported video asset opens the same sheet in place', async () => {
+    render(<LibraryPage />);
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Video' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Export clip.mp4' }));
+
+    const sheet = await screen.findByTestId('export-sheet');
+    expect(sheet).toHaveAttribute('data-origin', 'library');
+    expect(sheet).toHaveAttribute('data-master', 'asset-1');
   });
 
   it('type tabs (Video) show only media assets of that type', async () => {
@@ -255,7 +245,6 @@ describe('Library page — one tab row for everything', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Video' }));
     expect(await screen.findByTestId('asset-asset-1')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('button', { name: /Preview video/i })).not.toBeInTheDocument());
-    expect(screen.queryByRole('button', { name: 'Download' })).not.toBeInTheDocument();
   });
 
   it('uses roving arrow-key navigation for the library tabs', async () => {

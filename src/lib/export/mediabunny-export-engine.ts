@@ -1,7 +1,7 @@
 'use client';
 
 import { computeCodedSourceRect } from '@/lib/composition';
-import { drawWatermark } from './export-watermark';
+import { createWatermarkCanvas } from './export-watermark';
 import { EXPORT_AUDIO_BITRATE, exportVideoBitrateFor } from './export-limits';
 import type { EncodeResult, ExportEngineOptions, RecordingSourceProbe } from './export-types';
 import { recordExportTelemetry } from './export-telemetry';
@@ -199,6 +199,9 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
   // fits and hands the decoded frame straight to the encoder (and copies
   // packets outright when the source already matches the output).
   const canvas = watermarkRequired ? document.createElement('canvas') : null;
+  // The watermark itself is pre-rendered once at output size; each frame only
+  // composites it. Re-measuring text per frame was measurable on long takes.
+  const watermark = watermarkRequired ? createWatermarkCanvas(outputWidth, outputHeight) : null;
   if (canvas) {
     canvas.width = outputWidth;
     canvas.height = outputHeight;
@@ -247,7 +250,7 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
                 } finally {
                   frame.close();
                 }
-                drawWatermark(ctx, outputWidth, outputHeight);
+                if (watermark) ctx.drawImage(watermark, 0, 0);
                 return canvas;
               },
             }
@@ -295,6 +298,10 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
     if (canvas) {
       canvas.width = 0;
       canvas.height = 0;
+    }
+    if (watermark) {
+      watermark.width = 0;
+      watermark.height = 0;
     }
     try { input.dispose(); } catch {}
   }

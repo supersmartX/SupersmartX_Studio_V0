@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent } from 'react';
-import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
 import { LibraryIcon, PlayIcon, PlusIcon } from '@/components/icons';
@@ -12,7 +11,13 @@ import { ProjectPickerModal } from '@/components/library/ProjectPickerModal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ViewToggle, type ViewMode } from '@/components/ui/ViewToggle';
 import { RecordingsPanel } from '@/components/studio/library/LibraryPanel';
+import { ExportModal } from '@/components/dialogs/ExportModal';
+import { AuthModal } from '@/components/auth/AuthModal';
+import { Toast } from '@/components/common/Toast';
+import { useExportPipeline } from '@/hooks/useExportPipeline';
+import type { MasterRecording } from '@/types';
 import { getNextRovingTabValue } from '@/lib/ui/roving-tabs';
+import type { StoredRecording } from '@/lib/recording-store';
 import {
   filterLibraryAssets,
   type AttachedProjectRef,
@@ -26,13 +31,11 @@ import { validateUploadFile } from '@/lib/upload-validation';
 import { uploadMediaToStorage } from '@/lib/media-upload';
 
 /**
- * ONE tab system for the whole Library. Original recordings and saved exports
- * are tabs here exactly like every media type — they are not separate boxes
- * with their own layout. `recordings` shows the local original recordings,
- * `exports` the saved exports, and the type tabs filter the reusable media
- * assets; `all` shows everything on one page.
+ * ONE tab system for the whole Library: original recordings plus the reusable
+ * media asset types. Exports have their own single hub at /exports; they are
+ * not duplicated here.
  */
-type LibraryTab = LibraryFilter | 'exports';
+type LibraryTab = LibraryFilter;
 
 const LIBRARY_TABS: Array<{ value: LibraryTab; label: string }> = [
   { value: 'all', label: 'All' },
@@ -41,11 +44,10 @@ const LIBRARY_TABS: Array<{ value: LibraryTab; label: string }> = [
   { value: 'image', label: 'Image' },
   { value: 'audio', label: 'Audio' },
   { value: 'generated', label: 'Generated' },
-  { value: 'exports', label: 'Exports' },
 ];
 
 const MEDIA_TYPE_TABS: LibraryTab[] = ['all', 'video', 'image', 'audio', 'generated'];
-const RECORDINGS_TABS: LibraryTab[] = ['all', 'recordings', 'exports'];
+const RECORDINGS_TABS: LibraryTab[] = ['all', 'recordings'];
 
 function inferTypeFromFile(file: File): MediaAssetType {
   if (file.type.startsWith('image/')) return 'image';
@@ -56,11 +58,10 @@ function inferTypeFromFile(file: File): MediaAssetType {
 
 export default function LibraryPage() {
   const { data: session, status } = useSession();
-  const router = useRouter();
   const [tab, setTab] = useState<LibraryTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  // Grid/list density for every asset surface on the page (media assets,
-  // recordings, exports). Persisted so the choice survives navigation.
+  // Grid/list density for every asset surface on the page (media assets and
+  // recordings). Persisted so the choice survives navigation.
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -80,6 +81,93 @@ export default function LibraryPage() {
   const [pendingDeleteAssetId, setPendingDeleteAssetId] = useState<string | null>(null);
   const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
 
+  // One-click export. The sheet opens HERE, over the Library, with the chosen
+  // asset already loaded — no detour through the recorder or its preview modal.
+  const [exportMaster, setExportMaster] = useState<MasterRecording | null>(null);
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const exportUrlRef = useRef<string | null>(null);
+  const { startUniversalExport, retryExportVariant, cancelUniversalExport } = useExportPipeline();
+
+  const showToast = useCallback((message: string) => setToastMessage(message), []);
+
+  const releaseExportUrl = useCallback(() => {
+    if (exportUrlRef.current) {
+      URL.revokeObjectURL(exportUrlRef.current);
+      exportUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => releaseExportUrl(), [releaseExportUrl]);
+
+  const openExportMaster = useCallback((master: MasterRecording) => {
+    releaseExportUrl();
+    exportUrlRef.current = master.url;
+    setExportMaster(master);
+    setIsExportOpen(true);
+  }, [releaseExportUrl]);
+
+  const masterFromRecording = useCallback((recording: StoredRecording): MasterRecording => ({
+    id: recording.id,
+    blob: recording.blob,
+    url: URL.createObjectURL(recording.blob),
+    mimeType: recording.mimeType,
+    extension: recording.extension,
+    duration: recording.duration,
+    hasAudio: recording.hasAudio,
+    recordingMetadata: recording.recordingMetadata,
+    sourceWidth: recording.width || 1920,
+    sourceHeight: recording.height || 1080,
+    createdAt: recording.createdAt,
+    script: recording.script,
+  }), []);
+
+  const handleExportRecording = useCallback((recording: StoredRecording) => {
+    if (status === 'unauthenticated') {
+      setIsAuthOpen(true);
+      return;
+    }
+    openExportMaster(masterFromRecording(recording));
+  }, [status, masterFromRecording, openExportMaster]);
+
+  const handleExportAsset = useCallback(async (asset: MediaAsset) => {
+    if (asset.type !== 'video') return;
+    if (status === 'unauthenticated') {
+      setIsAuthOpen(true);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/media-assets/${encodeURIComponent(asset.id)}`, { cache: 'no-store' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body?.asset?.signedUrl) throw new Error(body.error || 'Could not load this video');
+      const blobRes = await fetch(body.asset.signedUrl);
+      if (!blobRes.ok) throw new Error('Could not load this video');
+      const blob = await blobRes.blob();
+      const mimeType = blob.type || asset.mimeType || 'video/mp4';
+      openExportMaster({
+        id: asset.id,
+        blob,
+        url: URL.createObjectURL(blob),
+        mimeType,
+        extension: mimeType.includes('webm') ? 'webm' : mimeType.includes('quicktime') ? 'mov' : 'mp4',
+        duration: asset.durationSeconds ?? 0,
+        hasAudio: true,
+        sourceWidth: asset.width || 1920,
+        sourceHeight: asset.height || 1080,
+        createdAt: asset.createdAt,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not open this video for export');
+    }
+  }, [status, openExportMaster]);
+
+  const closeExport = useCallback(() => {
+    setIsExportOpen(false);
+    setExportMaster(null);
+    releaseExportUrl();
+  }, [releaseExportUrl]);
+
   /** Only associations confirmed by the server during this session — the list
    * endpoint does not expose existing project links, so nothing is fabricated. */
   const [attachedProjects, setAttachedProjects] = useState<Record<string, AttachedProjectRef[]>>({});
@@ -87,7 +175,7 @@ export default function LibraryPage() {
   const tabRefs = useRef<Partial<Record<LibraryTab, HTMLButtonElement>>>({});
 
   // Same plan source the Studio reads: the session carries the persisted plan,
-  // which decides whether saved exports come from the cloud (Creator) or local.
+  // which decides which formats the export sheet offers (Creator: all four).
   const userPlan = (session?.user?.plan as PlanType) || 'free';
 
   const loadAssets = useCallback(async () => {
@@ -110,7 +198,7 @@ export default function LibraryPage() {
     if (status === 'unauthenticated') setLoading(false);
   }, [status, loadAssets]);
 
-  const assetFilter: LibraryFilter = tab === 'exports' ? 'all' : tab;
+  const assetFilter: LibraryFilter = tab;
   const query = searchQuery.trim().toLocaleLowerCase();
   const filtered = useMemo(
     () => filterLibraryAssets(assets, assetFilter).filter((asset) =>
@@ -120,7 +208,7 @@ export default function LibraryPage() {
   );
 
   const showMediaAssets = MEDIA_TYPE_TABS.includes(tab);
-  const showRecordingsExports = RECORDINGS_TABS.includes(tab);
+  const showRecordings = RECORDINGS_TABS.includes(tab);
   const activeTabLabel = LIBRARY_TABS.find(t => t.value === tab)?.label ?? 'All';
 
   const handleAssetAttached = useCallback((assetId: string, project: AttachedProjectRef) => {
@@ -334,24 +422,14 @@ export default function LibraryPage() {
           {uploadProgress && <div role="status" aria-live="polite" className="rounded-xl border border-accent/25 bg-accent/10 px-4 py-3 text-sm text-accent">{uploadProgress}</div>}
           {error && <div role="alert" aria-live="assertive" className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
 
-          {/* Original recordings + saved exports, flat under the same tabs.
-              The panel owns loading, preview, rename and deletion — the page
-              only picks which group(s) the active tab shows. */}
-          {showRecordingsExports && (
+          {/* Original recordings, flat under their own tab. Export opens the
+              export sheet in place — the take is never re-routed to another
+              screen just to be exported. */}
+          {showRecordings && (
             <RecordingsPanel
-              sectionOnly={tab === 'all' ? 'all' : tab === 'recordings' ? 'recordings' : 'exports'}
+              sectionOnly={tab === 'all' ? 'all' : 'recordings'}
               viewMode={viewMode}
-              isAuthenticated={status === 'authenticated'}
-              userPlan={userPlan}
-              // Export lives in the Studio (one canonical export flow). The
-              // card/modal action hands the stored take to the Studio via a
-              // recording intent; the Studio adopts it verbatim — no fork,
-              // no re-save — and opens Review with export settings raised.
-              onExportRecording={(recording) => {
-                // The export flow lives on /studio/record — the /studio landing
-                // page ignores ?recording= and would silently drop the take.
-                router.push(`/studio/record?recording=${encodeURIComponent(recording.id)}`);
-              }}
+              onExportRecording={handleExportRecording}
             />
           )}
 
@@ -399,6 +477,7 @@ export default function LibraryPage() {
                       isDeleting={deletingAssetId === asset.id}
                       onAddToProject={setPickerAsset}
                       onError={setError}
+                      onExport={handleExportAsset}
                     />
                   ))}
                 </div>
@@ -416,6 +495,7 @@ export default function LibraryPage() {
                       onAddToProject={setPickerAsset}
                       onAssetAttached={handleAssetAttached}
                       onError={setError}
+                      onExport={handleExportAsset}
                     />
                   ))}
                 </div>
@@ -453,6 +533,34 @@ export default function LibraryPage() {
         onClose={() => setPickerAsset(null)}
         onAttached={(project) => { if (pickerAsset) handleAssetAttached(pickerAsset.id, project); }}
       />
+
+      <ExportModal
+        isVisible={isExportOpen}
+        masterRecording={exportMaster}
+        origin="library"
+        onClose={closeExport}
+        onPracticeAgain={() => {}}
+        practiceAgainDiscardsTake={false}
+        onShare={() => {}}
+        showToast={showToast}
+        isAuthenticated={status === 'authenticated'}
+        userPlan={userPlan}
+        onAuthRequired={() => setIsAuthOpen(true)}
+        onDownloadLimitReached={() => setError('This export is not available on your current plan. Upgrade to Creator from Billing to continue.')}
+        onStartUniversalExport={startUniversalExport}
+        onRetryExportVariant={retryExportVariant}
+        onCancelExport={cancelUniversalExport}
+      />
+
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={() => setIsAuthOpen(false)}
+        onSuccess={() => setIsAuthOpen(false)}
+        callbackUrl="/library"
+        intent="login"
+      />
+
+      <Toast message={toastMessage} />
     </AppShell>
   );
 }

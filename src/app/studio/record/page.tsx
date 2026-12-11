@@ -69,6 +69,7 @@ import { FocalGuideway } from '@/components/studio/recording/FocalGuideway';
 import { WelcomeModal } from '@/components/dialogs/WelcomeModal';
 import { ExportModal } from '@/components/dialogs/ExportModal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { Button } from '@/components/ui/Button';
 import { PricingModal } from '@/components/dialogs/PricingModal';
 import { UpgradePromptModal } from '@/components/dialogs/UpgradePromptModal';
 import { AuthModal } from '@/components/auth/AuthModal';
@@ -112,8 +113,12 @@ function StudioTopBarSetter({
         mode="record"
         recordHref={linkedProject ? `/studio/record?project=${encodeURIComponent(linkedProject.id)}` : '/studio/record'}
         editHref={linkedProject ? `/studio/editor/${encodeURIComponent(linkedProject.id)}` : '/studio/record'}
-        editDisabled={!linkedProject}
-        onEditFallback={linkedProject ? undefined : onEditNoProject}
+        editDisabled={false}
+        // Always route Edit through the page: even with a linked project, a
+        // take recorded this session must be attached to that project BEFORE
+        // the editor opens (otherwise Frame 1 is empty). The page decides
+        // whether to save-and-attach, navigate, or create a project.
+        onEditFallback={onEditNoProject}
       />
     ),
     [linkedProject, onEditNoProject],
@@ -1009,7 +1014,6 @@ function StudioWorkspace() {
   const { engagedRef: voiceEngagedRef, reset: resetVoiceFollow } = voiceFollow;
 
   const {
-    exportJobs,
     setExportConfig,
     startUniversalExport,
     retryExportVariant,
@@ -1034,7 +1038,14 @@ function StudioWorkspace() {
   // question is branded, keyboard-trappable and cancelled with Escape.
   const [pendingConfirm, setPendingConfirm] = useState<'new-video' | 'delete-take' | null>(null);
 
+  // Post-save handoff banner. Recording stops → the take is written to the
+  // library → the canvas returns to "Ready to Record" immediately, and this
+  // compact banner (not a review screen the user is trapped on) offers the
+  // three things worth doing next.
+  const [savedTakeBanner, setSavedTakeBanner] = useState<{ id: string; duration: number } | null>(null);
+
   const startNewVideoSession = useCallback(() => {
+    setSavedTakeBanner(null);
     ui.setIsDrawerVisible(false);
     // 'completed' keeps review alive on its own (see isReviewState), so the
     // capture session has to go back to idle or review survives with no take.
@@ -1056,6 +1067,7 @@ function StudioWorkspace() {
   }, [ui, recorder, camera.stop, releaseMasterRecording, clearJobs, setExportConfig, setPreviewPlatformId, setActivePanel, scriptStorage.clearScript]);
 
   const discardSessionTake = useCallback(() => {
+    setSavedTakeBanner(null);
     ui.setIsDrawerVisible(false);
     recorder.resetRecording();
     clearMasterRecording();
@@ -1317,6 +1329,20 @@ function StudioWorkspace() {
     }
   }, [masterRecordingData, applyMasterScriptSnapshot]);
 
+  // Stop is a handoff, not a destination. Once the take exists, drop the
+  // recorder back to Ready to Record so back-to-back takes never require
+  // escaping a finished-take screen, and keep the saved take reachable through
+  // the banner (Export Now / Open in Editor / Record Another).
+  const settleFinishedTake = useCallback((recording: MasterRecording, takeDuration: number) => {
+    setSavedTakeBanner({ id: recording.id, duration: takeDuration });
+    setProjectSaveStatus(null);
+    ui.setIsDrawerVisible(false);
+    recorder.resetRecording();
+    camera.stop();
+    setIsMicMuted(false);
+    setFreshSessionNeedsCamera(captureSource === 'camera' && isCameraOn);
+  }, [ui, recorder, camera.stop, captureSource, isCameraOn]);
+
   // Handle recording completion → create master recording (once per blob)
   useEffect(() => {
     if (recorder.recordingState !== 'completed') return;
@@ -1379,7 +1405,7 @@ function StudioWorkspace() {
         // and be silently lost. The fallback is identical to onerror's.
         probeTimer = setTimeout(() => {
           cleanupProbe();
-          createMasterRecording(
+          const saved = createMasterRecording(
             result.blob,
             result.duration,
             result.hasAudio,
@@ -1388,6 +1414,7 @@ function StudioWorkspace() {
             scriptSnapshot,
             result.metadata
           );
+          settleFinishedTake(saved, result.duration);
           warnIfSubSecond(result.duration);
         }, 5000);
 
@@ -1401,7 +1428,7 @@ function StudioWorkspace() {
             ? videoEl.duration
             : result.duration;
           cleanupProbe();
-          createMasterRecording(
+          const saved = createMasterRecording(
             result.blob,
             mediaDuration,
             result.hasAudio,
@@ -1415,6 +1442,7 @@ function StudioWorkspace() {
               averageFileBitrate: mediaDuration > 0 ? Math.round((result.blob.size * 8) / mediaDuration) : null,
             }
           );
+          settleFinishedTake(saved, mediaDuration);
           warnIfSubSecond(mediaDuration);
         };
 
@@ -1422,7 +1450,7 @@ function StudioWorkspace() {
           cleanupProbe();
           // Fall back to the capture track's real settings (never a target
           // nobody delivered), then the configured target.
-          createMasterRecording(
+          const saved = createMasterRecording(
             result.blob,
             result.duration,
             result.hasAudio,
@@ -1431,12 +1459,13 @@ function StudioWorkspace() {
             scriptSnapshot,
             result.metadata
           );
+          settleFinishedTake(saved, result.duration);
           warnIfSubSecond(result.duration);
         };
       }
 
     resetTimer();
-  }, [recorder.recordingState, recorder.recordingResult, createMasterRecording, recordingConfig.width, recordingConfig.height, isCreatorUser, setDrawerVisible, resetTimer, scriptStorage.script, showToast]);
+  }, [recorder.recordingState, recorder.recordingResult, createMasterRecording, settleFinishedTake, recordingConfig.width, recordingConfig.height, isCreatorUser, setDrawerVisible, resetTimer, scriptStorage.script, showToast]);
 
 
   // The teleprompter driver pair, shared by Start, keyboard Resume and the
@@ -2091,10 +2120,16 @@ function StudioWorkspace() {
   const handleEditSwitch = useCallback(() => {
     if (masterRecordingData) {
       void openCompositionFromReview();
-    } else {
-      void openEditorOnDemand();
+      return;
     }
-  }, [masterRecordingData, openCompositionFromReview, openEditorOnDemand]);
+    // A linked project already has a home for the (empty) timeline — do not
+    // mint a second project just because no take was recorded this session.
+    if (linkedProject) {
+      router.push(`/studio/editor/${encodeURIComponent(linkedProject.id)}`);
+      return;
+    }
+    void openEditorOnDemand();
+  }, [masterRecordingData, linkedProject, openCompositionFromReview, openEditorOnDemand, router]);
   // Review crop geometry from the SAME production math the export uses
   // (getDefaultCrop → cover). Shape (Canvas box) and crop move together.
   const reviewCropStyle = isReview && masterRecordingData
@@ -2700,18 +2735,11 @@ function StudioWorkspace() {
             {activePanel === 'library' && (
               <div className="flex-1 min-h-0 overflow-auto">
                 <RecordingsPanel
-                  isAuthenticated={!!session?.user}
-                  userPlan={userPlan}
-                  refreshKey={exportJobs.length}
-                    // Keyed on the persisted master take, NOT recorder.recordingResult:
-                    // the take is written to IndexedDB from a video-element
-                    // loadedmetadata callback, which runs AFTER recordingResult
-                    // changes. Keying on the earlier value raced the write.
-                    recordingsKey={masterRecordingData}
-                  onAuthRequired={() => {
-                    setAuthIntent('register');
-                    ui.handleAuthRequired();
-                  }}
+                  // Keyed on the persisted master take, NOT recorder.recordingResult:
+                  // the take is written to IndexedDB from a video-element
+                  // loadedmetadata callback, which runs AFTER recordingResult
+                  // changes. Keying on the earlier value raced the write.
+                  recordingsKey={masterRecordingData}
                   // Workflow B: attach the EXISTING master. This used to call
                   // createMasterRecording, which minted a fresh
                   // `master-<ts>-<rand>` id and re-saved the row — so opening a
@@ -2726,12 +2754,6 @@ function StudioWorkspace() {
                     openStoredRecording(recording);
                     ui.setIsDrawerVisible(true);
                   }}
-                  previewPlatformId={previewPlatformId}
-                  onPreviewPlatformChange={setPreviewPlatformId}
-                  isPlatformLocked={(id) =>
-                    !isCreatorUser && isPlatformLockedForUser(id, session?.user?.plan || 'free')
-                  }
-                  onLockedPlatformClick={handlePlatformUpgradeRequired}
                   onBack={() => setActivePanel('studio')}
                 />
               </div>
@@ -2760,6 +2782,51 @@ function StudioWorkspace() {
           onShowShortcuts={handleShowShortcuts}
         />
       </AppShellFrame>
+
+      {/* Compact, non-blocking post-save handoff. The recorder is already back
+          at Ready to Record underneath, so this never blocks a next take. */}
+      {savedTakeBanner && !ui.isDrawerVisible && (
+        <div
+          role="region"
+          aria-label="Recording saved"
+          className="fixed left-1/2 z-30 w-[min(40rem,calc(100vw-1.5rem))] -translate-x-1/2 rounded-xl border border-border-default bg-surface px-3 py-2.5 shadow-2xl sm:px-4"
+          style={{ bottom: 'calc(5.5rem + env(safe-area-inset-bottom, 0px))' }}
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-[13px] font-medium text-text-primary">Recording saved</p>
+              <p className="truncate text-[11px] text-text-secondary">
+                {formatTime(savedTakeBanner.duration)} · on this device · ready when you are
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button size="sm" variant="primary" onClick={() => ui.setIsDrawerVisible(true)}>
+                Export Now
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => { void handleEditSwitch(); }}
+                disabled={savingToProject}
+              >
+                Open in Editor
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSavedTakeBanner(null);
+                  probeCancelRef.current?.();
+                  releaseMasterRecording();
+                  recorder.resetRecording();
+                }}
+              >
+                Record Another
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ExportModal
         isVisible={ui.isDrawerVisible}

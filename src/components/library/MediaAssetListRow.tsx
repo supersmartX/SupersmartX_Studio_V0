@@ -12,6 +12,8 @@ interface MediaAssetListRowProps {
   onOpen: (asset: MediaAsset) => void | Promise<void>;
   onDelete: (id: string) => void | Promise<void>;
   onAddToProject: (asset: MediaAsset) => void;
+  /** Opens the export sheet in place for this video. */
+  onExport?: (asset: MediaAsset) => void | Promise<void>;
   onError: (message: string) => void;
   deleteDisabled?: boolean;
   isDeleting?: boolean;
@@ -23,7 +25,7 @@ interface MediaAssetListRowProps {
  * dense horizontal row. Secondary card features (download, use-in-editor)
  * remain on the card — the row intentionally shows the core actions only.
  */
-export function MediaAssetListRow({ asset, attachedProjects, onOpen, onDelete, onAddToProject, onError, deleteDisabled = false, isDeleting = false }: MediaAssetListRowProps) {
+export function MediaAssetListRow({ asset, attachedProjects, onOpen, onDelete, onAddToProject, onExport, onError, deleteDisabled = false, isDeleting = false }: MediaAssetListRowProps) {
   const [opening, setOpening] = useState(false);
 
   const handleOpen = async () => {
@@ -75,6 +77,16 @@ export function MediaAssetListRow({ asset, attachedProjects, onOpen, onDelete, o
         >
           {opening ? 'Opening…' : 'Open'}
         </button>
+        {onExport && asset.type === 'video' && (
+          <button
+            type="button"
+            onClick={() => void onExport(asset)}
+            disabled={isDeleting}
+            className="min-h-9 px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50"
+          >
+            Export
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onAddToProject(asset)}

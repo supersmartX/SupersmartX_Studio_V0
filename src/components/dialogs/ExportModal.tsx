@@ -30,6 +30,13 @@ interface ExportModalProps {
    * about a deletion that will not happen.
    */
   practiceAgainDiscardsTake?: boolean;
+  /**
+   * Where the sheet was opened. The Library opens it strictly as a download
+   * tool — format selection, progress, download/retry/close. Recorder-only
+   * actions (Record Again, sharing, post-download engagement) are not shown
+   * there because there is no recording session behind the asset.
+   */
+  origin?: 'studio' | 'library';
   onOpenLibrary?: () => void;
   onShare: () => void;
   showToast: (message: string) => void;
@@ -102,6 +109,7 @@ export function ExportModal({
   onClose,
   onPracticeAgain,
   practiceAgainDiscardsTake = true,
+  origin = 'studio',
   onOpenLibrary,
   onShare,
   showToast,
@@ -252,10 +260,13 @@ export function ExportModal({
   }, [isAuthenticated]);
 
   const openEngagement = useCallback(() => {
+    // Library exports are a download tool, not a recording session: no
+    // post-download invite, upgrade nudge or "explore" handoff.
+    if (origin === 'library') return;
     if (!shouldShowPostDownloadEngagement()) return;
     markPostDownloadEngagementShown();
     setIsEngagementOpen(true);
-  }, []);
+  }, [origin]);
 
   /** Downloads one completed variant. True only once the browser has the file. */
   const downloadJob = useCallback(async (job: ExportJob): Promise<boolean> => {
@@ -779,33 +790,37 @@ export function ExportModal({
                   </Button>
                 )}
 
-                <Button
-                  variant="secondary"
-                  size="lg"
-                  onClick={onShare}
-                  className="w-full gap-2"
-                >
-                  <ShareIcon className="w-4 h-4" />
-                  {/* Deliberately not "share your video": this hands off the
-                      app's URL (see useShare), never the recording. */}
-                  Invite someone to Studio
-                </Button>
+                {origin === 'studio' && (
+                  <Button
+                    variant="secondary"
+                    size="lg"
+                    onClick={onShare}
+                    className="w-full gap-2"
+                  >
+                    <ShareIcon className="w-4 h-4" />
+                    {/* Deliberately not "share your video": this hands off the
+                        app's URL (see useShare), never the recording. */}
+                    Invite someone to Studio
+                  </Button>
+                )}
 
-                <Button
-                  variant="secondary"
-                  size="md"
-                  onClick={() => {
-                    if (practiceAgainDiscardsTake) {
-                      setConfirmPracticeOpen(true);
-                      return;
-                    }
-                    // A library original is only detached; nothing is destroyed.
-                    onPracticeAgain();
-                  }}
-                  className="w-full"
-                >
-                  Record Again
-                </Button>
+                {origin === 'studio' && (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => {
+                      if (practiceAgainDiscardsTake) {
+                        setConfirmPracticeOpen(true);
+                        return;
+                      }
+                      // A library original is only detached; nothing is destroyed.
+                      onPracticeAgain();
+                    }}
+                    className="w-full"
+                  >
+                    Record Again
+                  </Button>
+                )}
               </div>
             </>
           )}
@@ -820,14 +835,16 @@ export function ExportModal({
         onTouchMove={(e) => e.stopPropagation()}
         onTouchEnd={(e) => e.stopPropagation()}
       >
-        <PostDownloadEngagement
-          isOpen={isEngagementOpen}
-          onClose={() => setIsEngagementOpen(false)}
-          isCreator={isCreatorUser}
-          onExploreCreator={onDownloadLimitReached}
-          onOpenLibrary={onOpenLibrary}
-          onShare={onShare}
-        />
+        {origin === 'studio' && (
+          <PostDownloadEngagement
+            isOpen={isEngagementOpen}
+            onClose={() => setIsEngagementOpen(false)}
+            isCreator={isCreatorUser}
+            onExploreCreator={onDownloadLimitReached}
+            onOpenLibrary={onOpenLibrary}
+            onShare={onShare}
+          />
+        )}
       </div>
 
       <ConfirmDialog

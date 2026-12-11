@@ -38,6 +38,7 @@ import {
 import { collectMp4Metadata, describeArtifactFailure, normalizeClaimedDuration, normalizeClaimedHasAudio, verifyExportArtifact } from '@/lib/export/artifact-verification';
 import { MAX_EXPORT_SIZE_BYTES, MAX_EXPORT_SIZE_MB } from '@/lib/export/export-limits';
 import { isExportStagingKeyForUser } from '@/lib/export/staging-keys';
+import { acceptOutputDimensions } from '@/lib/export/accepted-output-dimensions';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import { isAcceptableUploadId } from '@/lib/upload-id';
 import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
@@ -139,14 +140,30 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'This format requires the Creator plan' }, { status: 403 });
     }
 
-    const jobConfig = JSON.parse(job.configJson || '{}') as { platformId?: PlatformId; duration?: unknown; hasAudio?: unknown };
+    const jobConfig = JSON.parse(job.configJson || '{}') as {
+      platformId?: PlatformId;
+      duration?: unknown;
+      hasAudio?: unknown;
+      outputWidth?: unknown;
+      outputHeight?: unknown;
+    };
     const authoritativePlatformId = jobConfig.platformId;
     const preset = LAUNCH_PLATFORM_PRESETS.find((item) => item.id === authoritativePlatformId);
     if (!preset) return NextResponse.json({ error: 'Invalid platformId' }, { status: 400 });
 
-    const expectedDimensions = clampResolution(preset.width, preset.height, entitlements.maxResolution);
+    // The dimensions the server accepted when the job was created are
+    // authoritative. They may be smaller than the preset because the source
+    // was smaller (never upscaled), but they must still be the preset's shape.
+    const ceiling = clampResolution(preset.width, preset.height, entitlements.maxResolution);
+    const acceptedDimensions = acceptOutputDimensions(preset, ceiling, {
+      width: jobConfig.outputWidth,
+      height: jobConfig.outputHeight,
+    });
+    if (!acceptedDimensions) {
+      return NextResponse.json({ error: 'Invalid export configuration' }, { status: 400 });
+    }
     if (platformId !== authoritativePlatformId) return NextResponse.json({ error: 'Platform mismatch' }, { status: 400 });
-    if (outputWidth !== expectedDimensions.width || outputHeight !== expectedDimensions.height) {
+    if (outputWidth !== acceptedDimensions.width || outputHeight !== acceptedDimensions.height) {
       return NextResponse.json({ error: 'Output dimensions do not match the validated export configuration' }, { status: 400 });
     }
     if (!isR2Configured()) return NextResponse.json({ error: `Storage not configured: ${getR2ConfigurationError()}` }, { status: 503 });
@@ -234,8 +251,8 @@ export async function POST(request: NextRequest) {
     const verification = verifyExportArtifact(
       collected ? collected.combined : null,
       {
-        width: expectedDimensions.width,
-        height: expectedDimensions.height,
+        width: acceptedDimensions.width,
+        height: acceptedDimensions.height,
         durationSeconds: claimedDuration,
         hasAudio: claimedHasAudio,
         sizeBytes: source.size,
@@ -332,8 +349,8 @@ export async function POST(request: NextRequest) {
         stagingKey,
         finalKey,
         platform: authoritativePlatformId,
-        outputWidth: expectedDimensions.width,
-        outputHeight: expectedDimensions.height,
+        outputWidth: acceptedDimensions.width,
+        outputHeight: acceptedDimensions.height,
         fileSize: source.size,
       });
       if (result.kind === 'claim_lost') {
@@ -360,8 +377,8 @@ export async function POST(request: NextRequest) {
           r2Key: finalKey,
           type: exportMime.startsWith('image/') ? 'image' : exportMime.startsWith('audio/') ? 'audio' : 'video',
           name: `Export ${new Date().toLocaleDateString()}`,
-          width: expectedDimensions?.width ?? null,
-          height: expectedDimensions?.height ?? null,
+          width: acceptedDimensions?.width ?? null,
+          height: acceptedDimensions?.height ?? null,
           mimeType: exportMime,
           sizeBytes: source.size ?? null,
           metadata: { source: 'export', exportId: result.export.id, jobId: job.id, platform: platformId },

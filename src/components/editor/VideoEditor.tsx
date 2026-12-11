@@ -434,9 +434,11 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       }
       const [mediaRes, compRes] = await Promise.all([
         api<{ assets: MediaAssetWithUrl[] }>(`/api/projects/${encodeURIComponent(projectId)}/media-assets`),
-        // 404 means "no composition saved yet" — a fresh project, not a failure.
+        // `composition: null` (200) means "nothing saved yet" — a fresh
+        // project. A 404 is still tolerated here for compatibility, but the
+        // route now reserves it for a missing/unowned project.
         fetch(`/api/projects/${encodeURIComponent(projectId)}/compositions`)
-          .then((res) => (res.ok ? (res.json() as Promise<{ composition: { timeline: CompositionTimeline; version: number } }>) : res.status === 404 ? null : Promise.reject(new Error('Failed to load composition')))),
+          .then((res) => (res.ok ? (res.json() as Promise<{ composition: { timeline: CompositionTimeline; version: number } | null }>) : res.status === 404 ? null : Promise.reject(new Error('Failed to load composition')))),
       ]);
       const assets = mediaRes.assets || [];
       setMedia(assets);

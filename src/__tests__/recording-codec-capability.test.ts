@@ -11,9 +11,10 @@ import {
  * gated by isTypeSupported — the ladder order and the no-support outcome are
  * contracts the UI and preflight rely on.
  *
- * Note: the real runtime order intentionally prefers WebM (VP9 → VP8) before
- * MP4 (Safari's H.264) because multencoded Chromium quality-per-bit is
- * measured to be better at the same bitrate.
+ * The runtime order is MP4-first (H.264 High → Baseline → plain MP4), because
+ * an MP4 take matches the export container and can be packet-copied instead of
+ * transcoded. WebM remains the complete fallback ladder for browsers that
+ * cannot record MP4.
  */
 
 function stubMediaRecorder(supported: string[]) {
@@ -33,7 +34,19 @@ describe('recording codec selection', () => {
     resetRecordingCodecCache();
   });
 
-  it('prefers VP9+Opus WebM when the browser declares it', () => {
+  it('prefers H.264 High MP4+AAC when the browser declares it', () => {
+    stubMediaRecorder([
+      'video/mp4;codecs=avc1.640028,mp4a.40.2',
+      'video/webm;codecs=vp9,opus',
+      'video/webm',
+    ]);
+    const codec = selectRecordingCodec();
+    expect(codec?.mimeType).toBe('video/mp4;codecs=avc1.640028,mp4a.40.2');
+    expect(codec?.container).toBe('mp4');
+    expect(codec?.extension).toBe('mp4');
+  });
+
+  it('falls back to WebM/VP9 when MP4 recording is unavailable', () => {
     stubMediaRecorder(['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']);
     const codec = selectRecordingCodec();
     expect(codec?.mimeType).toBe('video/webm;codecs=vp9,opus');

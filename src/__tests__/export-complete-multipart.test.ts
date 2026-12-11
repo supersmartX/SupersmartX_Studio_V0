@@ -82,6 +82,8 @@ function mockHappyPath() {
       platformId: 'youtube-landscape',
       duration: 60,
       hasAudio: true,
+      outputWidth: 1920,
+      outputHeight: 1080,
     }),
   } as never);
   vi.mocked(claimExportJobFinalization).mockResolvedValue(true as never);
@@ -240,6 +242,8 @@ describe('POST /api/exports/complete multipart assembly (M1)', () => {
         platformId: 'youtube-landscape',
         duration: 60,
         hasAudio: true,
+        outputWidth: 1920,
+        outputHeight: 1080,
       }),
     } as never);
 

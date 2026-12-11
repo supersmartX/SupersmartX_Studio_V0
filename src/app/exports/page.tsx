@@ -307,8 +307,8 @@ export default function ExportsPage() {
     // matters through it, so the effect re-arms only when the set changes.
   }, [status, activeJobIdsKey, loadExports]);
 
-  // Keep staleness labels honest without polling churn: re-evaluate once a
-  // minute while the page is open.
+  // Re-evaluate the stale cutoff once a minute while the page is open, so an
+  // abandoned job drops out of the lists without polling churn.
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(t);
@@ -372,31 +372,39 @@ export default function ExportsPage() {
     }
   };
 
+  // Abandoned jobs are retained server-side for the cleanup sweep, but they are
+  // not useful history: showing them (or counting them) only makes healthy
+  // exports look broken. They are omitted from every list and count here.
+  const liveJobs = useMemo(
+    () => jobsList.filter((j) => !isJobStale(j, now)),
+    [jobsList, now],
+  );
+
   const inFlightJobs = useMemo(
-    () => jobsList.filter((j) => !isTerminalJobStatus(j.status)),
-    [jobsList],
+    () => liveJobs.filter((j) => !isTerminalJobStatus(j.status)),
+    [liveJobs],
   );
 
   const counts = useMemo(() => ({
-    all: exportsList.length + jobsList.length,
+    all: exportsList.length + liveJobs.length,
     processing: inFlightJobs.length,
     completed: exportsList.length,
-    failed: jobsList.filter((j) => j.status === 'failed').length,
-    cancelled: jobsList.filter((j) => j.status === 'cancelled').length,
-  }), [exportsList.length, jobsList, inFlightJobs.length]);
+    failed: liveJobs.filter((j) => j.status === 'failed').length,
+    cancelled: liveJobs.filter((j) => j.status === 'cancelled').length,
+  }), [exportsList.length, liveJobs, inFlightJobs.length]);
 
   const showJobs = tab === 'all' || tab === 'processing' || tab === 'failed' || tab === 'cancelled';
   const showExports = tab === 'all' || tab === 'completed';
   const visibleJobs = useMemo(() => {
     if (tab === 'processing') return inFlightJobs;
-    if (tab === 'failed') return jobsList.filter((j) => j.status === 'failed');
-    if (tab === 'cancelled') return jobsList.filter((j) => j.status === 'cancelled');
-    if (tab === 'all') return jobsList;
+    if (tab === 'failed') return liveJobs.filter((j) => j.status === 'failed');
+    if (tab === 'cancelled') return liveJobs.filter((j) => j.status === 'cancelled');
+    if (tab === 'all') return liveJobs;
     return [];
-  }, [tab, inFlightJobs, jobsList]);
+  }, [tab, inFlightJobs, liveJobs]);
 
   const jobsSectionTitle = tab === 'processing' ? 'In progress' : 'Export jobs (last 24h)';
-  const nothingAtAll = exportsList.length === 0 && jobsList.length === 0;
+  const nothingAtAll = exportsList.length === 0 && liveJobs.length === 0;
 
   return (
     <AppShell>
@@ -481,8 +489,7 @@ export default function ExportsPage() {
                         </thead>
                         <tbody>
                           {visibleJobs.map((job) => {
-                            const stale = isJobStale(job, now);
-                            const cancellable = isActiveJobStatus(job.status) && !stale;
+                            const cancellable = isActiveJobStatus(job.status);
                             const dims = job.config.outputWidth && job.config.outputHeight
                               ? `${job.config.outputWidth}×${job.config.outputHeight}`
                               : '—';
@@ -490,21 +497,18 @@ export default function ExportsPage() {
                               <tr key={job.id} className="border-t border-border-subtle">
                                 <td className="px-4 py-3">
                                   <div className="font-medium text-text-primary">{platformLabel(job.config.platformId)}</div>
-                                  <div className="text-[11px] text-text-muted font-mono truncate max-w-[240px]">{job.id}</div>
                                 </td>
                                 <td className="px-4 py-3 text-text-secondary">{dims}</td>
                                 <td className="px-4 py-3">
                                   <span className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-medium ${statusClass(job.status)}`}>
-                                    {stale ? 'Stale — will be cleaned up' : statusLabel(job.status)}
+                                    {statusLabel(job.status)}
                                   </span>
                                   {job.status === 'failed' && job.errorMessage && (
                                     <div className="mt-1 text-[11px] text-red-300/80 max-w-[280px] break-words">{job.errorMessage}</div>
                                   )}
                                 </td>
                                 <td className="px-4 py-3">
-                                  {stale ? (
-                                    <span className="text-xs text-text-muted">Unknown — job not reporting</span>
-                                  ) : isTerminalJobStatus(job.status) ? (
+                                  {isTerminalJobStatus(job.status) ? (
                                     <span className="text-xs text-text-muted">—</span>
                                   ) : (
                                     <div className="flex items-center gap-2 min-w-[140px]">
@@ -535,9 +539,13 @@ export default function ExportsPage() {
                                           Retry in Editor
                                         </Link>
                                       ) : (
-                                        <span className="text-[11px] text-text-muted max-w-[220px] text-right" title="Re-encoding runs in your browser">
-                                          This export was started outside a project — reopen the editor to try again
-                                        </span>
+                                        <Link
+                                          href="/library"
+                                          className="rounded-button border border-border-default bg-surface-base px-2.5 py-1.5 text-xs hover:bg-surface-overlay"
+                                          title="Re-encoding runs in your browser"
+                                        >
+                                          Export again from Library
+                                        </Link>
                                       )
                                     )}
                                     {cancellable && (
@@ -566,8 +574,7 @@ export default function ExportsPage() {
                         accessibility tree at any viewport. */}
                     <ul className="divide-y divide-border-subtle sm:hidden" aria-label="Export jobs">
                       {visibleJobs.map((job) => {
-                        const stale = isJobStale(job, now);
-                        const cancellable = isActiveJobStatus(job.status) && !stale;
+                        const cancellable = isActiveJobStatus(job.status);
                         const dims = job.config.outputWidth && job.config.outputHeight
                           ? `${job.config.outputWidth}×${job.config.outputHeight}`
                           : '—';
@@ -576,10 +583,9 @@ export default function ExportsPage() {
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
                                 <div className="font-medium text-text-primary">{platformLabel(job.config.platformId)}</div>
-                                <div className="truncate font-mono text-[11px] text-text-muted">{job.id}</div>
                               </div>
                               <span className={`inline-flex shrink-0 items-center rounded border px-2 py-0.5 text-[11px] font-medium ${statusClass(job.status)}`}>
-                                {stale ? 'Stale' : statusLabel(job.status)}
+                                {statusLabel(job.status)}
                               </span>
                             </div>
                             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary">
@@ -589,7 +595,7 @@ export default function ExportsPage() {
                             {job.status === 'failed' && job.errorMessage && (
                               <p className="break-words text-[11px] text-red-300/80">{job.errorMessage}</p>
                             )}
-                            {!stale && !isTerminalJobStatus(job.status) && (
+                            {!isTerminalJobStatus(job.status) && (
                               <div className="flex items-center gap-2">
                                 <div
                                   className="h-1.5 flex-1 overflow-hidden rounded-full bg-hover"
@@ -613,7 +619,12 @@ export default function ExportsPage() {
                                   Retry in Editor
                                 </Link>
                               ) : (
-                                <p className="text-[11px] text-text-muted">This export was started outside a project — reopen the editor to try again.</p>
+                                <Link
+                                  href="/library"
+                                  className="self-start rounded-button border border-border-default bg-surface-base px-2.5 py-1.5 text-xs hover:bg-surface-overlay"
+                                >
+                                  Export again from Library
+                                </Link>
                               )
                             )}
                             {cancellable && (

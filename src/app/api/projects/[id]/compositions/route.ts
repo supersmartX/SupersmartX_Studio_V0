@@ -25,7 +25,15 @@ export async function GET(_request: NextRequest, context: RouteContext) {
     if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     const { id } = await context.params;
     const composition = await getProjectComposition(session.user.id, id);
-    if (!composition) return NextResponse.json({ ok: false, reason: 'not_found' }, { status: 404 });
+    if (!composition) {
+      // A project that exists but has no saved composition yet is a NORMAL
+      // first-open state (a fresh project, or one still on its default
+      // timeline) — not a failure. Answering 404 here made every fresh project
+      // log a red "Failed to load resource" in the browser console, which
+      // looks like a broken editor. 404 stays reserved for a project that is
+      // genuinely missing or not owned by this user (thrown above).
+      return NextResponse.json({ ok: true, composition: null });
+    }
     return NextResponse.json({ ok: true, composition });
   } catch (error: any) {
     // A missing or unowned project (deleted project, stale tab, local-only id)

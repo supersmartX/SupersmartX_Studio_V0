@@ -25,13 +25,15 @@ interface MediaAssetCardProps {
   onOpen: (asset: MediaAsset) => void | Promise<void>;
   onDelete: (id: string) => void | Promise<void>;
   onAddToProject: (asset: MediaAsset) => void;
+  /** Opens the export sheet in place for this video. */
+  onExport?: (asset: MediaAsset) => void | Promise<void>;
   onAssetAttached: (assetId: string, project: AttachedProjectRef) => void;
   onError: (message: string) => void;
   deleteDisabled?: boolean;
   isDeleting?: boolean;
 }
 
-export function MediaAssetCard({ asset, attachedProjects, onOpen, onDelete, onAddToProject, onAssetAttached, onError, deleteDisabled = false, isDeleting = false }: MediaAssetCardProps) {
+export function MediaAssetCard({ asset, attachedProjects, onOpen, onDelete, onAddToProject, onExport, onAssetAttached, onError, deleteDisabled = false, isDeleting = false }: MediaAssetCardProps) {
   const router = useRouter();
   const [downloading, setDownloading] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -162,6 +164,9 @@ export function MediaAssetCard({ asset, attachedProjects, onOpen, onDelete, onAd
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <button type="button" onClick={() => void handleOpenAsset()} disabled={busy} aria-busy={opening} className="min-h-10 flex-1 px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">{opening ? 'Opening…' : 'Open'}</button>
           <button type="button" onClick={() => void handleDownload()} disabled={busy} aria-busy={downloading} title="Downloads via a signed temporary URL" className="min-h-10 px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">{downloading ? 'Preparing…' : 'Download'}</button>
+          {onExport && asset.type === 'video' && (
+            <button type="button" onClick={() => void onExport(asset)} disabled={busy} className="min-h-10 px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Export</button>
+          )}
           <button type="button" onClick={() => onAddToProject(asset)} disabled={busy} className="min-h-10 px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Add to project</button>
           <button type="button" onClick={openProjectNameDialog} disabled={busy} className="min-h-10 px-3 py-1.5 rounded-lg bg-accent/10 text-accent text-xs font-medium hover:bg-accent/20 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Use in editor</button>
           <button type="button" onClick={() => void onDelete(asset.id)} disabled={deleteDisabled || isDeleting || busy} aria-busy={isDeleting} className="min-h-10 px-3 py-1.5 rounded-lg bg-red-500/10 text-red-300 text-xs font-medium hover:bg-red-500/20 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">{isDeleting ? 'Deleting…' : 'Delete'}</button>

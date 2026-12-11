@@ -19,11 +19,10 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, renderHook } from '@testing-library/react';
-import { useState } from 'react';
 import { isPlatformLockedForUser, isCreatorPlan, getEntitlements } from '@/lib/entitlements';
 import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
 import type { StoredRecording } from '@/lib/recording-store';
-import type { MasterRecording, PlatformId } from '@/types';
+import type { MasterRecording } from '@/types';
 
 /* A real, Map-backed stand-in for the IndexedDB `recordings` store. Row counts
  * and ids are the assertions that matter, so a spy would assert nothing. */
@@ -269,72 +268,53 @@ describe('TEST 2 — exporting an existing recording adds nothing to the library
  * TEST 3 / TEST 4 — Change Platform and repeated exports operate on the
  *          SAME master; library keeps exactly one recording.
  * ------------------------------------------------------------------ */
-describe('TEST 3 & 4 — changing platform never forks the master', () => {
-  /** Drives the real LibraryPanel with platform state owned by the Studio. */
+describe('TEST 3 & 4 — repeated exports never fork the master', () => {
+  /** Drives the real LibraryPanel; the sheet (and platform choice) owns format. */
   function LibraryHarness({ onMaster }: { onMaster: (id: string | undefined) => void }) {
     const master = useMasterRecording();
-    const [platformId, setPlatformId] = useState<PlatformId | undefined>(undefined);
-
     onMaster(master.masterRecording?.id);
 
     return (
       <RecordingsPanel
-        isAuthenticated={false}
-        userPlan="creator_monthly"
-        previewPlatformId={platformId}
-        onPreviewPlatformChange={setPlatformId}
         onExportRecording={(recording) => master.openStoredRecording(recording)}
       />
     );
   }
 
-  it('Library → open A → Export → change platform keeps the same master id', async () => {
+  it('Library → preview A → Export hands over the SAME master id', async () => {
     await db.save(storedRow('master-A', TAKE_A, '2026-01-01T00:00:00.000Z'));
     let masterId: string | undefined;
     render(<LibraryHarness onMaster={(id) => { masterId = id; }} />);
 
-    await waitFor(() => expect(screen.getByRole('button', { name: /Export video/i })).toBeInTheDocument());
-
-    // Library → open existing recording.
+    await screen.findByRole('button', { name: /Preview video/i });
     fireEvent.click(screen.getByRole('button', { name: /Preview video/i }));
-    await waitFor(() => expect(screen.getByText('Existing video')).toBeInTheDocument());
+    await screen.findByRole('button', { name: 'Export this video' });
 
-    // Change Platform, then pick a different one.
-    fireEvent.click(screen.getByRole('button', { name: 'Change Platform' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Vertical/ })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /Vertical/ }));
+    expect(rowCount(), 'previewing must not create a recording').toBe(1);
 
-    expect(rowCount(), 'previewing another platform must not create a recording').toBe(1);
-
-    // Export the existing recording.
-    fireEvent.click(screen.getByRole('button', { name: /Export video/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Export this video' }));
     await waitFor(() => expect(masterId).toBe('master-A'));
 
     expect(rowIds(), 'exporting an existing recording must not duplicate it').toEqual(['master-A']);
     expect(rowCount()).toBe(1);
   });
 
-  it('two exports for different formats leave one master recording, not duplicates', async () => {
+  it('two exports leave one master recording, not duplicates', async () => {
     await db.save(storedRow('master-A', TAKE_A, '2026-01-01T00:00:00.000Z'));
     let masterId: string | undefined;
     render(<LibraryHarness onMaster={(id) => { masterId = id; }} />);
 
-    const exportButton = await screen.findByRole('button', { name: /Export video/i });
-
-    // Export #1 — YouTube (the default target).
-    fireEvent.click(exportButton);
+    // First export straight from the card.
+    const exportButtons = await screen.findAllByRole('button', { name: /^Export/ });
+    fireEvent.click(exportButtons[0]);
     await waitFor(() => expect(masterId).toBe('master-A'));
 
-    // Change to the vertical format and export again.
-    const preview = await screen.findByRole('button', { name: /Preview video/i });
-    fireEvent.click(preview);
-    fireEvent.click(await screen.findByRole('button', { name: 'Change Platform' }));
-    fireEvent.click(await screen.findByRole('button', { name: /Vertical/ }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Vertical/ })).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: /Export video/i }));
+    // Second export after re-opening the same original.
+    fireEvent.click(await screen.findByRole('button', { name: /Preview video/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Export this video' }));
 
     await waitFor(() => expect(masterId).toBe('master-A'));
-    expect(rowCount(), 'two platform exports must not mean two recordings').toBe(1);
+    expect(rowCount(), 'two exports must not mean two recordings').toBe(1);
     expect(rowIds()).toEqual(['master-A']);
   });
 });
@@ -391,30 +371,16 @@ describe('TEST 6 — Free/Creator platform locks are unchanged', () => {
     expect(isCreatorPlan('free')).toBe(false);
   });
 
-  it('offers the locked-format upgrade prompt from the existing-video view', async () => {
+  it('keeps format selection out of the Library panel (the export sheet owns it)', async () => {
     await db.save(storedRow('master-A', TAKE_A, '2026-01-01T00:00:00.000Z'));
-    const onLockedPlatformClick = vi.fn();
-    render(
-      <RecordingsPanel
-        isAuthenticated
-        userPlan="free"
-        previewPlatformId="youtube-landscape"
-        onPreviewPlatformChange={vi.fn()}
-        isPlatformLocked={(id) => isPlatformLockedForUser(id, 'free')}
-        onLockedPlatformClick={onLockedPlatformClick}
-        onExportRecording={vi.fn()}
-      />,
-    );
+    render(<RecordingsPanel onExportRecording={vi.fn()} />);
 
     await screen.findByRole('button', { name: /Preview video/i });
     fireEvent.click(screen.getByRole('button', { name: /Preview video/i }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Change Platform' }));
 
-    // Square and Vertical are Creator-only on Free: picking either must route
-    // to the upgrade path instead of silently selecting it.
-    fireEvent.click(await screen.findByRole('button', { name: /Square/ }));
-    // A locked format must never be silently selected on Free.
-    expect(onLockedPlatformClick).toHaveBeenCalled();
+    // No free-form format picker in the preview: the sheet applies the same
+    // server-authoritative plan gates for every screen it is opened from.
+    expect(screen.queryByRole('button', { name: 'Change Platform' })).not.toBeInTheDocument();
   });
 });
 

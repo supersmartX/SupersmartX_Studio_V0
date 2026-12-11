@@ -9,11 +9,14 @@
  * before it is offered — nothing here is assumed to work based on the
  * detected browser (a capability layer, not browser-name hacks).
  *
- * The ladder is deterministic: WebM/VP9 (best quality per bit, supported by
- * Chrome/Edge/Firefox) → WebM/VP8 → WebM (browser default codecs) →
- * MP4/H.264+AAC (Safari, some Chromium builds) → plain MP4. The first
- * supported entry wins, and the result is cached per document because codec
- * support does not change mid-session.
+ * The ladder is deterministic and MP4-first: H.264 High → H.264 Baseline →
+ * plain MP4 → WebM/VP9 → WebM/VP8 → WebM. MP4 is preferred because it is
+ * already the export container — a matching take can be re-muxed (packet copy)
+ * instead of fully re-encoded, which is the single biggest export speedup.
+ * Every step still falls back to WebM so Chrome/Firefox builds that cannot
+ * record MP4 behave exactly as before. The first supported entry wins, and the
+ * result is cached per document because codec support does not change
+ * mid-session.
  *
  * `null` means no recording MIME survived the check: capture cannot record
  * in this browser. Callers must surface that as a real preflight failure
@@ -29,13 +32,17 @@ export interface SelectedRecordingCodec {
 }
 
 const CANDIDATES: SelectedRecordingCodec[] = [
+  // MP4 first: matches the export container, so a take recorded at an export
+  // preset can be packet-copied instead of transcoded.
+  { mimeType: 'video/mp4;codecs=avc1.640028,mp4a.40.2', extension: 'mp4', container: 'mp4' },
+  { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', extension: 'mp4', container: 'mp4' },
+  { mimeType: 'video/mp4', extension: 'mp4', container: 'mp4' },
+  // WebM fallbacks (Chrome/Edge/Firefox builds without MP4 recording).
   { mimeType: 'video/webm;codecs=vp9,opus', extension: 'webm', container: 'webm' },
   { mimeType: 'video/webm;codecs=vp8,opus', extension: 'webm', container: 'webm' },
   { mimeType: 'video/webm;codecs=vp9', extension: 'webm', container: 'webm' },
   { mimeType: 'video/webm;codecs=vp8', extension: 'webm', container: 'webm' },
   { mimeType: 'video/webm', extension: 'webm', container: 'webm' },
-  { mimeType: 'video/mp4;codecs=h264,aac', extension: 'mp4', container: 'mp4' },
-  { mimeType: 'video/mp4', extension: 'mp4', container: 'mp4' },
 ];
 
 let cached: SelectedRecordingCodec | null | undefined;

@@ -4,6 +4,7 @@ import { createExportJob, findUserById, ensureUserStatsRow, getActiveExportJobCo
 import { getEntitlements, isPlanActive, isPlatformLockedForUser, clampResolution } from '@/lib/entitlements';
 import { rateLimitDistributed } from '@/lib/rate-limit';
 import { LAUNCH_PLATFORM_PRESETS } from '@/constants';
+import { acceptOutputDimensions } from '@/lib/export/accepted-output-dimensions';
 import type { PlanType } from '@/types/db';
 import type { PlatformId } from '@/types';
 
@@ -126,8 +127,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Dimensions must be between 1 and 7680' }, { status: 400 });
     }
 
-    const expected = clampResolution(preset.width, preset.height, entitlements.maxResolution);
-    if (config.outputWidth !== expected.width || config.outputHeight !== expected.height) {
+    const ceiling = clampResolution(preset.width, preset.height, entitlements.maxResolution);
+    // Accept source-capped output smaller than the preset, but only at the
+    // preset's aspect ratio and never above the plan envelope. Exact-preset
+    // dimensions remain valid (they are the ceiling).
+    const accepted = acceptOutputDimensions(preset, ceiling, {
+      width: config.outputWidth,
+      height: config.outputHeight,
+    });
+    if (!accepted) {
       return NextResponse.json({ error: 'Dimensions do not match the validated platform preset' }, { status: 400 });
     }
 
