@@ -32,8 +32,8 @@ export interface FramingLayoutBarProps {
  */
 export function FramingLayoutBar({ layout, framingPadding, onApplyLayout, onSetPadding }: FramingLayoutBarProps) {
   return (
-    <div className="mt-3 w-full max-w-[720px] rounded-2xl border border-border-subtle bg-elevated/90 px-3 py-2 shadow-xl shadow-black/20">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 justify-between">
+    <div className="mt-3 w-full max-w-[720px] rounded-2xl border border-border-subtle bg-elevated/90 px-3 py-2 shadow-xl shadow-black/20 items-center justify-center xl:items-center">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 justify-between xl:justify-center">
         <div className="flex items-center gap-1" role="group" aria-label="Composition layout">
           <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-text-muted">Layout</span>
           {LAYOUT_BUTTONS.map((item) => {
