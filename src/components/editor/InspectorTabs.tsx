@@ -108,6 +108,8 @@ export interface InspectorTabsProps {
   // media
   onAddAsset: (asset: MediaAssetWithUrl, kind: 'video' | 'audio') => void;
   onRemoveAsset?: (assetId: string) => void;
+  /** Clears the canvas background media so a background-only asset can be removed. */
+  onClearBackgroundMedia?: () => void;
   onUploadFile: (file: File) => void;
   onAssignEmptyFrame?: (asset: MediaAssetWithUrl) => void;
   // brand kit (local-first)
@@ -435,7 +437,7 @@ function CaptionPanel({ caption, onPatch, onDelete }: {
   );
 }
 
-function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRemoveAsset, onUploadFile, onAssignEmptyFrame, uploading, selectedEmptyTrackId, selectedEmptyFrameIndex }: InspectorTabsProps) {
+function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRemoveAsset, onClearBackgroundMedia, onUploadFile, onAssignEmptyFrame, uploading, selectedEmptyTrackId, selectedEmptyFrameIndex }: InspectorTabsProps) {
   const editClip = selectedClip;
   const editVideo = editClip?.track.kind === 'video';
   const editAudio = editClip?.track.kind === 'audio';
@@ -531,6 +533,15 @@ function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRe
               {usage.inUse && (
                 <div className="mt-1.5 text-[10px] leading-snug text-text-muted">
                   Used in {usage.places.join(', ')} — remove it from there first, then it can be removed from the project.
+                  {usage.places.includes('Background') && onClearBackgroundMedia && (
+                    <button
+                      type="button"
+                      onClick={onClearBackgroundMedia}
+                      className="ml-1 rounded border border-border-default px-1.5 py-0.5 text-[10px] text-text-primary hover:bg-hover"
+                    >
+                      Clear background
+                    </button>
+                  )}
                 </div>
               )}
             </div>

@@ -15,6 +15,7 @@ import {
   duplicateClip,
   HISTORY_LIMIT,
   getFramingSlots,
+  getMediaAssetUsage,
   initUndoRedo,
   moveClip,
   patchClip,
@@ -288,6 +289,34 @@ describe('timeline-ops: timeline settings', () => {
     const t = makeTimeline();
     expect(setMasterVolume(t, 5).masterVolume).toBe(2);
     expect(setMasterVolume(t, -1).masterVolume).toBe(0);
+  });
+});
+
+describe('timeline-ops: media asset usage (remove-from-project gating)', () => {
+  it('reports an unused asset as removable', () => {
+    const t = makeTimeline();
+    expect(getMediaAssetUsage(t, 'asset-1')).toEqual({ inUse: false, places: [] });
+  });
+
+  it('names every frame, audio track and background holding the asset', () => {
+    const t = makeTimeline({
+      backgroundMediaAssetId: 'asset-1',
+      tracks: [
+        { id: 'v2', kind: 'video', label: 'V2', order: 1, muted: false, clips: [makeClip({ id: 'c2' })] },
+        { id: 'v1', kind: 'video', label: 'V1', order: 0, muted: false, clips: [makeClip({ id: 'c1' })] },
+        { id: 'a1', kind: 'audio', label: 'A1', order: 2, muted: false, clips: [makeClip({ id: 'c3' })] },
+      ],
+    });
+    expect(getMediaAssetUsage(t, 'asset-1')).toEqual({
+      inUse: true,
+      places: ['Frame 1', 'Frame 2', 'Audio track', 'Background'],
+    });
+  });
+
+  it('clearing the background unblocks removal of a background-only asset', () => {
+    const t = setBackgroundMedia(makeTimeline(), 'asset-1');
+    expect(getMediaAssetUsage(t, 'asset-1')).toEqual({ inUse: true, places: ['Background'] });
+    expect(getMediaAssetUsage(setBackgroundMedia(t, null), 'asset-1')).toEqual({ inUse: false, places: [] });
   });
 });
 

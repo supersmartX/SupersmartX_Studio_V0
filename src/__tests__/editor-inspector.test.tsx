@@ -77,6 +77,40 @@ describe('InspectorTabs media workflow', () => {
     expect(onAddAsset).toHaveBeenCalledWith(audioAsset, 'audio');
   });
 
+  it('offers Clear background (and blocks project removal) for a background-only asset', () => {
+    const timeline = createDefaultTimeline();
+    timeline.backgroundMediaAssetId = videoAsset.id;
+    const onClearBackgroundMedia = vi.fn();
+    render(<InspectorTabs {...inspectorProps(vi.fn(), {
+      media: [videoAsset],
+      mediaById: new Map([[videoAsset.id, videoAsset]]),
+      timeline,
+      onRemoveAsset: vi.fn(),
+      onClearBackgroundMedia,
+    })} />);
+
+    expect(screen.getByText(/Used in Background/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove from project' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear background' }));
+    expect(onClearBackgroundMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not offer Clear background when the asset is used in a frame', () => {
+    const timeline = createDefaultTimeline();
+    const track = timeline.tracks[0];
+    (track.clips as unknown as { id: string; mediaAssetId: string; startMs: number; durationMs: number; trimInMs: number; trimOutMs: number; speed: number; volume: number }[])
+      .push({ id: 'clip-v', mediaAssetId: videoAsset.id, startMs: 0, durationMs: 5000, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 1 });
+    render(<InspectorTabs {...inspectorProps(vi.fn(), {
+      media: [videoAsset],
+      mediaById: new Map([[videoAsset.id, videoAsset]]),
+      timeline,
+      onClearBackgroundMedia: vi.fn(),
+    })} />);
+
+    expect(screen.getByText(/Used in Frame 1/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear background' })).not.toBeInTheDocument();
+  });
+
   it('supports arrow-key navigation between inspector tabs', () => {
     const onTabChange = vi.fn();
     render(<InspectorTabs {...inspectorProps(vi.fn(), { onTabChange })} />);

@@ -115,6 +115,9 @@ export interface PreviewCompositorProps {
   onDropAsset?: (assetId: string, trackId: string, clipId: string | null) => void;
   /** Keyboard Delete/Backspace on a selected clip (canvas focused). */
   onDeleteClip?: (trackId: string, clipId: string) => void;
+  /** Keyboard Delete/Backspace on a selected text overlay / caption. */
+  onDeleteTextOverlay?: (id: string) => void;
+  onDeleteCaption?: (id: string) => void;
   cssWidth: number;
   cssHeight: number;
 }
@@ -214,6 +217,8 @@ export function PreviewCompositorImpl({
   onTransform,
   onDropAsset,
   onDeleteClip,
+  onDeleteTextOverlay,
+  onDeleteCaption,
   cssWidth,
   cssHeight,
 }: PreviewCompositorProps) {
@@ -937,6 +942,20 @@ export function PreviewCompositorImpl({
           });
           return;
         }
+      }
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && framingEnabled) {
+      // Text/caption selection is exclusive with clip selection, so routing
+      // those first mirrors the arrow-key nudges above.
+      if (selectedOverlayId && onDeleteTextOverlay && timeline.textOverlays?.some((o) => o.id === selectedOverlayId)) {
+        e.preventDefault();
+        onDeleteTextOverlay(selectedOverlayId);
+        return;
+      }
+      if (selectedCaptionId && onDeleteCaption && timeline.captions?.some((c) => c.id === selectedCaptionId)) {
+        e.preventDefault();
+        onDeleteCaption(selectedCaptionId);
+        return;
       }
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && selectedClipId && onDeleteClip && framingEnabled) {

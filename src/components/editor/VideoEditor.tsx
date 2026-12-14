@@ -39,6 +39,7 @@ import {
   removeClip,
   setClipMedia,
   setAspectRatio as setAspectRatioOp,
+  setBackgroundMedia,
   setClipTransform,
   setClipRotation,
   resetClipFraming,
@@ -937,12 +938,27 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // Removing the asset itself is removeMediaAsset (Media tab), gated on
   // getMediaAssetUsage. The notice states both facts so the two never blur.
   const deleteClip = useCallback((trackId: string, clipId: string) => {
-    const exists = timeline.tracks.some((track) => track.id === trackId && track.clips.some((clip) => clip.id === clipId));
-    if (!exists) return;
+    const track = timeline.tracks.find((t) => t.id === trackId);
+    const clip = track?.clips.find((c) => c.id === clipId);
+    if (!track || !clip) return;
     commit((prev) => removeClip(prev, trackId, clipId));
-    setSelected((s) => (s?.clipId === clipId ? null : s));
+    // If this removal vacates the frame at the playhead, select the now-EMPTY
+    // frame (same state as clicking an empty slot on the canvas) so the media
+    // picker is one tap away instead of leaving the user with no selection.
+    const coversPlayhead = clip.startMs <= playheadMs && playheadMs < clip.startMs + clip.durationMs;
+    const coveredAfter = track.clips.some(
+      (c) => c.id !== clipId && c.startMs <= playheadMs && playheadMs < c.startMs + c.durationMs,
+    );
+    const vacatesFrame = track.kind === 'video' && coversPlayhead && !coveredAfter;
+    if (vacatesFrame) {
+      setSelected({ trackId, clipId: null });
+      setInspectorTab('media');
+      setInspectorFocus('media');
+    } else {
+      setSelected((s) => (s?.clipId === clipId ? null : s));
+    }
     showNotice('Removed from frame — the media stays in your project. Ctrl+Z to undo.', 3000);
-  }, [commit, showNotice, timeline]);
+  }, [commit, playheadMs, showNotice, timeline]);
 
   // -----------------------------------------------------------------------
   // Text overlays + captions (canvas layers, edited from the Clip panel)
@@ -1074,6 +1090,14 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     const asset = media.find((item) => item.id === assetId);
     if (asset) setPendingMediaRemoval({ assetId, name: asset.name });
   }, [media, showNotice, timeline]);
+
+  // Background media is cleared from the Media tab (the usage hint points
+  // there); without this path an asset used only as background could never
+  // reach "Remove from project". Frame/audio removal stays with deleteClip.
+  const clearBackgroundMedia = useCallback(() => {
+    commit((prev) => (prev.backgroundMediaAssetId ? setBackgroundMedia(prev, null) : prev));
+    showNotice('Background cleared — the media stays in your project.', 2500);
+  }, [commit, showNotice]);
 
   const duplicateClipById = useCallback((trackId: string, clipId: string) => {
     const result = duplicateClip(timeline, trackId, clipId, uid());
@@ -2086,6 +2110,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                     onSelectCaption={onCanvasSelectCaption}
                     onDropAsset={handleDropAssetOnFrame}
                     onDeleteClip={deleteClip}
+                    onDeleteTextOverlay={deleteTextOverlay}
+                    onDeleteCaption={deleteCaption}
                     cssWidth={previewW}
                     cssHeight={previewH}
                   />
@@ -2246,6 +2272,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 onResetTransform={resetTransform}
                 onAddAsset={addMediaToTrack}
                 onRemoveAsset={requestRemoveMediaAsset}
+                onClearBackgroundMedia={clearBackgroundMedia}
                 onUploadFile={onUploadFile}
                 onAssignEmptyFrame={assignMediaToEmptyFrame}
                 onApplyBrandColor={onApplyBrandColor}
@@ -2274,7 +2301,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         isOpen={pendingMediaRemoval !== null}
         title="Remove media from project?"
         message={pendingMediaRemoval
-          ? `Remove “${pendingMediaRemoval.name}” from this project? The media is not deleted from your library.`
+          ? guestMode
+            ? `Remove “${pendingMediaRemoval.name}” from this device project? This cannot be undone.`
+            : `Remove “${pendingMediaRemoval.name}” from this project? The media is not deleted from your library.`
           : ''}
         confirmLabel="Remove media"
         onConfirm={() => {

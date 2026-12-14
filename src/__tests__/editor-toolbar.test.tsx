@@ -71,6 +71,21 @@ describe('FramingLayoutBar actions', () => {
     expect(screen.queryByRole('button', { name: 'Open editor inspector' })).toBeNull();
   });
 
+  it('centers the layout row and its container under the canvas', () => {
+    render(
+      <FramingLayoutBar
+        layout="solo"
+        framingPadding={0.08}
+        onApplyLayout={vi.fn()}
+        onSetPadding={vi.fn()}
+      />,
+    );
+
+    const row = screen.getByRole('group', { name: 'Composition layout' }).parentElement;
+    expect(row).toHaveClass('justify-center');
+    expect(row?.parentElement).toHaveClass('mx-auto');
+  });
+
   it('renders canvas ratio labels (Wide · 16:9, etc.)', async () => {
     const { CanvasRatioBar } = await import('@/components/editor/FramingLayoutBar');
     render(
