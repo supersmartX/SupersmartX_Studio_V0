@@ -168,6 +168,36 @@ export function removeClip(timeline: CompositionTimeline, trackId: string, clipI
   return mapTrackClips(timeline, trackId, (clips) => clips.filter((c) => c.id !== clipId));
 }
 
+/**
+ * The ONE answer to "is this media asset still used, and where?" — every
+ * remove/delete surface in the editor (Media tab, frame list, confirm
+ * dialogs) reads from here so the blocked-remove guidance can never drift:
+ * places are navigator frame numbers (video tracks in canvas order), plus
+ * "Audio track" / "Background" when those hold the asset.
+ */
+export function getMediaAssetUsage(
+  timeline: CompositionTimeline,
+  mediaAssetId: string,
+): { inUse: boolean; places: string[] } {
+  const places: string[] = [];
+  const videoTracks = timeline.tracks
+    .filter((track) => track.kind === 'video')
+    .sort((a, b) => a.order - b.order);
+  videoTracks.forEach((track, index) => {
+    if (track.clips.some((clip) => clip.mediaAssetId === mediaAssetId)) {
+      places.push(`Frame ${index + 1}`);
+    }
+  });
+  const audioTracks = timeline.tracks.filter((track) => track.kind === 'audio');
+  if (audioTracks.some((track) => track.clips.some((clip) => clip.mediaAssetId === mediaAssetId))) {
+    places.push('Audio track');
+  }
+  if (timeline.backgroundMediaAssetId === mediaAssetId) {
+    places.push('Background');
+  }
+  return { inUse: places.length > 0, places };
+}
+
 /** Duplicates a clip, placing the copy immediately after the original. */
 export function duplicateClip(timeline: CompositionTimeline, trackId: string, clipId: string, newId: string): { timeline: CompositionTimeline; newClipId: string | null } {
   const track = timeline.tracks.find((t) => t.id === trackId);

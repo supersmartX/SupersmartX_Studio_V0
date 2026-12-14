@@ -4,7 +4,7 @@ import { memo, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { ClipTransform, CompositionCaption, CompositionClip, CompositionTimeline, CompositionTrack, TextOverlay } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
-import { clamp } from '@/lib/editor/timeline-ops';
+import { clamp, getMediaAssetUsage } from '@/lib/editor/timeline-ops';
 import { EmptyFramePanel } from '@/components/editor/EmptyFramePanel';
 import { DEFAULT_BRAND_CONFIG, type BrandConfig } from '@/config/templates';
 import { getNextRovingTabValue } from '@/lib/ui/roving-tabs';
@@ -267,7 +267,7 @@ function ClipPanel(props: InspectorTabsProps) {
             <div className="text-[11px] text-text-muted">Selected frame</div>
             <div className="truncate text-xs font-medium">{selectedClip.clip.label || 'Video clip'}</div>
           </div>
-          <button onClick={() => onDeleteClip(selectedClip.track.id, selectedClip.clip.id)} className="shrink-0 rounded border border-error/30 bg-error/10 px-2 py-1 text-[11px] text-error">Delete clip</button>
+          <button onClick={() => onDeleteClip(selectedClip.track.id, selectedClip.clip.id)} className="shrink-0 rounded border border-error/30 bg-error/10 px-2 py-1 text-[11px] text-error">{selectedClip.track.kind === 'audio' ? 'Remove clip' : 'Remove from frame'}</button>
         </div>
         <div className="mt-3 border-t border-border-default pt-3">
           <div className="mb-2 flex items-center justify-between">
@@ -441,9 +441,9 @@ function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRe
   const editAudio = editClip?.track.kind === 'audio';
   // An empty frame owns the panel: its own picker already lists + uploads.
   const assigningEmptyFrame = !editClip && Boolean(selectedEmptyTrackId);
-  const inUseAssetIds = new Set<string>();
-  for (const track of timeline.tracks) for (const clip of track.clips) inUseAssetIds.add(clip.mediaAssetId);
-  if (timeline.backgroundMediaAssetId) inUseAssetIds.add(timeline.backgroundMediaAssetId);
+  // Single source of truth for "in use" — the same helper the editor's
+  // remove guards use, so the Media tab can never disagree with them.
+  const usageByAssetId = new Map(media.map((asset) => [asset.id, getMediaAssetUsage(timeline, asset.id)]));
   const [mediaQuery, setMediaQuery] = useState('');
   const query = mediaQuery.trim().toLocaleLowerCase();
   const matchingMedia = query
@@ -485,11 +485,13 @@ function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRe
               <p>No project media matches “{mediaQuery}”.</p>
               <button type="button" onClick={() => setMediaQuery('')} className="mt-1 text-accent-text hover:underline">Clear search</button>
             </div>
-          ) : matchingMedia.map((asset) => (
+          ) : matchingMedia.map((asset) => {
+            const usage = usageByAssetId.get(asset.id) ?? { inUse: false, places: [] as string[] };
+            return (
             <div key={asset.id} className="rounded border border-border-default bg-elevated p-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="font-medium truncate" title={asset.name}>{asset.name}</div>
-                {inUseAssetIds.has(asset.id) && <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px] text-text-muted">In use</span>}
+                {usage.inUse && <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 text-[10px] text-text-muted">In use</span>}
               </div>
               <div className="text-[11px] text-text-muted">{asset.type} · {asset.durationSeconds ? `${asset.durationSeconds.toFixed(1)}s` : '—'}</div>
               <div className="flex gap-1 mt-2">
@@ -518,16 +520,22 @@ function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRe
                 {onRemoveAsset && (
                   <button
                     onClick={() => onRemoveAsset(asset.id)}
-                    disabled={inUseAssetIds.has(asset.id)}
-                    title={inUseAssetIds.has(asset.id) ? 'In use by a frame — remove it from the frame first' : 'Remove from this project (stays in your library)'}
+                    disabled={usage.inUse}
+                    title={usage.inUse ? `Used in ${usage.places.join(', ')} — remove it from there first` : 'Remove this media from the project'}
                     className="px-2 py-1 text-[11px] rounded border border-error/30 text-error disabled:cursor-not-allowed disabled:border-border-default disabled:text-text-muted disabled:opacity-50"
                   >
-                    Remove
+                    Remove from project
                   </button>
                 )}
               </div>
+              {usage.inUse && (
+                <div className="mt-1.5 text-[10px] leading-snug text-text-muted">
+                  Used in {usage.places.join(', ')} — remove it from there first, then it can be removed from the project.
+                </div>
+              )}
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
       )}

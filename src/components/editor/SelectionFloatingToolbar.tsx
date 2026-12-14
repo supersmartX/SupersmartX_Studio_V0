@@ -155,7 +155,7 @@ export function SelectionFloatingToolbar({
       </ToolButton>
 
       <span className="mx-0.5 h-4 w-px bg-border-default" aria-hidden />
-      <ToolButton label="Delete" onClick={onDelete}>
+      <ToolButton label={selection.kind === 'audio' ? 'Remove clip' : 'Remove from frame'} onClick={onDelete}>
         🗑
       </ToolButton>
       <span className="md:hidden">

@@ -33,6 +33,7 @@ import {
   duplicateClip,
   getFramingSlots,
   getLayoutSlotCount,
+  getMediaAssetUsage,
   nextShotStart,
   patchClip as patchClipOp,
   removeClip,
@@ -150,7 +151,7 @@ function ensureTracks(t: CompositionTimeline): CompositionTimeline {
 function guestMediaToAssets(
   local: LocalProjectMedia[] | undefined,
   blobs: Map<string, Blob>,
-  makeObjectUrl: (blob: Blob) => string,
+  makeUrl: (id: string, blob: Blob) => string,
 ): MediaAssetWithUrl[] {
   return (local ?? []).map((item) => {
     blobs.set(item.id, item.blob);
@@ -167,7 +168,7 @@ function guestMediaToAssets(
       sizeBytes: item.sizeBytes,
       metadata: { source: 'guest' },
       createdAt: new Date().toISOString(),
-      signedUrl: makeObjectUrl(item.blob),
+      signedUrl: makeUrl(item.id, item.blob),
     } satisfies MediaAssetWithUrl;
   });
 }
@@ -413,6 +414,20 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     objectUrlsRef.current.add(url);
     return url;
   }, []);
+  // Guest assets are re-materialised from IndexedDB on every refresh. Minting
+  // a fresh object URL per refresh churned every canvas element and revoked
+  // URLs that in-flight image/video loads still referenced (ERR_FILE_NOT_FOUND).
+  // Cache one URL per asset, keyed by blob fingerprint (size + type): an
+  // unchanged blob reuses its URL, so refreshes never touch live elements.
+  const guestUrlCacheRef = useRef(new Map<string, { key: string; url: string }>());
+  const makeGuestUrl = useCallback((id: string, blob: Blob) => {
+    const key = `${blob.size}:${blob.type}`;
+    const cached = guestUrlCacheRef.current.get(id);
+    if (cached && cached.key === key) return cached.url;
+    const url = makeObjectUrl(blob);
+    guestUrlCacheRef.current.set(id, { key, url });
+    return url;
+  }, [makeObjectUrl]);
   // Creation date of the device project, preserved across saves instead of
   // being rewritten to "now" on every autosave.
   const localCreatedAtRef = useRef<string | null>(null);
@@ -450,7 +465,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   const refreshMedia = useCallback(async () => {
     if (guestMode) {
       const local = await getLocalProject(projectId);
-      const assets = guestMediaToAssets(local?.media, localBlobsRef.current, makeObjectUrl);
+      const assets = guestMediaToAssets(local?.media, localBlobsRef.current, makeGuestUrl);
       setMedia(assets);
       return assets;
     }
@@ -458,7 +473,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     const assets = mediaRes.assets || [];
     setMedia(assets);
     return assets;
-  }, [guestMode, makeObjectUrl, projectId]);
+  }, [guestMode, makeGuestUrl, projectId]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -492,7 +507,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
             : undefined;
           if (visualPreset) t = { ...t, premiumVisual: { ...visualPreset.config } };
         }
-        const assets = guestMediaToAssets(local?.media, localBlobsRef.current, makeObjectUrl);
+        const assets = guestMediaToAssets(local?.media, localBlobsRef.current, makeGuestUrl);
         setMedia(assets);
         // Loading the device project is not a user edit — no dirty/autosave.
         replace(() => t, { changed: false });
@@ -551,7 +566,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     } finally {
       setLoading(false);
     }
-  }, [guestMode, makeObjectUrl, projectId, replace, initialConfig]);
+  }, [guestMode, makeGuestUrl, projectId, replace, initialConfig]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -916,10 +931,18 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     commit((prev) => patchClipOp(prev, trackId, clipId, patch));
   }, [commit]);
 
+  // THE frame-removal operation: every surface (navigator ×, canvas Delete
+  // key, floating toolbar, clip inspector) funnels here. It removes ONE clip
+  // from its frame/track only — the media asset stays in the project library.
+  // Removing the asset itself is removeMediaAsset (Media tab), gated on
+  // getMediaAssetUsage. The notice states both facts so the two never blur.
   const deleteClip = useCallback((trackId: string, clipId: string) => {
+    const exists = timeline.tracks.some((track) => track.id === trackId && track.clips.some((clip) => clip.id === clipId));
+    if (!exists) return;
     commit((prev) => removeClip(prev, trackId, clipId));
     setSelected((s) => (s?.clipId === clipId ? null : s));
-  }, [commit]);
+    showNotice('Removed from frame — the media stays in your project. Ctrl+Z to undo.', 3000);
+  }, [commit, showNotice, timeline]);
 
   // -----------------------------------------------------------------------
   // Text overlays + captions (canvas layers, edited from the Clip panel)
@@ -1013,17 +1036,20 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   }, [commit, playheadMs]);
 
   const removeMediaAsset = useCallback(async (assetId: string) => {
-    const isReferenced = timeline.tracks.some((track) => track.clips.some((clip) => clip.mediaAssetId === assetId))
-      || timeline.backgroundMediaAssetId === assetId;
-    if (isReferenced) {
-      showNotice('In use by a frame — remove it from the frame first.', 3000);
+    const usage = getMediaAssetUsage(timeline, assetId);
+    if (usage.inUse) {
+      showNotice(`In use in ${usage.places.join(', ')} — remove it from there first.`, 3000);
       return;
     }
     const asset = media.find((item) => item.id === assetId);
     if (!asset) return;
     try {
       if (guestMode) {
-        if (asset.signedUrl?.startsWith('blob:')) URL.revokeObjectURL(asset.signedUrl);
+        if (asset.signedUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(asset.signedUrl);
+          objectUrlsRef.current.delete(asset.signedUrl);
+        }
+        guestUrlCacheRef.current.delete(assetId);
         localBlobsRef.current.delete(assetId);
         setMedia((current) => current.filter((item) => item.id !== assetId));
       } else {
@@ -1040,10 +1066,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   }, [guestMode, markDirty, media, projectId, refreshMedia, showNotice, timeline]);
 
   const requestRemoveMediaAsset = useCallback((assetId: string) => {
-    const isReferenced = timeline.tracks.some((track) => track.clips.some((clip) => clip.mediaAssetId === assetId))
-      || timeline.backgroundMediaAssetId === assetId;
-    if (isReferenced) {
-      showNotice('In use by a frame — remove it from the frame first.', 3000);
+    const usage = getMediaAssetUsage(timeline, assetId);
+    if (usage.inUse) {
+      showNotice(`In use in ${usage.places.join(', ')} — remove it from there first.`, 3000);
       return;
     }
     const asset = media.find((item) => item.id === assetId);
@@ -1304,7 +1329,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
           sizeBytes: file.size,
           metadata: { source: 'guest' },
           createdAt: new Date().toISOString(),
-          signedUrl: makeObjectUrl(file),
+          signedUrl: makeGuestUrl(id, file),
         } satisfies MediaAssetWithUrl;
         setMedia((current) => [asset, ...current]);
         if (selected || selectedEmptyTrackId || hasEmptyFrameSlot) addMediaFromCanvas(asset);
@@ -1383,7 +1408,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       }
     }
     return null;
-  }, [addMediaFromCanvas, guestMode, makeObjectUrl, markDirty, playheadMs, projectId, refreshMedia, selected, selectedEmptyTrackId, showNotice, timeline]);
+  }, [addMediaFromCanvas, guestMode, makeGuestUrl, markDirty, playheadMs, projectId, refreshMedia, selected, selectedEmptyTrackId, showNotice, timeline]);
 
   const onUploadFile = useCallback((file: File) => { void handleUploadFile(file); }, [handleUploadFile]);
 
@@ -1988,7 +2013,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                       <div className="ml-9 flex items-center gap-2 truncate px-2.5 py-1 text-[11px] text-text-muted">
                         <span className="text-accent-text">{asset ? '▸' : '·'}</span>
                         <span className="truncate">{asset?.name || 'No media assigned'}</span>
-                        {frameClip && <button type="button" onClick={() => deleteClip(track.id, frameClip.id)} className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-text-muted transition hover:bg-red-500/10 hover:text-red-300" aria-label={`Remove media from Frame ${index + 1}`} title="Remove media from frame">×</button>}
+                        {frameClip && <button type="button" onClick={() => deleteClip(track.id, frameClip.id)} className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-text-muted transition hover:bg-red-500/10 hover:text-red-300" aria-label={`Remove from Frame ${index + 1}`} title="Remove from frame">×</button>}
                       </div>
                     </div>;
                   })}
