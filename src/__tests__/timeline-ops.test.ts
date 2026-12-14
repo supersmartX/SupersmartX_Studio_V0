@@ -377,6 +377,20 @@ describe('timeline-ops: framing layouts', () => {
     const next = applyFramingLayout(t, 'solo', 0);
     expect(next.tracks[0].clips[0].transform).toEqual({ x: 0, y: 0, width: 1, height: 1, scale: 1, opacity: 1, fit: 'cover' });
   });
+
+  it('applyFramingLayout scoped to a track re-frames only that frame', () => {
+    const t = makeTimeline({
+      tracks: [
+        { id: 'v1', kind: 'video', label: 'V1', order: 0, muted: false, clips: [makeClip({ id: 'base', startMs: 0, durationMs: 5000 })] },
+        { id: 'v2', kind: 'video', label: 'V2', order: 1, muted: false, clips: [makeClip({ id: 'top', startMs: 0, durationMs: 5000 })] },
+      ],
+    });
+    const before = t.tracks[0].clips[0].transform;
+    const next = applyFramingLayout(t, 'split', 0, 0.08, { scope: { trackId: 'v2' } });
+    // Only the acting frame changes; the other one keeps its framing.
+    expect(next.tracks[1].clips[0].transform).toMatchObject({ x: 0.5, width: 0.5 });
+    expect(next.tracks[0].clips[0].transform).toEqual(before);
+  });
 });
 
 describe('timeline-ops: undo/redo history', () => {

@@ -642,7 +642,7 @@ export default function LandingPage() {
         }}
       />
 
-      <div className="lsx-page">
+      <div className="lsx-page items-start">
         <header className="lsx-header">
           <Link
             href="/"

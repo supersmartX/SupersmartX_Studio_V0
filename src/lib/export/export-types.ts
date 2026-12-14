@@ -10,6 +10,13 @@ export interface RecordingSourceProbe {
   sourceWidth: number;
   sourceHeight: number;
   includeAudio: boolean;
+  /**
+   * The source's audio is already AAC, so the MP4 muxer can copy its packets
+   * instead of re-encoding them. On a 10-minute take this removes an entire
+   * audio encode pass (and one generation of lossy loss). Absent on probes
+   * built before this field existed — treated as "must re-encode".
+   */
+  audioCopyable?: boolean;
 }
 
 export interface ExportEngineOptions {

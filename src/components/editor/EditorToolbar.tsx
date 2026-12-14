@@ -69,7 +69,7 @@ export function EditorToolbar({ canUndo, canRedo, onUndo, onRedo, canExport = tr
           onClick={onExport}
           disabled={!canExport}
           aria-label="Export"
-          className="touch-target inline-flex items-center gap-1.5 rounded-xl bg-accent px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 sm:px-4"
+          className="touch-target inline-flex items-center gap-1.5 rounded-xl bg-accent px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 sm:px-4 xl:rounded-lg"
           data-testid="editor-export"
         >
           <ExportsIcon className="h-4 w-4" />

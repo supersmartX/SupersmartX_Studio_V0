@@ -36,7 +36,7 @@ export function AppShell({ children, hideTopBar = false, inert = false }: AppShe
     <div className="h-[100dvh] min-h-[100dvh] flex bg-canvas text-text-primary overflow-hidden">
       <div className="contents" inert={inert || undefined}>
         <AppRail />
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col xl:flex-col">
           <AppTopBar contextualOnly={hideTopBar} />
           {/* Keyboard users land on the rail first on every route; the skip
               link is the only way past six nav items into the workspace. */}

@@ -55,21 +55,34 @@ describe('EditorToolbar', () => {
 });
 
 describe('FramingLayoutBar actions', () => {
-  it('keeps layouts and ratios and leaves media/inspector actions out', () => {
+  it('keeps layouts only and leaves media/inspector actions out', () => {
     render(
       <FramingLayoutBar
         layout="solo"
-        aspectRatio="16:9"
         framingPadding={0.08}
         onApplyLayout={vi.fn()}
-        onChangeAspectRatio={vi.fn()}
         onSetPadding={vi.fn()}
       />,
     );
 
     expect(screen.getByRole('group', { name: 'Composition layout' })).toBeInTheDocument();
-    expect(screen.getByRole('group', { name: 'Canvas aspect ratio' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Canvas aspect ratio' })).toBeNull();
     expect(screen.queryByRole('button', { name: /\+ Add media/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open editor inspector' })).toBeNull();
+  });
+
+  it('renders canvas ratio labels (Wide · 16:9, etc.)', async () => {
+    const { CanvasRatioBar } = await import('@/components/editor/FramingLayoutBar');
+    render(
+      <CanvasRatioBar
+        aspectRatio="16:9"
+        onChangeAspectRatio={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('group', { name: 'Canvas aspect ratio' })).toBeInTheDocument();
+    expect(screen.getByText(/Wide · 16:9/)).toBeInTheDocument();
+    expect(screen.getByText(/Vertical · 9:16/)).toBeInTheDocument();
+    expect(screen.getByText(/Square · 1:1/)).toBeInTheDocument();
+    expect(screen.getByText(/Portrait · 4:5/)).toBeInTheDocument();
   });
 });

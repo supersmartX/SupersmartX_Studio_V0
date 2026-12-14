@@ -18,6 +18,7 @@ import type {
   TextOverlay,
 } from '../project-compositions';
 import { COMPOSITION_ASPECTS } from '@/config/composition-presets';
+import { normalizeLogoUrl } from '@/lib/utils/url';
 import {
   cropZoomFactor,
   isFullSourceCrop,
@@ -449,6 +450,71 @@ export function setFramingLayoutField(timeline: CompositionTimeline, layout: Fra
 }
 
 // ---------------------------------------------------------------------------
+// Template chrome (template id + hook text + brand identity)
+// ---------------------------------------------------------------------------
+
+export type TimelineBrand = NonNullable<CompositionTimeline['brand']>;
+
+/** Sanitized brand identity for persistence — same bounds as normalizeTimeline. */
+export function normalizeTimelineBrand(brand: Partial<TimelineBrand> | undefined): TimelineBrand {
+  const color = (v: unknown, fallback: string) =>
+    typeof v === 'string' && v.trim() ? v.trim().slice(0, 32) : fallback;
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  return {
+    primaryColor: color(brand?.primaryColor, '#C08552'),
+    secondaryColor: color(brand?.secondaryColor, '#111113'),
+    textColor: color(brand?.textColor, '#FAFAFA'),
+    displayName: text(brand?.displayName, 80),
+    handle: text(brand?.handle, 80),
+    verified: brand?.verified === true,
+    logoUrl: normalizeLogoUrl(brand?.logoUrl),
+  };
+}
+
+export function sameTimelineBrand(a?: TimelineBrand, b?: TimelineBrand): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.primaryColor === b.primaryColor
+    && a.secondaryColor === b.secondaryColor
+    && a.textColor === b.textColor
+    && a.displayName === b.displayName
+    && a.handle === b.handle
+    && a.verified === b.verified
+    && a.logoUrl === b.logoUrl;
+}
+
+/**
+ * Writes the template chrome fields the shared renderer (drawTemplateChrome)
+ * reads in BOTH the live preview and the MP4 export. Omitted keys are left
+ * untouched; `undefined` explicitly clears a field. Returns the SAME timeline
+ * object when nothing changed, so autosave/history see no-op edits.
+ */
+export function setTemplateChrome(
+  timeline: CompositionTimeline,
+  patch: {
+    templateId?: string | null;
+    templateHookText?: string | null;
+    brand?: TimelineBrand | null;
+  },
+): CompositionTimeline {
+  const next: CompositionTimeline = { ...timeline };
+  let changed = false;
+  if ('templateId' in patch) {
+    const id = patch.templateId ? patch.templateId.trim().slice(0, 64) : undefined;
+    if (next.templateId !== id) { if (id) next.templateId = id; else delete next.templateId; changed = true; }
+  }
+  if ('templateHookText' in patch) {
+    const hook = patch.templateHookText ? patch.templateHookText.trim().slice(0, 500) : undefined;
+    if (next.templateHookText !== hook) { if (hook) next.templateHookText = hook; else delete next.templateHookText; changed = true; }
+  }
+  if ('brand' in patch) {
+    const brand = patch.brand ? normalizeTimelineBrand(patch.brand) : undefined;
+    if (!sameTimelineBrand(brand, next.brand)) { if (brand) next.brand = brand; else delete next.brand; changed = true; }
+  }
+  return changed ? next : timeline;
+}
+
+// ---------------------------------------------------------------------------
 // Framing layouts: derive per-clip transforms
 // ---------------------------------------------------------------------------
 
@@ -604,6 +670,31 @@ export function applyLayoutSlotToTrack(
 }
 
 /**
+ * Applies the framing-slot transform to ONE clip (e.g. a just-uploaded clip
+ * appended to an occupied frame track as the next shot). Sibling clips keep
+ * their existing framing, so a sequential shot never loses a manual
+ * transform — but the new clip always lands inside its frame instead of
+ * rendering full-canvas over the layout.
+ */
+export function applyLayoutSlotToClip(
+  timeline: CompositionTimeline,
+  trackId: string,
+  clipId: string,
+  layout: FramingLayout,
+  padding = 0.08,
+): CompositionTimeline {
+  const track = timeline.tracks.find((t) => t.id === trackId);
+  if (!track || track.kind !== 'video') return timeline;
+  const slotIndex = getVideoTrackSlotIndex(timeline, trackId);
+  if (slotIndex === null) return timeline;
+  const transform = deriveLayoutTransform(layout, slotIndex, padding, timeline.aspectRatio);
+  return mapClip(timeline, trackId, clipId, (c) => ({
+    ...c,
+    transform: normalizeTransform({ ...DEFAULT_CLIP_TRANSFORM, ...transform }),
+  }));
+}
+
+/**
  * Derives the transform for slot `index` under `layout`.
  * `padding` (0..0.4) only affects the 'centered' layout.
  */
@@ -637,39 +728,64 @@ export function deriveLayoutTransform(
     case 'split': {
       // Portrait: slot 0 keeps the primary position — the TOP row (the eye
       // enters a vertical feed from the top).
+      // Slots use 'contain': the uploaded source keeps its OWN aspect ratio
+      // whole inside its frame (never stretched, never center-cropped away).
+      // Slot boxes are canvas fractions, so 'cover' would cut a landscape
+      // source to ~33-50% visible in Trio/Split slots — the ratio bug users
+      // saw after uploading. Per-frame Fit stays user-editable in the inspector.
       if (isPortraitAspect(aspect)) {
-        if (index === 0) return { x: 0, y: -0.5, width: 1, height: 0.5, scale: 1, opacity: 1, fit: 'cover' };
-        if (index === 1) return { x: 0, y: 0.5, width: 1, height: 0.5, scale: 1, opacity: 1, fit: 'cover' };
+        if (index === 0) return { x: 0, y: -0.5, width: 1, height: 0.5, scale: 1, opacity: 1, fit: 'contain' };
+        if (index === 1) return { x: 0, y: 0.5, width: 1, height: 0.5, scale: 1, opacity: 1, fit: 'contain' };
         return { ...DEFAULT_CLIP_TRANSFORM };
       }
-      if (index === 0) return { x: -0.5, y: 0, width: 0.5, height: 1, scale: 1, opacity: 1, fit: 'cover' };
-      if (index === 1) return { x: 0.5, y: 0, width: 0.5, height: 1, scale: 1, opacity: 1, fit: 'cover' };
+      if (index === 0) return { x: -0.5, y: 0, width: 0.5, height: 1, scale: 1, opacity: 1, fit: 'contain' };
+      if (index === 1) return { x: 0.5, y: 0, width: 0.5, height: 1, scale: 1, opacity: 1, fit: 'contain' };
       return { ...DEFAULT_CLIP_TRANSFORM };
     }
     case 'trio': {
       if (isPortraitAspect(aspect)) {
         const h = 1 / 3;
-        if (index === 0) return { x: 0, y: -(1 - h), width: 1, height: h, scale: 1, opacity: 1, fit: 'cover' };
-        if (index === 1) return { x: 0, y: 0, width: 1, height: h, scale: 1, opacity: 1, fit: 'cover' };
-        if (index === 2) return { x: 0, y: 1 - h, width: 1, height: h, scale: 1, opacity: 1, fit: 'cover' };
+        if (index === 0) return { x: 0, y: -(1 - h), width: 1, height: h, scale: 1, opacity: 1, fit: 'contain' };
+        if (index === 1) return { x: 0, y: 0, width: 1, height: h, scale: 1, opacity: 1, fit: 'contain' };
+        if (index === 2) return { x: 0, y: 1 - h, width: 1, height: h, scale: 1, opacity: 1, fit: 'contain' };
         return { ...DEFAULT_CLIP_TRANSFORM };
       }
       const w = 1 / 3;
-      if (index === 0) return { x: -(1 - w), y: 0, width: w, height: 1, scale: 1, opacity: 1, fit: 'cover' };
-      if (index === 1) return { x: 0, y: 0, width: w, height: 1, scale: 1, opacity: 1, fit: 'cover' };
-      if (index === 2) return { x: 1 - w, y: 0, width: w, height: 1, scale: 1, opacity: 1, fit: 'cover' };
+      if (index === 0) return { x: -(1 - w), y: 0, width: w, height: 1, scale: 1, opacity: 1, fit: 'contain' };
+      if (index === 1) return { x: 0, y: 0, width: w, height: 1, scale: 1, opacity: 1, fit: 'contain' };
+      if (index === 2) return { x: 1 - w, y: 0, width: w, height: 1, scale: 1, opacity: 1, fit: 'contain' };
       return { ...DEFAULT_CLIP_TRANSFORM };
     }
     case 'pip': {
       // PiP positions are normalized canvas fractions, so the overlay keeps
-      // its relative anchor on every orientation without variants.
+      // its relative anchor on every orientation without variants. The main
+      // frame keeps the canvas-fill ('cover') behaviour; the floating overlay
+      // uses 'contain' so an uploaded landscape/portrait clip keeps its own
+      // ratio whole instead of being cropped to the canvas-ratio box
+      // (e.g. a 16:9 webcam cropped to 32% inside a 9:16 canvas PiP).
       if (index === 0) return { ...DEFAULT_CLIP_TRANSFORM };
-      if (index === 1) return { x: 0.6, y: 0.6, width: 0.3, height: 0.3, scale: 1, opacity: 1, fit: 'cover' };
+      if (index === 1) return { x: 0.6, y: 0.6, width: 0.3, height: 0.3, scale: 1, opacity: 1, fit: 'contain' };
       return { ...DEFAULT_CLIP_TRANSFORM };
     }
     default:
       return { ...DEFAULT_CLIP_TRANSFORM };
   }
+}
+
+export interface ApplyFramingLayoutOptions {
+  /**
+   * Restricts re-framing to ONE video track — the clip the user acted on, via
+   * the per-clip framing controls. Omit it to lay out every frame of the
+   * timeline (layout pickers, template selection, export preparation).
+   */
+  scope?: { trackId: string };
+  /**
+   * A selected template owns the outer frame (brand header + hook banner) and
+   * the export draws it in ONE cell inside those bars. With `singleCell`,
+   * every video track lands in that same cell so the preview confined to it
+   * is byte-for-byte the export geometry.
+   */
+  singleCell?: boolean;
 }
 
 /**
@@ -683,18 +799,32 @@ export function deriveLayoutTransform(
  * same layout call adapts Split/Trio between columns (landscape/square) and
  * rows (portrait) without the caller passing the canvas through.
  */
-export function applyFramingLayout(timeline: CompositionTimeline, layout: FramingLayout, playheadMs: number, padding = 0.08): CompositionTimeline {
+export function applyFramingLayout(
+  timeline: CompositionTimeline,
+  layout: FramingLayout,
+  playheadMs: number,
+  padding = 0.08,
+  options: ApplyFramingLayoutOptions = {},
+): CompositionTimeline {
   // One slot per video track (empty tracks included), so each track IS one
   // frame region: its clips share that frame's geometry.
   const slots = getFramingSlots(timeline, playheadMs);
   const slotByTrack = new Map<string, number>();
   slots.forEach((s, i) => slotByTrack.set(s.trackId, i));
   const aspect = timeline.aspectRatio;
+  const { scope, singleCell = false } = options;
+  const effectiveLayout: FramingLayout = singleCell ? 'solo' : layout;
   let next = timeline;
   for (const track of timeline.tracks) {
     if (track.kind !== 'video') continue;
+    // Default (no scope): every frame takes the layout's geometry for its slot.
+    // A scoped call re-frames ONE frame — the clip the user acted on — leaving
+    // the other frames' framing untouched.
+    if (scope?.trackId && track.id !== scope.trackId) continue;
     const slotIndex = slotByTrack.get(track.id);
-    const transform = deriveLayoutTransform(layout, slotIndex ?? slots.length, padding, aspect);
+    const transform = singleCell
+      ? deriveLayoutTransform('solo', 0, padding, aspect)
+      : deriveLayoutTransform(effectiveLayout, slotIndex ?? slots.length, padding, aspect);
     for (const clip of track.clips) {
       next = setClipTransform(next, track.id, clip.id, transform);
     }
@@ -703,7 +833,7 @@ export function applyFramingLayout(timeline: CompositionTimeline, layout: Framin
   // a wider layout (Split→Solo/Centered) are safe to drop — they hold nothing
   // — so the canvas shows the layout's real frame count instead of stacked
   // duplicate empty frames.
-  const slotCount = getLayoutSlotCount(layout);
+  const slotCount = singleCell ? 1 : getLayoutSlotCount(layout);
   const videoTracks = [...next.tracks].filter((t) => t.kind === 'video').sort((a, b) => a.order - b.order);
   const surplus = new Set(
     videoTracks.filter((t, index) => index >= slotCount && t.clips.length === 0).map((t) => t.id),

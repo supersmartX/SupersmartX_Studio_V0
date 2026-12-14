@@ -17,3 +17,24 @@ export function isSafeHttpUrl(value: string | null | undefined): boolean {
     return false;
   }
 }
+
+/**
+ * Brand logos additionally accept the editor's own in-session blob preview
+ * (a logo picked in the Brand panel before it is re-uploaded). Everything else
+ * — `javascript:`, `data:text/html`, relative paths — is rejected.
+ */
+export function isSafeImageUrl(value: string | null | undefined): boolean {
+  if (!value) return false;
+  return isSafeHttpUrl(value) || value.startsWith('blob:');
+}
+
+/**
+ * Normalized logo URL for persistence: trimmed, bounded, and scheme-checked.
+ * A stored logo is rendered inside the exported chrome, so an unvalidated
+ * `javascript:`/`data:` URL on a legacy timeline must not survive a round trip.
+ */
+export function normalizeLogoUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().slice(0, 2048);
+  return isSafeImageUrl(trimmed) ? trimmed : null;
+}

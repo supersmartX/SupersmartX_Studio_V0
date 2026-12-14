@@ -1,12 +1,13 @@
 'use client';
 
+import { useCallback } from 'react';
 import { COMPOSITION_ASPECTS } from '@/config/composition-presets';
+import { ASPECT_LABELS } from '@/components/editor/editor-ui';
 import type { FramingLayout } from '@/lib/project-compositions';
 
 /**
  * Canvas-first frame layouts: one press materializes editable empty frames.
- * These are composition LAYOUTS — how frames arrange on the canvas — and are
- * deliberately separate from the canvas aspect-ratio group beside them.
+ * These are composition LAYOUTS — how frames arrange on the canvas.
  * (`clip16x9` remains a valid engine/persisted layout id but is not offered:
  * its geometry is identical to Solo.)
  */
@@ -17,39 +18,23 @@ const LAYOUT_BUTTONS: Array<{ id: FramingLayout; label: string; slots: number }>
   { id: 'trio', label: 'Trio', slots: 3 },
 ];
 
-const LAYOUT_HINTS: Record<FramingLayout, string> = {
-  solo: 'One full frame — select it to replace or remove its media.',
-  split: 'Two independent frames — select either one to assign or replace media.',
-  trio: 'Three independent frames — portrait stacks them, landscape runs them in a row.',
-  pip: 'Picture in picture — the second frame floats above the first.',
-  centered: 'One centered frame with breathing room around it.',
-  clip16x9: 'One 16:9 clip box — keeps its geometry when the canvas ratio changes.',
-};
-
 export interface FramingLayoutBarProps {
   layout: FramingLayout;
-  aspectRatio: string;
   framingPadding: number;
   onApplyLayout: (layout: FramingLayout) => void;
-  onChangeAspectRatio: (aspect: string) => void;
   onSetPadding: (padding: number) => void;
-  /** Additional contextual controls rendered inline (e.g. Quick actions). */
-  extraActions?: React.ReactNode;
 }
 
 /**
- * Composition layout + canvas ratio, shown directly beneath the preview.
- * Layout and ratio are separate concepts with separate labelled groups —
- * never mixed in one selector. Source media lives in the Media inspector.
+ * Layout bar shown directly beneath the canvas. Only layout buttons live here
+ * (Solo / Split / PiP / Trio) — canvas aspect ratio has its own selector just
+ * above the canvas so the two controls never fight over the same row.
  */
-export function FramingLayoutBar({ layout, aspectRatio, framingPadding, onApplyLayout, onChangeAspectRatio, onSetPadding, extraActions }: FramingLayoutBarProps) {
+export function FramingLayoutBar({ layout, framingPadding, onApplyLayout, onSetPadding }: FramingLayoutBarProps) {
   return (
-    <div className="mt-4 w-full max-w-[720px] rounded-2xl border border-border-subtle bg-elevated/90 p-2.5 shadow-xl shadow-black/20">
-      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
-        {/* Both groups wrap: at 360–430px "Layout + five presets" is wider than
-            the panel, and a nowrap row would spill its first and last chip past
-            the panel edges where they are clipped by the viewport. */}
-        <div className="flex flex-wrap items-center justify-center gap-1" role="group" aria-label="Composition layout">
+    <div className="mt-3 w-full max-w-[720px] rounded-2xl border border-border-subtle bg-elevated/90 px-3 py-2 shadow-xl shadow-black/20">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 justify-between">
+        <div className="flex items-center gap-1" role="group" aria-label="Composition layout">
           <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-text-muted">Layout</span>
           {LAYOUT_BUTTONS.map((item) => {
             const active = layout === item.id;
@@ -60,42 +45,70 @@ export function FramingLayoutBar({ layout, aspectRatio, framingPadding, onApplyL
                 onClick={() => onApplyLayout(item.id)}
                 aria-pressed={active}
                 title={`${item.label} — ${item.slots} frame${item.slots === 1 ? '' : 's'}`}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${active ? 'border-accent bg-accent/15 text-text-primary' : 'border-border-subtle bg-surface text-text-secondary hover:border-border-strong hover:text-text-primary'}`}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ${active ? 'bg-ivory text-ink shadow-sm' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}
               >
                 {item.label}
-                <span className={`rounded px-1 text-[9px] ${active ? 'bg-accent/25 text-text-primary' : 'bg-elevated text-text-muted'}`}>{item.slots}</span>
+                <span className={`rounded px-1 text-[9px] ${active ? 'bg-black/10 text-ink' : 'bg-surface text-text-muted'}`}>{item.slots}</span>
               </button>
             );
           })}
         </div>
-        <span className="hidden h-4 w-px bg-border-default sm:block" aria-hidden />
-        <div className="flex flex-wrap items-center justify-center gap-1" role="group" aria-label="Canvas aspect ratio">
-          <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-text-muted">Canvas</span>
+      </div>
+      {layout === 'centered' && (
+        <label className="mx-auto mt-2 block max-w-[280px] text-[10px] text-text-muted">
+          Centered padding · {Math.round(framingPadding * 100)}%
+          <input type="range" min={0} max={0.3} step={0.01} value={framingPadding} onChange={(e) => onSetPadding(Number(e.target.value))} className="mt-0.5 w-full" />
+        </label>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Canvas aspect ratio shown above the canvas, mirroring the record page's
+ * recording-format picker: a single quiet centered row — label + segmented
+ * pills reading "Wide · 16:9" / "Square · 1:1" / "Vertical · 9:16".
+ */
+interface CanvasRatioBarProps {
+  aspectRatio: string;
+  onChangeAspectRatio: (aspect: string) => void;
+}
+
+export function CanvasRatioBar({ aspectRatio, onChangeAspectRatio }: CanvasRatioBarProps) {
+  const handleChange = useCallback((ratio: string) => onChangeAspectRatio(ratio), [onChangeAspectRatio]);
+
+  return (
+    <div className="w-full flex items-center justify-center min-h-11 px-3 py-0.5 shrink-0 overflow-hidden">
+      <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-1">
+        <label className="text-[12px] text-text-secondary">Canvas ratio</label>
+        <div
+          role="group"
+          aria-label="Canvas aspect ratio"
+          className="inline-flex items-center gap-0.5 rounded-full border border-border-default bg-elevated/70 p-1"
+        >
           {COMPOSITION_ASPECTS.map((ratio) => {
             const active = aspectRatio === ratio;
             return (
               <button
                 key={ratio}
                 type="button"
-                onClick={() => onChangeAspectRatio(ratio)}
+                onClick={() => handleChange(ratio)}
                 aria-pressed={active}
-                title={`Canvas ratio ${ratio}`}
-                className={`rounded-lg border px-1.5 py-1 text-[11px] font-medium transition-colors ${active ? 'border-accent bg-accent/15 text-text-primary' : 'border-border-subtle bg-surface text-text-secondary hover:border-border-strong'}`}
+                title={`Canvas ratio ${ASPECT_LABELS[ratio]}`}
+                className={[
+                  'inline-flex items-center gap-1.5 rounded-full font-medium transition-all duration-150',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
+                  'h-7 px-3 text-[12px] whitespace-nowrap',
+                  active ? 'bg-ivory text-ink shadow-sm' : 'text-text-secondary hover:text-text-primary hover:bg-hover',
+                ].join(' ')}
               >
-                {ratio}
+                {ASPECT_LABELS[ratio]}
               </button>
             );
           })}
         </div>
-        {extraActions}
       </div>
-      {layout === 'centered' && (
-        <label className="mx-auto mt-1.5 block max-w-[280px] text-[10px] text-text-muted">
-          Centered padding · {Math.round(framingPadding * 100)}%
-          <input type="range" min={0} max={0.3} step={0.01} value={framingPadding} onChange={(e) => onSetPadding(Number(e.target.value))} className="mt-0.5 w-full" />
-        </label>
-      )}
-      <p className="mt-1 text-center text-[10px] text-text-muted">{LAYOUT_HINTS[layout]}</p>
     </div>
   );
 }
+

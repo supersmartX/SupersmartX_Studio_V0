@@ -433,6 +433,16 @@ export function ArrowLeftIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
+/** Speaker emitting sound waves — volume on. */
+export function SpeakerIcon({ className = 'w-4 h-4' }: IconProps) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.536 8.464a5 5 0 010 7.072M18.364 5.636a9 9 0 010 12.728" />
+    </svg>
+  );
+}
+
 /** Speaker with a slash — playback/mic is muted. */
 export function SpeakerMutedIcon({ className = 'w-4 h-4' }: IconProps) {
   return (

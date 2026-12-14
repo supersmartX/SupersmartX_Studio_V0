@@ -80,7 +80,7 @@ export function WelcomeModal({
           <CloseIcon className="w-4 h-4" />
         </button>
 
-        <div data-welcome-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div data-welcome-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain xl:items-center xl:flex-col xl:justify-between xl:min-w-[auto] xl:overflow-x-hidden xl:overflow-y-hidden">
         <div className="relative px-5 sm:px-10 pt-8 pb-7 text-center">
           <div className="absolute -top-24 -left-20 w-64 h-64 bg-accent/10 rounded-full blur-3xl pointer-events-none" />
           <div className="absolute -bottom-24 -right-20 w-56 h-56 bg-accent/5 rounded-full blur-3xl pointer-events-none" />

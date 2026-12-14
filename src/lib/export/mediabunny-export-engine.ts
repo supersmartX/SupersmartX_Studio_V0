@@ -111,13 +111,19 @@ export async function probeRecordingSource(master: MasterRecording): Promise<Rec
     }
     // Ground-truth audio check against the actual blob, not the hasAudio hint.
     let includeAudio = false;
+    let audioCopyable = false;
     try {
       const audioTrack = await input.getPrimaryAudioTrack();
-      if (audioTrack) includeAudio = await audioTrack.canDecode();
+      if (audioTrack) {
+        includeAudio = await audioTrack.canDecode();
+        // AAC packets can be copied straight into the MP4 muxer; anything
+        // else (Opus/Vorbis from a WebM master) must be re-encoded.
+        audioCopyable = includeAudio && (await audioTrack.getCodec()) === 'aac';
+      }
     } catch {
       includeAudio = false;
     }
-    return { sourceWidth, sourceHeight, includeAudio };
+    return { sourceWidth, sourceHeight, includeAudio, audioCopyable };
   } finally {
     try { input.dispose(); } catch {}
   }
@@ -224,6 +230,11 @@ export async function encodeExportMediabunny({ master, config, signal, onProgres
         fit: 'cover',
         bitrate: exportVideoBitrateFor(outputWidth, outputHeight),
         hardwareAcceleration,
+        // Five-second keyframe groups: shorter GOPs make seeking instant in
+        // players and cut the encoder's dependency chain on long takes, at a
+        // negligible size cost. Changing this interval does not slow the
+        // encode (longer intervals mean MORE inter-frames to compress).
+        keyFrameInterval: 5,
         // Source-space crop rectangle derived from the real coded dimensions
         // (not the assumed master size), and already at the output aspect.
         // `fit: cover` then has nothing left to crop, so the frame is always

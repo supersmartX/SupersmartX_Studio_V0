@@ -49,16 +49,10 @@ function inspectorProps(
     selectedClip: null,
     media: [audioAsset],
     mediaById: new Map([[audioAsset.id, audioAsset]]),
-    playheadMs: 0,
     framingPadding: 0.08,
     uploading: false,
     onPatchClip: noop,
-    onSplitClip: noop,
     onDeleteClip: noop,
-    onDuplicateClip: noop,
-    onApplyLayout: noop,
-    onSetAspectRatio: noop,
-    onSetPadding: noop,
     onSetTransform: noop,
     onResetTransform: noop,
     onAddAsset,
@@ -114,6 +108,76 @@ describe('InspectorTabs empty-frame assignment', () => {
 
     expect(onAssignEmptyFrame).toHaveBeenCalledWith(videoAsset);
     expect(onAddAsset).not.toHaveBeenCalled();
+  });
+});
+
+describe('InspectorTabs clip volume', () => {
+  const clipFor = (kind: 'audio' | 'video', mediaAssetId: string) => {
+    const timeline = createDefaultTimeline();
+    const track = kind === 'audio'
+      ? { id: 'audio-track', kind: 'audio' as const, label: 'Audio', order: 1, muted: false, clips: [] as never[] }
+      : timeline.tracks[0];
+    if (kind === 'audio') timeline.tracks.push(track as never);
+    const clip = { id: 'clip-a', mediaAssetId, startMs: 0, durationMs: 5000, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 0.5 };
+    (track.clips as unknown as typeof clip[]).push(clip);
+    return { timeline, track, clip };
+  };
+
+  it('exposes a working volume control that patches the selected clip', () => {
+    const { timeline, track, clip } = clipFor('audio', audioAsset.id);
+    const onPatchClip = vi.fn();
+    render(<InspectorTabs {...inspectorProps(vi.fn(), {
+      tab: 'clip',
+      timeline,
+      selectedClip: { track, clip },
+      onPatchClip,
+    })} />);
+
+    const slider = screen.getByRole('slider', { name: 'Audio volume' });
+    expect(slider).toHaveValue('0.5');
+
+    fireEvent.change(slider, { target: { value: '0.8' } });
+    expect(onPatchClip).toHaveBeenCalledWith(track.id, 'clip-a', { volume: 0.8 });
+  });
+
+  it('mutes a clip to a real zero', () => {
+    const { timeline, track, clip } = clipFor('audio', audioAsset.id);
+    const onPatchClip = vi.fn();
+    render(<InspectorTabs {...inspectorProps(vi.fn(), {
+      tab: 'clip',
+      timeline,
+      selectedClip: { track, clip },
+      onPatchClip,
+    })} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mute audio volume' }));
+    expect(onPatchClip).toHaveBeenCalledWith(track.id, 'clip-a', { volume: 0 });
+  });
+
+  it('restores a muted clip to full volume in one click', () => {
+    const { timeline, track, clip } = clipFor('audio', audioAsset.id);
+    const onPatchClip = vi.fn();
+    render(<InspectorTabs {...inspectorProps(vi.fn(), {
+      tab: 'clip',
+      timeline,
+      selectedClip: { track, clip: { ...clip, volume: 0 } },
+      onPatchClip,
+    })} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Unmute audio volume' }));
+    expect(onPatchClip).toHaveBeenCalledWith(track.id, 'clip-a', { volume: 1 });
+  });
+
+  it('hides volume for image clips, which carry no audio', () => {
+    const { timeline, track, clip } = clipFor('video', 'image-1');
+    render(<InspectorTabs {...inspectorProps(vi.fn(), {
+      tab: 'clip',
+      timeline,
+      selectedClip: { track, clip },
+      mediaById: new Map([['image-1', { ...videoAsset, id: 'image-1', type: 'image' as const }]]),
+    })} />);
+
+    expect(screen.queryByRole('slider', { name: 'Clip volume' })).not.toBeInTheDocument();
   });
 });
 

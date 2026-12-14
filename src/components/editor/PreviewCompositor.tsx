@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { hasMirroredAudioClip, type ClipTransform, type CompositionClip, type CompositionTimeline } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 import {
@@ -16,6 +16,11 @@ import {
 import { DEFAULT_CLIP_TRANSFORM, deriveLayoutTransform, getLayoutSlotCount, getFramingSlots } from '@/lib/editor/timeline-ops';
 import { resolveClipCrop } from '@/lib/editor/framing';
 import { drawPremiumBackground } from '@/lib/composition';
+import { drawTemplateChrome } from '@/lib/editor/template-chrome';
+
+/** Layout effect that does not warn during SSR (client components still
+ *  server-render once in Next.js). */
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /**
  * Live preview compositor (IA §3.3 item 2): preview = export.
@@ -30,7 +35,8 @@ import { drawPremiumBackground } from '@/lib/composition';
 
 interface PoolEntry {
   kind: 'video' | 'image';
-  el: HTMLVideoElement | HTMLImageElement;
+  /** Null between pool reservation and element creation (placeholder entry). */
+  el: HTMLVideoElement | HTMLImageElement | null;
   failed: boolean;
   ready: boolean;
   /** Signed URL the element was created with — lets the sync effect detect a
@@ -49,6 +55,13 @@ const textCornerHandle = (w: number) => Math.max(8, w * 0.012);
 // Hit targets add a small tolerance beyond the drawn chrome — pointers are
 // less precise than eyes.
 const HIT_TOLERANCE_PX = 6;
+
+// Playback sync hysteresis. A seek drops the decoded frame for a beat, so a
+// tight threshold makes a long take re-seek (and visibly blink) every time the
+// element drifts slightly. While playing, only a genuinely lost sync is
+// corrected; while paused, a small drift is left alone for the same reason.
+const DRIFT_TOLERANCE_PLAYING_S = 0.75;
+const PAUSED_SEEK_TOLERANCE_S = 0.35;
 
 interface ActiveBox {  trackId: string;
   clipId: string;
@@ -100,6 +113,8 @@ export interface PreviewCompositorProps {
   onTransform: (trackId: string, clipId: string, next: ClipTransform) => void;
   /** Drag-and-drop media assignment/replace straight onto a frame. */
   onDropAsset?: (assetId: string, trackId: string, clipId: string | null) => void;
+  /** Keyboard Delete/Backspace on a selected clip (canvas focused). */
+  onDeleteClip?: (trackId: string, clipId: string) => void;
   cssWidth: number;
   cssHeight: number;
 }
@@ -178,7 +193,7 @@ interface CanvasDragState {
   centerY: number;
 }
 
-export function PreviewCompositor({
+export function PreviewCompositorImpl({
   timeline,
   mediaById,
   playheadMs,
@@ -198,6 +213,7 @@ export function PreviewCompositor({
   onBeginTransform,
   onTransform,
   onDropAsset,
+  onDeleteClip,
   cssWidth,
   cssHeight,
 }: PreviewCompositorProps) {
@@ -212,7 +228,11 @@ export function PreviewCompositor({
   const snapGuidesRef = useRef<SnapGuides>({ v: null, h: null });
   const drawRef = useRef<() => void>(() => {});
   const lastMediaNudgeRef = useRef(0);
+  /** Wall-clock of the last completed paint — bounds the held-frame window. */
+  const lastPaintAtRef = useRef(0);
   const [mediaRevision, setMediaRevision] = useState(0);
+  /** Empty frames from the last paint, for the DOM "Add media" affordances. */
+  const [emptyFrames, setEmptyFrames] = useState<Array<{ trackId: string; frameIndex: number; cx: number; cy: number }>>([]);
   // A repaint request from a media element only matters while the compositor
   // is mounted. The unmount sweep detaches elements (removeAttribute + load),
   // which fires their `error` listeners — without this guard that would set
@@ -228,22 +248,40 @@ export function PreviewCompositor({
   }, [timeline.aspectRatio]);
   const internal = useMemo(() => internalDims(dims.w, dims.h), [dims]);
 
+  // Track order + video frame indices depend only on the timeline — cache
+  // them once per timeline change instead of re-sorting / re-scanning per
+  // painted frame (draw runs at rAF rate during playback).
+  const sortedTracks = useMemo(
+    () => [...timeline.tracks].sort((a, b) => a.order - b.order),
+    [timeline],
+  );
+  const frameIndexByTrack = useMemo(() => {
+    const map = new Map<string, number>();
+    let index = 0;
+    for (const track of sortedTracks) {
+      if (track.kind !== 'video') continue;
+      index += 1;
+      map.set(track.id, index);
+    }
+    return map;
+  }, [sortedTracks]);
+
   // Latest props for the playback draw loop.
-  const latest = useRef({ timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingPadding });
-  latest.current = { timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingPadding };
+  const latest = useRef({ timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingPadding, sortedTracks, frameIndexByTrack });
+  latest.current = { timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingPadding, sortedTracks, frameIndexByTrack };
 
   // Assets needed right now: every non-audio clip covering the playhead plus
   // the optional background asset.
   const neededSignature = useMemo(() => {
     const ids: string[] = [];
-    for (const track of [...timeline.tracks].sort((a, b) => a.order - b.order)) {
+    for (const track of sortedTracks) {
       if (track.kind === 'audio') continue;
       const clip = getClipAt(track.clips, playheadMs);
       if (clip) ids.push(clip.mediaAssetId);
     }
     if (timeline.backgroundMediaAssetId) ids.push(timeline.backgroundMediaAssetId);
     return Array.from(new Set(ids)).sort().join('|');
-  }, [timeline, playheadMs]);
+  }, [sortedTracks, playheadMs, timeline.backgroundMediaAssetId]);
 
   // Keep the element pool in sync with the needed assets: create missing
   // entries, release inactive ones (pause + drop src) to bound memory.
@@ -289,7 +327,7 @@ export function PreviewCompositor({
           }
         }
       }
-      if (!asset?.signedUrl) { pool.set(id, { kind: 'video', el: null as unknown as HTMLVideoElement, failed: true, ready: false }); continue; }
+      if (!asset?.signedUrl) { pool.set(id, { kind: 'video', el: null, failed: true, ready: false }); continue; }
       if (asset.type === 'image') {
         const img = new Image();
         img.crossOrigin = 'anonymous';
@@ -346,9 +384,27 @@ export function PreviewCompositor({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       const { timeline: tl, mediaById: byId, playheadMs: timeMs, playing: isPlaying } = latest.current;
+      const pool = poolRef.current;
+
+      // HOLD THE LAST FRAME: a video element that is mid-seek or still loading
+      // has no decodable frame. Clearing the canvas in that window flashed the
+      // background/placeholder through for a frame or two — the visible
+      // blinking during playback and after every seek. Instead, leave the
+      // canvas exactly as it is and let the pool's loadeddata/seeked listeners
+      // schedule the real repaint. Bounded so a permanently stalled element
+      // cannot freeze the preview forever.
+      if (isPlaying || Date.now() - lastPaintAtRef.current < 1500) {
+        const stalled = [...pool.values()].some((entry) => {
+          if (entry.kind !== 'video' || entry.failed || !entry.ready) return false;
+          const v = entry.el as HTMLVideoElement;
+          return v.readyState < 2 && !v.paused;
+        });
+        if (stalled) return;
+      }
+
       const w = canvas.width;
       const h = canvas.height;
-      const pool = poolRef.current;
+      lastPaintAtRef.current = Date.now();
       const boxes: ActiveBox[] = [];
 
       ctx.save();
@@ -378,8 +434,8 @@ export function PreviewCompositor({
         }
       }
 
-      // Tracks bottom-first
-      const tracks = [...tl.tracks].sort((a, b) => a.order - b.order);
+      // Tracks bottom-first (cached order — see sortedTracks above).
+      const tracks = latest.current.sortedTracks;
       // Assets actually drawn this pass. Anything else in the pool was either
       // hidden, scrolled past, or replaced since the last frame — its video
       // element must be paused or its audio keeps playing off-screen.
@@ -447,14 +503,14 @@ export function PreviewCompositor({
             if (v.paused) {
               try { v.currentTime = sourceSec; } catch { /* ignore */ }
               void v.play().catch(() => { /* autoplay rejection is fine while paused-seek covers it */ });
-            } else if (Math.abs(v.currentTime - sourceSec) > 0.35) {
+            } else if (Math.abs(v.currentTime - sourceSec) > DRIFT_TOLERANCE_PLAYING_S) {
               try { v.currentTime = sourceSec; } catch { /* ignore */ }
             }
           } else {
             if (!v.paused) v.pause();
             // While paused, tolerate small drift instead of re-seeking: every
             // seek drops the decoded frame and flashes the background through.
-            if (Math.abs(v.currentTime - sourceSec) > 0.35) { try { v.currentTime = sourceSec; } catch { /* ignore */ } }
+            if (Math.abs(v.currentTime - sourceSec) > PAUSED_SEEK_TOLERANCE_S) { try { v.currentTime = sourceSec; } catch { /* ignore */ } }
           }
           if (v.readyState < 2) {
             // No decodable frame right now (mid-seek or still loading). The
@@ -468,11 +524,15 @@ export function PreviewCompositor({
                 invalidateMedia();
               }
             }
+            // The previous frame stays on screen until a decoded frame is
+            // available (see HOLD THE LAST FRAME above): skipping this layer
+            // would repaint the background over it.
             continue;
+          } else {
+            srcW = v.videoWidth || w;
+            srcH = v.videoHeight || h;
+            el = v;
           }
-          srcW = v.videoWidth || w;
-          srcH = v.videoHeight || h;
-          el = v;
         }
 
         // Persisted source selection and output geometry are resolved by the
@@ -514,9 +574,7 @@ export function PreviewCompositor({
           ctx.fill();
           ctx.restore();
         }
-        const frameIndex = isOverlay
-          ? 0
-          : tl.tracks.filter((t) => t.kind === 'video').findIndex((t) => t.id === track.id) + 1;
+        const frameIndex = isOverlay ? 0 : (latest.current.frameIndexByTrack.get(track.id) ?? 0);
         if (framingEnabled && !isOverlay && frameIndex > 0) {
           // A quiet frame badge: identifies Frame 1/2/3 without a permanent
           // chrome that would compete with the composition.
@@ -563,27 +621,44 @@ export function PreviewCompositor({
       const layout = tl.framingLayout ?? 'solo';
       const slotCount = getLayoutSlotCount(layout);
       const slots = getFramingSlots(tl, timeMs);
+      const nextEmptyFrames: Array<{ trackId: string; frameIndex: number; cx: number; cy: number }> = [];
       slots.forEach((slot, index) => {
         if (slot.clip) return; // occupied frames were drawn in the track loop
         if (index >= slotCount) return;
         const t = deriveLayoutTransform(layout, index, latest.current.framingPadding, tl.aspectRatio);
+        // The empty frame IS the slot box: paint the frame region itself, never
+        // the source-fitted rect. Empty frames have no source, so fitting the
+        // 16:9 stand-in with 'contain' shrank the painted box to a band in the
+        // middle of the slot (427x240 inside a 427x720 Trio column at 16:9),
+        // while the hit target and the Navigator used the full slot.
         const r = computeDrawRect(16, 9, w, h, { ...DEFAULT_CLIP_TRANSFORM, ...t });
+        const box = { x: r.boxX, y: r.boxY, w: r.boxW, h: r.boxH };
         const isSelected = latest.current.selectedEmptyTrackId === slot.trackId;
         ctx.save();
         ctx.setLineDash([10, 7]);
         ctx.strokeStyle = isSelected ? 'rgba(192,133,82,0.95)' : 'rgba(255,255,255,0.3)';
         ctx.lineWidth = Math.max(2, w * 0.003);
-        roundRect(ctx, r.boxX + 6, r.boxY + 6, Math.max(10, r.boxW - 12), Math.max(10, r.boxH - 12), 10);
+        roundRect(ctx, box.x + 6, box.y + 6, Math.max(10, box.w - 12), Math.max(10, box.h - 12), 10);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = isSelected ? 'rgba(192,133,82,0.95)' : 'rgba(255,255,255,0.55)';
-        ctx.font = `500 ${Math.max(12, Math.round(h * 0.028))}px Inter, system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('+ Add media', r.boxX + r.boxW / 2, r.boxY + r.boxH / 2, r.boxW * 0.9);
+        // The "+ Add media" affordance is a real DOM button over the canvas
+        // (see `emptyFrames` below) so it can be clicked and focused; painting
+        // it here too would show it twice and make it unclickable.
         ctx.restore();
-        boxes.push({ trackId: slot.trackId, clipId: '', clipLabel: '', boxX: r.boxX, boxY: r.boxY, boxW: r.boxW, boxH: r.boxH, empty: true, frameIndex: index + 1 });
+        boxes.push({ trackId: slot.trackId, clipId: '', clipLabel: '', boxX: box.x, boxY: box.y, boxW: box.w, boxH: box.h, empty: true, frameIndex: index + 1 });
+        nextEmptyFrames.push({
+          trackId: slot.trackId,
+          frameIndex: index + 1,
+          cx: (box.x + box.w / 2) / w,
+          cy: (box.y + box.h / 2) / h,
+        });
       });
+      setEmptyFrames((prev) => (prev.length === nextEmptyFrames.length
+        && prev.every((f, i) => f.trackId === nextEmptyFrames[i].trackId
+          && Math.abs(f.cx - nextEmptyFrames[i].cx) < 0.001
+          && Math.abs(f.cy - nextEmptyFrames[i].cy) < 0.001)
+        ? prev
+        : nextEmptyFrames));
 
       boxesRef.current = boxes;
 
@@ -612,6 +687,10 @@ export function PreviewCompositor({
       }
       captionBoxesRef.current = captionEntries;
 
+      // Template chrome LAST (same drawTemplateChrome the MP4 export uses),
+      // before snap guides so guides stay visible above it during a drag.
+      drawTemplateChrome(ctx, tl, w, h);
+
       // Move-snapping guides, visible only during an active move gesture.
       const guides = snapGuidesRef.current;
       if (framingEnabled && (guides.v != null || guides.h != null)) {
@@ -638,33 +717,23 @@ export function PreviewCompositor({
   }, [framingEnabled, invalidateMedia]);
   drawRef.current = draw;
 
-  // While playing, the loop owns every frame.
-  useEffect(() => {
-    if (!latest.current.playing) return;
-    let raf = 0;
-    const loop = () => {
-      drawRef.current();
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [playing]);
-
-  // Paused data changes (edits, seeks, selection, media readiness) repaint
-  // once. Per-frame playhead updates no longer rebuild the draw closure.
+  // ONE repaint driver for both states: the editor's playback clock updates
+  // playheadMs every rAF tick while playing, so repainting on playhead change
+  // covers playback too. The previous design ran a second private rAF loop
+  // while playing (two loops, two paint rates). Paused edits/seeks/media
+  // readiness repaint through the same path.
   // `framingEnabled` is in the deps because it rebuilds `draw` (the framing
   // overlay changes the closure): without it, toggling framing left a paused
   // canvas showing the pre-toggle frame until the next unrelated edit.
   useEffect(() => {
-    if (latest.current.playing) return;
     const raf = requestAnimationFrame(() => drawRef.current());
     return () => cancelAnimationFrame(raf);
   }, [timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingEnabled, framingPadding, mediaRevision]);
 
   // A canvas resize (e.g. an aspect-ratio change) reallocates the bitmap and
   // wipes it. Repaint synchronously in the same commit so the cleared frame
-  // never becomes visible; the rAF loop above only covers later updates.
-  useLayoutEffect(() => {
+  // never becomes visible; the effect above only covers later updates.
+  useIsomorphicLayoutEffect(() => {
     drawRef.current();
   }, [internal.w, internal.h]);
 
@@ -821,6 +890,63 @@ export function PreviewCompositor({
   };
 
   const onCanvasKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    // Arrow keys nudge the selected element (Shift = larger step): a clip, or
+    // the selected text overlay / caption. Delete removes a clip. These are
+    // the keyboard equivalents of the pointer drags — without them text and
+    // captions were repositionable only by mouse/touch (unreachable for
+    // keyboard and assistive-technology users).
+    const ARROW_STEP = e.shiftKey ? 0.05 : 0.01;
+    const arrowDelta: Partial<{ x: number; y: number }> =
+      e.key === 'ArrowLeft' ? { x: -ARROW_STEP }
+      : e.key === 'ArrowRight' ? { x: ARROW_STEP }
+      : e.key === 'ArrowUp' ? { y: -ARROW_STEP }
+      : e.key === 'ArrowDown' ? { y: ARROW_STEP }
+      : {};
+    const hasArrow = arrowDelta.x !== undefined || arrowDelta.y !== undefined;
+    const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
+    if (hasArrow && framingEnabled) {
+      const overlay = selectedOverlayId ? timeline.textOverlays?.find((o) => o.id === selectedOverlayId) : undefined;
+      if (overlay && onMoveTextOverlay) {
+        e.preventDefault();
+        onBeginTransform();
+        onMoveTextOverlay(overlay.id, {
+          x: clamp01(overlay.x + (arrowDelta.x ?? 0)),
+          y: clamp01(overlay.y + (arrowDelta.y ?? 0)),
+        });
+        return;
+      }
+      const caption = selectedCaptionId ? timeline.captions?.find((c) => c.id === selectedCaptionId) : undefined;
+      if (caption && onMoveCaption) {
+        e.preventDefault();
+        onBeginTransform();
+        onMoveCaption(caption.id, clamp01((caption.style?.y ?? 0.85) + (arrowDelta.y ?? 0)));
+        return;
+      }
+      if (selectedClipId) {
+        const box = boxesRef.current.find((b) => b.clipId === selectedClipId && !b.empty);
+        const clip = timeline.tracks.flatMap((t) => t.clips.map((c) => ({ track: t, clip: c })))
+          .find((entry) => entry.clip.id === selectedClipId)?.clip;
+        if (box && clip) {
+          e.preventDefault();
+          onBeginTransform();
+          const base = clip.transform ?? { ...DEFAULT_CLIP_TRANSFORM };
+          onTransform(box.trackId, clip.id, {
+            ...base,
+            x: Math.max(-1, Math.min(1, base.x + (arrowDelta.x ?? 0))),
+            y: Math.max(-1, Math.min(1, base.y + (arrowDelta.y ?? 0))),
+          });
+          return;
+        }
+      }
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selectedClipId && onDeleteClip && framingEnabled) {
+      const box = boxesRef.current.find((b) => b.clipId === selectedClipId && !b.empty);
+      if (box) {
+        e.preventDefault();
+        onDeleteClip(box.trackId, box.clipId);
+        return;
+      }
+    }
     if (e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
     const target = boxesRef.current.find((box) => box.empty) ?? boxesRef.current[0];
@@ -946,18 +1072,21 @@ export function PreviewCompositor({
     }
   };
 
-  const onCanvasPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (dragRef.current || elementDragRef.current) {
-      dragRef.current = null;
-      elementDragRef.current = null;
-      // Guides are gesture-scoped: clear and repaint so no stale line is
-      // frozen on the last drawn frame.
-      if (snapGuidesRef.current.v != null || snapGuidesRef.current.h != null) {
-        snapGuidesRef.current = { v: null, h: null };
-        drawRef.current();
-      }
-      try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+  /** Ends the active gesture. Shared by pointerup AND pointercancel: a cancelled
+   *  touch (browser gesture takeover, OS interruption) fires no pointerup, so
+   *  without this the drag state and the snap guides stayed stuck until the
+   *  next gesture. */
+  const endCanvasGesture = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!dragRef.current && !elementDragRef.current) return;
+    dragRef.current = null;
+    elementDragRef.current = null;
+    // Guides are gesture-scoped: clear and repaint so no stale line is
+    // frozen on the last drawn frame.
+    if (snapGuidesRef.current.v != null || snapGuidesRef.current.h != null) {
+      snapGuidesRef.current = { v: null, h: null };
+      drawRef.current();
     }
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
   };
 
   // Drag-and-drop media assignment: drop an asset directly onto a frame —
@@ -989,18 +1118,46 @@ export function PreviewCompositor({
         style={{ width: cssWidth, height: cssHeight, touchAction: 'none' }}
         className={`block bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70 ${framingEnabled ? 'cursor-default' : ''}`}
         role="img"
-        aria-label="Composition preview. Press Enter to select the first frame; use Add media to add assets."
-        aria-keyshortcuts="Enter Space"
+        aria-label="Composition preview. Press Enter to select the first frame; arrow keys move the selected frame; use Add media to add assets."
+        aria-keyshortcuts="Enter Space ArrowLeft ArrowRight ArrowUp ArrowDown Delete"
         tabIndex={0}
         data-testid="preview-compositor"
         onPointerDown={onCanvasPointerDown}
         onPointerMove={onCanvasPointerMove}
-        onPointerUp={onCanvasPointerUp}
+        onPointerUp={endCanvasGesture}
+        onPointerCancel={endCanvasGesture}
+        onLostPointerCapture={endCanvasGesture}
         onKeyDown={onCanvasKeyDown}
         onDragOver={onCanvasDragOver}
         onDrop={onCanvasDrop}
       />
       <div ref={poolHostRef} className="hidden" aria-hidden="true" />
+      {/* Real (DOM) affordance over each empty frame: the canvas paints an
+          "+ Add media" label, but only a real element can be clicked,
+          focused and reached by keyboard. It opens the Add media popover
+          anchored at that frame. */}
+      {framingEnabled && emptyFrames.length > 0 && (
+        <div className="pointer-events-none absolute inset-0 z-10">
+          {emptyFrames.map((frame) => (
+            <button
+              key={frame.trackId}
+              type="button"
+              data-testid="empty-frame-add-media"
+              aria-label={`Add media to frame ${frame.frameIndex}`}
+              onClick={() => onEmptyCanvas?.({ x: frame.cx, y: frame.cy })}
+              className="pointer-events-auto absolute flex h-9 w-9 items-center justify-center rounded-full border border-white/30 bg-black/55 text-lg leading-none text-white/90 shadow-lg backdrop-blur-sm transition hover:scale-105 hover:border-accent hover:bg-accent hover:text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              style={{ left: `${frame.cx * 100}%`, top: `${frame.cy * 100}%`, transform: 'translate(-50%, -50%)' }}
+            >
+              <span aria-hidden>+</span>
+            </button>
+          ))}
+        </div>
+      )}
     </>
   );
 }
+
+/** Memoized so a workspace re-render (e.g. an unrelated notice) costs nothing
+ *  here; prop identity is what drives repaints. */
+export const PreviewCompositor = memo(PreviewCompositorImpl);
+PreviewCompositor.displayName = 'PreviewCompositor';

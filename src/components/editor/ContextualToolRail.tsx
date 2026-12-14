@@ -7,7 +7,18 @@ import { FilmIcon, GridIcon } from '@/components/icons';
  * Editor tools that own an inspector panel. Clip remains a canvas-selection
  * context (opened by selecting a clip), never a rail tool.
  */
-export type EditorTool = 'media' | 'brand';
+export type EditorTool = 'media' | 'brand' | 'templates';
+
+function TemplatesIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <rect x="3" y="3" width="7" height="7" strokeWidth="2" rx="1" />
+      <rect x="14" y="3" width="7" height="7" strokeWidth="2" rx="1" />
+      <rect x="3" y="14" width="7" height="7" strokeWidth="2" rx="1" />
+      <rect x="14" y="14" width="7" height="7" strokeWidth="2" rx="1" />
+    </svg>
+  );
+}
 
 interface ContextualToolRailProps {
   /** Null when the inspector shows a canvas-selection context (e.g. clip
@@ -22,6 +33,7 @@ interface ContextualToolRailProps {
 const TOOLS: Array<{ id: EditorTool; label: string; icon: ReactNode }> = [
   { id: 'media', label: 'Media', icon: <FilmIcon className="h-4 w-4" /> },
   { id: 'brand', label: 'Brand', icon: <GridIcon className="h-4 w-4" /> },
+  { id: 'templates', label: 'Templates', icon: <TemplatesIcon className="h-4 w-4" /> },
 ];
 
 /**

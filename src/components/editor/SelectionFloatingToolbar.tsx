@@ -1,6 +1,7 @@
 'use client';
 
 import { Tooltip } from '@/components/ui/Tooltip';
+import { VolumeControl } from '@/components/editor/editor-ui';
 
 /**
  * One selection descriptor for the floating toolbar. Built by VideoEditor from
@@ -41,6 +42,27 @@ const FIT_LABEL: Record<'cover' | 'contain' | 'blur', string> = {
   contain: 'Fit',
   blur: 'Blur',
 };
+
+/**
+ * Fill = the media covers the whole frame (edges cropped, no letterbox).
+ * Fit = the whole media is visible (letterboxed). Blur = Fit on a blurred,
+ * filling backdrop. "Fill" and "Fit" are one letter apart, so each mode also
+ * carries a distinct glyph and the button announces the mode it will switch to.
+ */
+const FIT_TITLE: Record<'cover' | 'contain' | 'blur', string> = {
+  cover: 'Fill — video covers the whole frame, edges are cropped',
+  contain: 'Fit — the whole video is visible, bars on the empty sides',
+  blur: 'Blur — whole video over a blurred, filling backdrop',
+};
+
+const FIT_GLYPH: Record<'cover' | 'contain' | 'blur', string> = {
+  cover: '⤢',
+  contain: '⤡',
+  blur: '◍',
+};
+
+const nextFit = (fit: 'cover' | 'contain' | 'blur') =>
+  fit === 'cover' ? 'contain' : fit === 'contain' ? 'blur' : 'cover';
 
 function ToolButton({
   label,
@@ -91,15 +113,23 @@ export function SelectionFloatingToolbar({
 
   return (
     <div
-      className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-border-strong bg-elevated px-1.5 py-1 shadow-xl shadow-black/30"
+      className="relative z-20 mt-2 flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-2xl border border-border-strong bg-elevated px-1.5 py-1 shadow-xl shadow-black/30"
       role="toolbar"
       aria-label="Selection actions"
       data-testid="selection-floating-toolbar"
     >
       {selection.kind === 'clip' && (
         <>
-          <ToolButton label={`Fit: ${FIT_LABEL[selection.fit]} (click to change)`} onClick={onFitCycle}>
-            {FIT_LABEL[selection.fit]}
+          <ToolButton
+            label={`${FIT_TITLE[selection.fit]}. Activate for ${FIT_LABEL[nextFit(selection.fit)]}.`}
+            onClick={onFitCycle}
+            active={selection.fit !== 'cover'}
+          >
+            <span className="flex items-center gap-1">
+              <span aria-hidden className="text-[13px] leading-none">{FIT_GLYPH[selection.fit]}</span>
+              <span className="text-[9px] uppercase tracking-wide text-text-muted">Fit</span>
+              <span className="font-semibold">{FIT_LABEL[selection.fit]}</span>
+            </span>
           </ToolButton>
           <ToolButton label="Rotate left 90°" onClick={() => onRotate(-90)}>
             ↺
@@ -108,37 +138,13 @@ export function SelectionFloatingToolbar({
             ↻
           </ToolButton>
           {selection.hasAudio && (
-            <label className="ml-1 flex items-center gap-1 text-[10px] text-text-muted" title="Volume">
-              <span aria-hidden>♪</span>
-              <input
-                type="range"
-                min={0}
-                max={2}
-                step={0.05}
-                value={selection.volume}
-                onChange={(e) => onVolume(Number(e.target.value))}
-                aria-label="Clip volume"
-                className="w-16 accent-[var(--accent)]"
-              />
-            </label>
+            <VolumeControl volume={selection.volume} onChange={onVolume} label="Clip volume" widthClass="w-16" />
           )}
         </>
       )}
 
       {selection.kind === 'audio' && (
-        <label className="flex items-center gap-1 text-[10px] text-text-muted" title="Volume">
-          <span aria-hidden>♪</span>
-          <input
-            type="range"
-            min={0}
-            max={2}
-            step={0.05}
-            value={selection.volume}
-            onChange={(e) => onVolume(Number(e.target.value))}
-            aria-label="Audio volume"
-            className="w-20 accent-[var(--accent)]"
-          />
-        </label>
+        <VolumeControl volume={selection.volume} onChange={onVolume} label="Audio volume" widthClass="w-16" />
       )}
 
       <ToolButton label="Split at playhead" onClick={onSplit}>

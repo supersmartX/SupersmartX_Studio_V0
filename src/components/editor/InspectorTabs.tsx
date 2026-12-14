@@ -1,24 +1,33 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
+import { memo, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import type { ClipTransform, CompositionClip, CompositionTimeline, CompositionTrack, FramingLayout } from '@/lib/project-compositions';
+import type { ClipTransform, CompositionCaption, CompositionClip, CompositionTimeline, CompositionTrack, TextOverlay } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 import { clamp } from '@/lib/editor/timeline-ops';
 import { EmptyFramePanel } from '@/components/editor/EmptyFramePanel';
+import { DEFAULT_BRAND_CONFIG, type BrandConfig } from '@/config/templates';
 import { getNextRovingTabValue } from '@/lib/ui/roving-tabs';
 import { BrandTab } from '@/components/editor/BrandTab';
+import { TemplatesTab } from '@/components/editor/TemplatesTab';
+import { VolumeControl } from '@/components/editor/editor-ui';
 import type { BrandAsset } from '@/lib/brand-assets';
 
 /**
  * One panel per left-rail tool, plus `clip` — the contextual properties view
  * a canvas selection opens. Layout selection lives under the canvas (FramingLayoutBar).
- * Approved scope (7 areas): Media, Clip, Empty Frame. Audio/Background/Templates/Captions/Stickers/Text removed.
  */
-export type InspectorTab = 'clip' | 'media' | 'brand';
+export type InspectorTab = 'clip' | 'media' | 'brand' | 'templates';
 export type InspectorFocus = 'media';
 
-const INSPECTOR_TABS: InspectorTab[] = ['media', 'clip', 'brand'];
+/**
+ * The built-in tab strip exposes only the approved Media and Clip panels.
+ * Brand and Templates remain reachable as panel values (opened by the
+ * ContextualToolRail tools), but they are NOT strip tabs — the strip is a
+ * fallback for hosts without a rail, and duplicating rail tools there was
+ * the retired IA. Keep this list in sync with that decision.
+ */
+const INSPECTOR_TABS: InspectorTab[] = ['media', 'clip'];
 
 function NumberField({ label, value, min, max, step, onChange }: { label: string; value: number; min?: number; max?: number; step?: number; onChange: (n: number) => void }) {
   // Draft state: while editing, the input shows exactly what the user typed.
@@ -76,22 +85,26 @@ export interface InspectorTabsProps {
   selectedClip: { track: CompositionTrack; clip: CompositionClip } | null;
   media: MediaAssetWithUrl[];
   mediaById: Map<string, MediaAssetWithUrl>;
-  playheadMs: number;
-  framingPadding: number;
+  /** Centered-layout padding; unused by these panels, kept in the contract so
+   *  the editor passes one flat prop object. */
+  framingPadding?: number;
   selectedEmptyTrackId?: string | null;
   selectedEmptyFrameIndex?: number;
   uploading: boolean;
   // clip edits
   onPatchClip: (trackId: string, clipId: string, patch: Partial<CompositionClip>) => void;
-  onSplitClip: () => void;
   onDeleteClip: (trackId: string, clipId: string) => void;
-  onDuplicateClip: (trackId: string, clipId: string) => void;
-  // framing
-  onApplyLayout: (layout: FramingLayout) => void;
-  onSetAspectRatio: (aspect: string) => void;
-  onSetPadding: (padding: number) => void;
   onSetTransform: (trackId: string, clipId: string, patch: Partial<ClipTransform>) => void;
   onResetTransform: (trackId: string, clipId: string) => void;
+  // text overlay / caption selection + editing (canvas selection context)
+  selectedTextOverlay?: TextOverlay | null;
+  selectedCaption?: CompositionCaption | null;
+  onPatchTextOverlay?: (id: string, patch: Partial<TextOverlay>) => void;
+  onDeleteTextOverlay?: (id: string) => void;
+  onPatchCaption?: (id: string, patch: { text?: string; style?: Partial<CompositionCaption['style']> }) => void;
+  onDeleteCaption?: (id: string) => void;
+  onAddTextOverlay?: () => void;
+  onAddCaption?: () => void;
   // media
   onAddAsset: (asset: MediaAssetWithUrl, kind: 'video' | 'audio') => void;
   onRemoveAsset?: (assetId: string) => void;
@@ -102,6 +115,24 @@ export interface InspectorTabsProps {
   onApplyBrandText?: (asset: BrandAsset) => void;
   onApplyBrandMedia?: (asset: BrandAsset) => void | Promise<void>;
   /**
+   * Persists the edited brand identity (name/handle/logo) into the timeline.
+   * Without it the Brand panel's identity fields were display-only.
+   */
+  onBrandChange?: (brand: BrandConfig) => void;
+  // templates
+  brand?: BrandConfig;
+  selectedTemplateId?: string | null;
+  templateContextText?: string;
+  onTemplateSelect?: (id: string | null) => void;
+  onContextChange?: (text: string) => void;
+  onContextChangeEnd?: () => void;
+  onResetContext?: () => void;
+  /**
+   * Stamps the current template + brand into the canvas (one history entry).
+   * Supplied by the editor; the button is absent when the host has no canvas.
+   */
+  onApplyBrandToCanvas?: () => void;
+  /**
    * Hides the built-in tab strip. Set this whenever the host renders its own
    * tool navigation (desktop ContextualToolRail, or the bottom sheet's rail
    * row below lg) — otherwise the same tools appear twice at one width.
@@ -109,7 +140,7 @@ export interface InspectorTabsProps {
   hideTabBar?: boolean;
 }
 
-export function InspectorTabs(props: InspectorTabsProps) {
+function InspectorTabsImpl(props: InspectorTabsProps) {
   const { tab, onTabChange } = props;
   const tabListId = useId();
   const tabRefs = useRef<Partial<Record<InspectorTab, HTMLButtonElement>>>({});
@@ -150,27 +181,87 @@ export function InspectorTabs(props: InspectorTabsProps) {
         {tab === 'clip' && <ClipPanel {...props} />}
         {tab === 'media' && <MediaTab {...props} />}
         {tab === 'brand' && (props.onApplyBrandColor && props.onApplyBrandText && props.onApplyBrandMedia
-          ? <BrandTab onApplyColor={props.onApplyBrandColor} onApplyText={props.onApplyBrandText} onApplyMedia={props.onApplyBrandMedia} />
+          ? (
+            <BrandTab
+              onApplyColor={props.onApplyBrandColor}
+              onApplyText={props.onApplyBrandText}
+              onApplyMedia={props.onApplyBrandMedia}
+              brand={props.brand}
+              onBrandChange={props.onBrandChange}
+            />
+          )
           : <div className="text-text-muted">Open Brand from the editor rail to manage your kit.</div>)}
+        {tab === 'templates' && (
+          <TemplatesTab
+            brand={props.brand ?? DEFAULT_BRAND_CONFIG}
+            selectedTemplateId={props.selectedTemplateId ?? null}
+            templateContextText={props.templateContextText ?? ''}
+            onTemplateSelect={props.onTemplateSelect}
+            onContextChange={props.onContextChange}
+            onContextChangeEnd={props.onContextChangeEnd}
+            onResetContext={props.onResetContext}
+            onApplyBrandToCanvas={props.onApplyBrandToCanvas}
+          />
+        )}
       </div>
     </div>
   );
 }
 
+/** Memoized: during playback the editor re-renders per playhead tick, but the
+ *  inspector's inputs (timeline/media/selection) are unchanged — without memo
+ *  the whole panel tree re-rendered at 60fps. */
+export const InspectorTabs = memo(InspectorTabsImpl);
+
 /** Contextual properties for the clip or frame selected on the canvas. */
-function ClipPanel({ selectedClip, onSetTransform, onResetTransform, onDeleteClip }: InspectorTabsProps) {
+function ClipPanel(props: InspectorTabsProps) {
+  const { selectedClip, onSetTransform, onResetTransform, onDeleteClip, onPatchClip, mediaById } = props;
+  if (props.selectedTextOverlay) {
+    return (
+      <TextOverlayPanel
+        overlay={props.selectedTextOverlay}
+        onPatch={props.onPatchTextOverlay}
+        onDelete={props.onDeleteTextOverlay}
+      />
+    );
+  }
+  if (props.selectedCaption) {
+    return (
+      <CaptionPanel
+        caption={props.selectedCaption}
+        onPatch={props.onPatchCaption}
+        onDelete={props.onDeleteCaption}
+      />
+    );
+  }
   if (!selectedClip) {
     return (
       <div className="space-y-2">
         <div className="text-sm font-medium">Clip properties</div>
         <div className="text-text-muted">Select a clip on the canvas or timeline to resize, reset, or remove its frame.</div>
+        <div className="space-y-1.5 pt-1">
+            {props.onAddTextOverlay && (
+              <button type="button" onClick={props.onAddTextOverlay} className="w-full rounded border border-border-default bg-elevated px-2 py-1.5 text-left hover:border-accent/50">
+                Add text overlay at playhead
+              </button>
+            )}
+            {props.onAddCaption && (
+              <button type="button" onClick={props.onAddCaption} className="w-full rounded border border-border-default bg-elevated px-2 py-1.5 text-left hover:border-accent/50">
+                Add caption at playhead
+              </button>
+            )}
+            <p className="text-[11px] text-text-muted">Select text or a caption on the canvas to edit it here.</p>
+          </div>
       </div>
     );
   }
   const frameTransform = selectedClip.clip.transform ?? { x: 0, y: 0, width: 1, height: 1, scale: 1, opacity: 1, fit: 'cover' as const };
+  const selectedAssetType = mediaById?.get(selectedClip.clip.mediaAssetId)?.type;
+  /** Images carry no audio track — volume is meaningless for them. */
+  const showVolume = selectedClip.track.kind === 'audio' || selectedAssetType !== 'image';
   return (
     <div className="space-y-3">
-      <div className="rounded-xl border border-border-default bg-elevated/50 p-2">
+      <div className="rounded-xl border border-border-default bg-elevated/50 p-2 xl:rounded-lg">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="text-[11px] text-text-muted">Selected frame</div>
@@ -217,12 +308,129 @@ function ClipPanel({ selectedClip, onSetTransform, onResetTransform, onDeleteCli
             </label>
             <NumberField label="Rotation (°)" value={Math.round(frameTransform.rotation ?? 0)} min={-180} max={180} onChange={(n) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { rotation: clamp(Math.round(n) || 0, -180, 180) })} />
           </div>
+          {/* Volume for both clip kinds — the same control at every aspect ratio. */}
+          {showVolume && (
+            <div className="mt-2 rounded border border-border-default bg-canvas px-2 py-1.5">
+              <div className="mb-1 text-[11px] text-text-muted">
+                {selectedClip.track.kind === 'audio' ? 'Audio volume' : 'Clip volume'}
+              </div>
+              <VolumeControl
+                volume={selectedClip.clip.volume ?? 1}
+                onChange={(volume) => onPatchClip(selectedClip.track.id, selectedClip.clip.id, { volume })}
+                label={selectedClip.track.kind === 'audio' ? 'Audio volume' : 'Clip volume'}
+                widthClass="w-full"
+              />
+            </div>
+          )}
           <label className="mt-2 block text-[11px] text-text-muted">
             Opacity · {Math.round((frameTransform.opacity ?? 1) * 100)}%
             <input type="range" min="0" max="1" step="0.01" value={frameTransform.opacity ?? 1} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { opacity: Number(e.target.value) })} className="mt-1 w-full" />
           </label>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Editor for the canvas-selected text overlay: text, size, position, color, delete. */
+function TextOverlayPanel({ overlay, onPatch, onDelete }: {
+  overlay: TextOverlay;
+  onPatch?: (id: string, patch: Partial<TextOverlay>) => void;
+  onDelete?: (id: string) => void;
+}) {
+  const patch = (p: Partial<TextOverlay>) => onPatch?.(overlay.id, p);
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-sm font-medium">Text overlay</div>
+        {onDelete && (
+          <button type="button" onClick={() => onDelete(overlay.id)} className="rounded border border-error/30 bg-error/10 px-2 py-1 text-[11px] text-error">Delete text</button>
+        )}
+      </div>
+      <label className="block">
+        <span className="mb-1 block text-text-muted">Text</span>
+        <textarea
+          aria-label="Text overlay text"
+          value={overlay.text}
+          rows={2}
+          onChange={(e) => patch({ text: e.target.value })}
+          className="w-full resize-none rounded border border-border-default bg-elevated px-2 py-1.5 text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
+        />
+      </label>
+      <NumberField label="Font size" value={overlay.fontSize} min={10} max={160} onChange={(n) => patch({ fontSize: clamp(Math.round(n) || 36, 10, 160) })} />
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block text-[11px] text-text-muted">
+          Position X · {Math.round(overlay.x * 100)}%
+          <input aria-label="Text overlay position X" type="range" min="0" max="1" step="0.01" value={overlay.x} onChange={(e) => patch({ x: Number(e.target.value) })} className="mt-1 w-full" />
+        </label>
+        <label className="block text-[11px] text-text-muted">
+          Position Y · {Math.round(overlay.y * 100)}%
+          <input aria-label="Text overlay position Y" type="range" min="0" max="1" step="0.01" value={overlay.y} onChange={(e) => patch({ y: Number(e.target.value) })} className="mt-1 w-full" />
+        </label>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className="mb-1 block text-text-muted">Text color</span>
+          <input aria-label="Text overlay color" type="color" value={overlay.color.startsWith('#') ? overlay.color : '#ffffff'} onChange={(e) => patch({ color: e.target.value })} className="h-8 w-full cursor-pointer rounded border border-border-default bg-elevated" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-text-muted">Background</span>
+          <select aria-label="Text overlay background" value={overlay.backgroundColor === 'transparent' ? 'transparent' : 'custom'} onChange={(e) => patch({ backgroundColor: e.target.value === 'transparent' ? 'transparent' : '#000000' })} className="w-full rounded border border-border-default bg-elevated px-2 py-1.5">
+            <option value="transparent">Transparent</option>
+            <option value="custom">Solid</option>
+          </select>
+        </label>
+      </div>
+      {overlay.backgroundColor !== 'transparent' && (
+        <input aria-label="Text overlay background color" type="color" value={overlay.backgroundColor.startsWith('#') ? overlay.backgroundColor : '#000000'} onChange={(e) => patch({ backgroundColor: e.target.value })} className="h-8 w-full cursor-pointer rounded border border-border-default bg-elevated" />
+      )}
+      <label className="block text-[11px] text-text-muted">
+        Opacity · {Math.round(overlay.opacity * 100)}%
+        <input aria-label="Text overlay opacity" type="range" min="0" max="1" step="0.01" value={overlay.opacity} onChange={(e) => patch({ opacity: Number(e.target.value) })} className="mt-1 w-full" />
+      </label>
+      <p className="text-[11px] text-text-muted">Drag the text on the canvas to reposition it.</p>
+    </div>
+  );
+}
+
+/** Editor for the canvas-selected caption: text, vertical position, size, delete. */
+function CaptionPanel({ caption, onPatch, onDelete }: {
+  caption: CompositionCaption;
+  onPatch?: (id: string, patch: { text?: string; style?: Partial<CompositionCaption['style']> }) => void;
+  onDelete?: (id: string) => void;
+}) {
+  const style = caption.style ?? {};
+  const patchStyle = (p: Partial<CompositionCaption['style']>) => onPatch?.(caption.id, { style: p });
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-sm font-medium">Caption</div>
+        {onDelete && (
+          <button type="button" onClick={() => onDelete(caption.id)} className="rounded border border-error/30 bg-error/10 px-2 py-1 text-[11px] text-error">Delete caption</button>
+        )}
+      </div>
+      <label className="block">
+        <span className="mb-1 block text-text-muted">Caption text</span>
+        <textarea
+          aria-label="Caption text"
+          value={caption.text}
+          rows={2}
+          onChange={(e) => onPatch?.(caption.id, { text: e.target.value })}
+          className="w-full resize-none rounded border border-border-default bg-elevated px-2 py-1.5 text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
+        />
+      </label>
+      <label className="block text-[11px] text-text-muted">
+        Vertical position · {Math.round((style.y ?? 0.85) * 100)}%
+        <input aria-label="Caption vertical position" type="range" min="0.05" max="0.95" step="0.01" value={style.y ?? 0.85} onChange={(e) => patchStyle({ y: Number(e.target.value) })} className="mt-1 w-full" />
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <NumberField label="Font size" value={style.fontSize ?? 36} min={12} max={96} onChange={(n) => patchStyle({ fontSize: clamp(Math.round(n) || 36, 12, 96) })} />
+        <label className="block">
+          <span className="mb-1 block text-text-muted">Text color</span>
+          <input aria-label="Caption color" type="color" value={(style.color ?? '#ffffff').startsWith('#') ? (style.color ?? '#ffffff') : '#ffffff'} onChange={(e) => patchStyle({ color: e.target.value })} className="h-8 w-full cursor-pointer rounded border border-border-default bg-elevated" />
+        </label>
+      </div>
+      <p className="text-[11px] text-text-muted">Drag the caption on the canvas to move it.</p>
     </div>
   );
 }
@@ -236,12 +444,11 @@ function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRe
   const inUseAssetIds = new Set<string>();
   for (const track of timeline.tracks) for (const clip of track.clips) inUseAssetIds.add(clip.mediaAssetId);
   if (timeline.backgroundMediaAssetId) inUseAssetIds.add(timeline.backgroundMediaAssetId);
-  const visibleMedia = media;
   const [mediaQuery, setMediaQuery] = useState('');
   const query = mediaQuery.trim().toLocaleLowerCase();
   const matchingMedia = query
-    ? visibleMedia.filter((asset) => `${asset.name} ${asset.type}`.toLocaleLowerCase().includes(query))
-    : visibleMedia;
+    ? media.filter((asset) => `${asset.name} ${asset.type}`.toLocaleLowerCase().includes(query))
+    : media;
   return (
     <div className="space-y-3">
       {!editClip && selectedEmptyTrackId && (
@@ -273,7 +480,7 @@ function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRe
           />
         </label>
         <div className="space-y-2 max-h-56 overflow-auto">
-          {visibleMedia.length === 0 ? <div className="text-text-muted">No media yet — upload here or add from the project page.</div> : matchingMedia.length === 0 ? (
+          {media.length === 0 ? <div className="text-text-muted">No media yet — upload here or add from the project page.</div> : matchingMedia.length === 0 ? (
             <div className="text-text-muted" role="status" aria-live="polite">
               <p>No project media matches “{mediaQuery}”.</p>
               <button type="button" onClick={() => setMediaQuery('')} className="mt-1 text-accent-text hover:underline">Clear search</button>

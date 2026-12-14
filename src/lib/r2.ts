@@ -356,8 +356,12 @@ export interface MultipartPart {
 // parts keep the per-part count modest (2 GiB / 8 MB = 256 parts, far under
 // R2's 10,000-part limit) while letting clients show progress and retry
 // individual failures. Part URLs outlive the whole transfer.
-export const MULTIPART_THRESHOLD_BYTES = 32 * 1024 * 1024;
-export const MULTIPART_PART_SIZE_BYTES = 8 * 1024 * 1024;
+export const MULTIPART_THRESHOLD_BYTES = 16 * 1024 * 1024;
+// 16 MB parts (instead of 8 MB) halve the request count for a large recording,
+// so fewer round-trips are needed and each part streams long enough to fill the
+// link; 2 GiB / 16 MB = 128 parts, still far under R2's limit. Uploads also run
+// 4 parts in parallel (see uploadBlobParts), which keeps the pipe saturated.
+export const MULTIPART_PART_SIZE_BYTES = 16 * 1024 * 1024;
 export const MULTIPART_PART_URL_EXPIRY_SECONDS = 6 * 60 * 60;
 
 /**

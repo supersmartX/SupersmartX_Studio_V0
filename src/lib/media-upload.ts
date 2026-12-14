@@ -42,7 +42,9 @@ export interface UploadMediaOptions {
   signal?: AbortSignal;
 }
 
-const MULTIPART_CONCURRENCY = 3;
+/** Parts in flight at once. A few parallel PUTs saturate a typical uplink far
+ *  better than one huge body (which also provides no progress at all). */
+const MULTIPART_CONCURRENCY = 4;
 const PART_ATTEMPTS = 3;
 
 /**
@@ -104,8 +106,8 @@ export interface UploadPartsOptions {
 }
 
 /**
- * Uploads a Blob as presigned multipart parts in parallel (all parts at once,
- * matching the media-asset path this was extracted from) with per-part
+ * Uploads a Blob as presigned multipart parts, keeping MULTIPART_CONCURRENCY
+ * parts in flight (a later part starts as soon as a slot frees) with per-part
  * retries. Shared by every multipart consumer (media assets and
  * export staging): part URLs come from the caller's presign response, and
  * aborting the server-side upload on failure is the CALLER's job, because the
@@ -128,6 +130,9 @@ export async function uploadBlobParts(
     const chunk = blob.slice(start, Math.min(start + partSize, blob.size));
     for (let attempt = 1; attempt <= PART_ATTEMPTS; attempt++) {
       if (signal?.aborted) throw new MediaUploadError('Upload canceled');
+      // A retry starts from zero: never leave the stale high-water mark of the
+      // failed attempt behind, it would over-report progress.
+      partLoaded[index] = 0;
       try {
         await xhrPut(partUrls[index], chunk, contentType, signal, (loaded) => {
           partLoaded[index] = loaded;
@@ -146,7 +151,19 @@ export async function uploadBlobParts(
     }
   };
 
-  await Promise.all(Array.from({ length: partCount }, (_, i) => uploadPart(i)));
+  // Sequential over a fixed-size window of workers: at most
+  // MULTIPART_CONCURRENCY parts are in flight while later parts start as soon
+  // as a slot frees. (Every part at once used to flood the connection and let
+  // one slow part hold up the whole progress bar.)
+  let nextIndex = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = nextIndex++;
+      if (index >= partCount) return;
+      await uploadPart(index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(MULTIPART_CONCURRENCY, partCount) }, worker));
 }
 
 export async function uploadMediaToStorage(

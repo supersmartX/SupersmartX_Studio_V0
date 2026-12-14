@@ -2,6 +2,7 @@ import { getPrisma } from '@/lib/db/prisma';
 import { ensureMigrated } from '@/lib/db/index';
 import { COMPOSITION_ASPECTS, type PremiumVisualConfig, type PremiumVisualPresetId } from '@/config/composition-presets';
 import { normalizeSourceCrop } from '@/lib/editor/framing';
+import { normalizeLogoUrl } from '@/lib/utils/url';
 
 /**
  * Cross-environment UUID: this module runs on the server AND inside the
@@ -119,6 +120,18 @@ export interface TextOverlay {
   opacity: number;
 }
 
+/** Brand identity stamped into template chrome. Structurally mirrors the
+ *  editor's BrandConfig (config/templates) without a runtime import cycle. */
+export interface TimelineBrandConfig {
+  primaryColor: string;
+  secondaryColor: string;
+  textColor: string;
+  displayName: string;
+  handle: string;
+  verified: boolean;
+  logoUrl: string | null;
+}
+
 export interface CompositionTimeline {
   version: 1;
   aspectRatio: '16:9' | '9:16' | '1:1' | '4:5';
@@ -127,12 +140,23 @@ export interface CompositionTimeline {
   backgroundFit?: 'cover' | 'contain';
   /** Optional framing layout hint. Missing => 'solo' (legacy timelines). */
   framingLayout?: FramingLayout;
+  /** Centered-layout padding (0..0.3). Missing => editor default 0.08. */
+  framingPadding?: number;
   masterVolume?: number;
   tracks: CompositionTrack[];
   captions?: CompositionCaption[];
   textOverlays?: TextOverlay[];
   /** Optional premium styling; omitted on legacy timelines for compatibility. */
   premiumVisual?: PremiumVisualConfig;
+  /**
+   * Selected template (config/templates TemplateId) + its hook text + brand.
+   * Persisted so the template chrome survives reloads and — via
+   * drawTemplateChrome in the shared canvas path — renders identically in
+   * preview and export. Missing => no template chrome (legacy timelines).
+   */
+  templateId?: string;
+  templateHookText?: string;
+  brand?: TimelineBrandConfig;
 }
 
 /**
@@ -354,6 +378,22 @@ function normalizePremiumVisual(raw: unknown): PremiumVisualConfig | undefined {
   };
 }
 
+function normalizeBrand(raw: unknown): TimelineBrandConfig | undefined {
+  if (!isObj(raw)) return undefined;
+  const color = (v: unknown, fallback: string) =>
+    typeof v === 'string' && v.trim() ? v.trim().slice(0, 32) : fallback;
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  return {
+    primaryColor: color(raw.primaryColor, '#C08552'),
+    secondaryColor: color(raw.secondaryColor, '#111113'),
+    textColor: color(raw.textColor, '#FAFAFA'),
+    displayName: text(raw.displayName, 80),
+    handle: text(raw.handle, 80),
+    verified: raw.verified === true,
+    logoUrl: normalizeLogoUrl(raw.logoUrl),
+  };
+}
+
 export function normalizeTimeline(input: unknown): CompositionTimeline {
   if (!isObj(input)) return createDefaultTimeline();
   const aspectRatio = VALID_ASPECTS.has(String(input.aspectRatio)) ? (input.aspectRatio as CompositionTimeline['aspectRatio']) : '16:9';
@@ -379,7 +419,24 @@ export function normalizeTimeline(input: unknown): CompositionTimeline {
   const overlaysRaw = Array.isArray(input.textOverlays) ? input.textOverlays : [];
   const textOverlays = overlaysRaw.map(normalizeTextOverlay).filter((o): o is TextOverlay => !!o).slice(0, 100).sort((a, b) => a.startMs - b.startMs);
   const premiumVisual = normalizePremiumVisual(input.premiumVisual);
-  return { version: 1, aspectRatio, background, backgroundMediaAssetId, backgroundFit, framingLayout, masterVolume, tracks, captions, textOverlays, ...(premiumVisual ? { premiumVisual } : {}) };
+  const framingPadding = Number.isFinite(Number(input.framingPadding))
+    ? clamp(Number(input.framingPadding), 0, 0.3)
+    : undefined;
+  const templateId = typeof input.templateId === 'string' && input.templateId.trim()
+    ? input.templateId.trim().slice(0, 64)
+    : undefined;
+  const templateHookText = typeof input.templateHookText === 'string' && input.templateHookText.trim()
+    ? input.templateHookText.trim().slice(0, 500)
+    : undefined;
+  const brand = normalizeBrand(input.brand);
+  return {
+    version: 1, aspectRatio, background, backgroundMediaAssetId, backgroundFit, framingLayout, masterVolume, tracks, captions, textOverlays,
+    ...(premiumVisual ? { premiumVisual } : {}),
+    ...(framingPadding !== undefined ? { framingPadding } : {}),
+    ...(templateId ? { templateId } : {}),
+    ...(templateHookText ? { templateHookText } : {}),
+    ...(brand ? { brand } : {}),
+  };
 }
 
 function mapRow(row: any): ProjectCompositionRecord {

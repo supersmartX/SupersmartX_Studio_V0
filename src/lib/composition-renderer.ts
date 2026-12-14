@@ -8,6 +8,7 @@ import { resolveClipCrop, FULL_SOURCE_CROP, type SourceCrop } from '@/lib/editor
 import { recordExportTelemetry } from '@/lib/export/export-telemetry';
 import { getExportHardwareAcceleration } from '@/lib/export/browser-support';
 import { drawPremiumBackground } from '@/lib/composition';
+import { drawTemplateChrome } from '@/lib/editor/template-chrome';
 import type { PremiumVisualConfig } from '@/config/composition-presets';
 
 export interface RenderCompositionOptions {
@@ -760,6 +761,11 @@ async function renderFrame(
       drawCaption(ctx, caption, w, h);
     }
   }
+
+  // Template chrome LAST: this is the same canvas furniture the live preview
+  // draws (drawTemplateChrome in PreviewCompositor), so the exported MP4
+  // carries exactly the template/brand/hook the editor showed.
+  drawTemplateChrome(ctx, timeline, w, h);
 
   ctx.restore();
 }
