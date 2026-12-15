@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { AppRail } from './AppRail';
 import { AppTopBar } from './AppTopBar';
 import { CommandBar } from './CommandBar';
-import { CreateModal } from '../dialogs/CreateModal';
+import { CreateModal } from '@/features/projects/components/dialogs/CreateModal';
 import { MobileTabBar } from './MobileTabBar';
 
 type AppShellProps = {

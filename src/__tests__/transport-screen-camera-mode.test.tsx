@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { TransportBar } from '@/components/layout/TransportBar';
-import { WebcamToolbar } from '@/components/studio/recording/WebcamToolbar';
-import { DEFAULT_WEBCAM_OVERLAY } from '@/lib/recording/webcam-overlay';
+import { WebcamToolbar } from '@/features/record/components/recording/WebcamToolbar';
+import { DEFAULT_WEBCAM_OVERLAY } from '@/features/record/lib/webcam-overlay';
 
 /**
  * The recording toolbar is ONE horizontal row: mic + camera chips on the

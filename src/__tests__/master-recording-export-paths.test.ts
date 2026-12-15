@@ -64,7 +64,7 @@ vi.mock('@/lib/export/export-upload', async (importOriginal) => ({
 }));
 vi.mock('@/lib/export/export-thumbnail', () => ({ generateExportThumbnail: vi.fn() }));
 
-import { useMasterRecording } from '@/hooks/useMasterRecording';
+import { useMasterRecording } from '@/features/record/hooks/useMasterRecording';
 import { useExportPipeline } from '@/hooks/useExportPipeline';
 import { encodeExport } from '@/lib/export/export-engine';
 import { assertExportSupported, UnsupportedBrowserError } from '@/lib/export/browser-support';

@@ -1,7 +1,7 @@
 import { getPrisma } from '@/lib/db/prisma';
 import { ensureMigrated } from '@/lib/db/index';
 import { COMPOSITION_ASPECTS, type PremiumVisualConfig, type PremiumVisualPresetId } from '@/config/composition-presets';
-import { normalizeSourceCrop } from '@/lib/editor/framing';
+import { normalizeSourceCrop } from '@/features/edit/lib/framing';
 import { normalizeLogoUrl } from '@/lib/utils/url';
 
 /**

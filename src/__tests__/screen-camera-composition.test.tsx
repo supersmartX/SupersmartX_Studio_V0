@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useScreenCameraComposition } from '@/hooks/useScreenCameraComposition';
-import { DEFAULT_WEBCAM_OVERLAY } from '@/lib/recording/webcam-overlay';
+import { useScreenCameraComposition } from '@/features/record/hooks/useScreenCameraComposition';
+import { DEFAULT_WEBCAM_OVERLAY } from '@/features/record/lib/webcam-overlay';
 
 /**
  * The composition layer's recording-interrupt guarantees, verified at the hook

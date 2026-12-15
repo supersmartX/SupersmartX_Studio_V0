@@ -1,5 +1,5 @@
-import type { CaptureCapabilities, CaptureDimensions } from './recording/capture-constraints';
-import type { SelectedRecordingCodec } from './recording/codec-capability';
+import type { CaptureCapabilities, CaptureDimensions } from '@/features/record/lib/capture-constraints';
+import type { SelectedRecordingCodec } from '@/features/record/lib/codec-capability';
 import { AAC_AUDIO_BITRATE } from '@/config/composition-presets';
 
 export type RecordingProfileId = '1080p30' | '1080p-low-fps' | '720p30' | '720p-low-fps' | '480p30' | 'device-default';

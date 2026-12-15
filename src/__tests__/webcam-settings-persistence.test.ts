@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useSettings } from '@/hooks/useSettings';
-import { DEFAULT_WEBCAM_OVERLAY, WEBCAM_SCALE_MAX } from '@/lib/recording/webcam-overlay';
+import { DEFAULT_WEBCAM_OVERLAY, WEBCAM_SCALE_MAX } from '@/features/record/lib/webcam-overlay';
 
 /**
  * Screen+webcam composition settings persist with the rest of the studio

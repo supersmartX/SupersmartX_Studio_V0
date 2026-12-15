@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mixRecordingAudioTracks } from '@/lib/recording/audio-mix';
+import { mixRecordingAudioTracks } from '@/features/record/lib/audio-mix';
 
 class TestMediaStream {
   constructor(private readonly tracks: MediaStreamTrack[] = []) {}

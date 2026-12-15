@@ -17,7 +17,7 @@ import { useShell } from './ShellContext';
  * Create sits in the middle as a raised action, not a destination: it opens
  * the shared Record / Edit dialog instead of navigating.
  */
-const TAB_IDS = ['projects', 'library'] as const;
+const TAB_IDS = ['studio', 'projects'] as const;
 
 const TAB_ITEMS = TAB_IDS
   .map((id) => SHELL_NAV_ITEMS.find((item) => item.id === id))

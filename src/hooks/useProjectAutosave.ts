@@ -7,7 +7,7 @@ import {
   SaveQueue,
   type PersistStatus,
   type SaveOutcome,
-} from '@/lib/editor/persistence';
+} from '@/features/edit/lib/persistence';
 
 interface ProjectAutosaveOptions {
   /** False until the editor has finished loading the project. */

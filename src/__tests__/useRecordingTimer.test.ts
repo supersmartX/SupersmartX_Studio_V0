@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useRecordingTimer } from '@/hooks/useRecordingTimer';
+import { useRecordingTimer } from '@/features/record/hooks/useRecordingTimer';
 import { FREE_DAILY_RECORDING_SECONDS } from '@/lib/entitlements';
 import type { RecordingState } from '@/types';
 

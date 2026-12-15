@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useRecorder } from '@/hooks/useRecorder';
+import { useRecorder } from '@/features/record/hooks/useRecorder';
 
 // End-to-end completion of the recorder state machine through the real hook:
 // countdown → capture → stop → completed with a playable result.

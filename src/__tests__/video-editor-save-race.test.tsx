@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { createDefaultTimeline } from '@/lib/project-compositions';
-import { VideoEditor } from '@/components/editor/VideoEditor';
+import { VideoEditor } from '@/features/edit/components/VideoEditor';
 import type { LocalProject } from '@/lib/local-projects-store';
 
 vi.mock('next/navigation', () => ({
@@ -26,7 +26,7 @@ vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null }) }));
 vi.mock('@/hooks/useSettings', () => ({
   useSettings: () => ({ defaultExportQuality: 'medium', soundEffectsEnabled: false }),
 }));
-vi.mock('@/components/editor/EditorWorkspaceHeader', () => ({
+vi.mock('@/features/edit/components/EditorWorkspaceHeader', () => ({
   EditorWorkspaceHeader: ({
     projectTitle,
     onTitleChange,
@@ -42,11 +42,11 @@ vi.mock('@/components/editor/EditorWorkspaceHeader', () => ({
     </div>
   ),
 }));
-vi.mock('@/components/editor/PreviewCompositor', () => ({ PreviewCompositor: () => null }));
-vi.mock('@/components/editor/InspectorTabs', () => ({ InspectorTabs: () => null }));
-vi.mock('@/components/editor/FramingLayoutBar', () => ({ FramingLayoutBar: () => null }));
-vi.mock('@/components/editor/TransportBar', () => ({ TransportBar: () => null }));
-vi.mock('@/components/editor/CanvasAddMenu', () => ({ CanvasAddMenu: () => null }));
+vi.mock('@/features/edit/components/PreviewCompositor', () => ({ PreviewCompositor: () => null }));
+vi.mock('@/features/edit/components/InspectorTabs', () => ({ InspectorTabs: () => null }));
+vi.mock('@/features/edit/components/FramingLayoutBar', () => ({ FramingLayoutBar: () => null }));
+vi.mock('@/features/edit/components/TransportBar', () => ({ TransportBar: () => null }));
+vi.mock('@/features/edit/components/CanvasAddMenu', () => ({ CanvasAddMenu: () => null }));
 
 describe('VideoEditor autosave', () => {
   let resolveFirstSave: (() => void) | undefined;

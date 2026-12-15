@@ -4,11 +4,11 @@ import { findMirroredVideoClip, hasMirroredAudioClip, getCompositionDurationMs }
 import type { AudioBufferSource, BufferTarget } from 'mediabunny';
 import type { CompositionTimeline, CompositionClip, CompositionCaption, TextOverlay } from './project-compositions';
 import { DEFAULT_EXPORT_FPS, AAC_AUDIO_BITRATE } from '@/config/composition-presets';
-import { resolveClipCrop, FULL_SOURCE_CROP, type SourceCrop } from '@/lib/editor/framing';
+import { resolveClipCrop, FULL_SOURCE_CROP, type SourceCrop } from '@/features/edit/lib/framing';
 import { recordExportTelemetry } from '@/lib/export/export-telemetry';
 import { getExportHardwareAcceleration } from '@/lib/export/browser-support';
 import { drawPremiumBackground } from '@/lib/composition';
-import { drawTemplateChrome } from '@/lib/editor/template-chrome';
+import { drawTemplateChrome } from '@/features/edit/lib/template-chrome';
 import type { PremiumVisualConfig } from '@/config/composition-presets';
 
 export interface RenderCompositionOptions {

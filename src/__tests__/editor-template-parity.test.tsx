@@ -18,15 +18,15 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
-import { PreviewCompositor } from '@/components/editor/PreviewCompositor';
+import { PreviewCompositor } from '@/features/edit/components/PreviewCompositor';
 import {
   applyFramingLayout,
   setTemplateChrome,
   sameTimelineBrand,
-} from '@/lib/editor/timeline-ops';
+} from '@/features/edit/lib/timeline-ops';
 import { createDefaultTimeline, normalizeTimeline, type CompositionClip, type CompositionTimeline } from '@/lib/project-compositions';
 import { DEFAULT_BRAND_CONFIG } from '@/config/templates';
-import { getTemplateChrome } from '@/lib/editor/template-chrome';
+import { getTemplateChrome } from '@/features/edit/lib/template-chrome';
 
 const BRAND = {
   primaryColor: '#C08552',

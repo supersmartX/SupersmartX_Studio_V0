@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useRecorder } from '@/hooks/useRecorder';
+import { useRecorder } from '@/features/record/hooks/useRecorder';
 
 /**
  * Phase 1 item 1 — pause-aware recorded duration.

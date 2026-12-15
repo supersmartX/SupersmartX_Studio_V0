@@ -17,7 +17,6 @@ import {
   ExportsIcon,
   HelpIcon,
   HomeIcon,
-  LibraryIcon,
   PlusIcon,
   ProjectsIcon,
   SettingsIcon,
@@ -158,7 +157,6 @@ export function NavIcon({ icon, className = 'w-[18px] h-[18px]' }: { icon: Shell
       />
     );
     case 'projects': return <ProjectsIcon className={className} />;
-    case 'library': return <LibraryIcon className={className} />;
     case 'exports': return <ExportsIcon className={className} />;
     case 'settings': return <SettingsIcon className={className} />;
   }

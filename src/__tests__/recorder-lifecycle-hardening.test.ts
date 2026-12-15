@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useRecorder } from '@/hooks/useRecorder';
-import { resetRecordingCodecCache } from '@/lib/recording/codec-capability';
-import type { RecordingRecoverySink } from '@/lib/recording/recovery';
-import type { RecordingBackupState } from '@/lib/recording/chunk-store';
+import { useRecorder } from '@/features/record/hooks/useRecorder';
+import { resetRecordingCodecCache } from '@/features/record/lib/codec-capability';
+import type { RecordingRecoverySink } from '@/features/record/lib/recovery';
+import type { RecordingBackupState } from '@/features/record/lib/chunk-store';
 
 /**
  * Phase 8 — lifecycle hardening.

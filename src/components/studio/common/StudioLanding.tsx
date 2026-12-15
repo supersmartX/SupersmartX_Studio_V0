@@ -6,15 +6,16 @@ import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
 import { useShell } from '@/components/shell/ShellContext';
-import { listLocalProjects } from '@/lib/local-projects-store';
+import { listLocalProjects, saveLocalProject } from '@/lib/local-projects-store';
 import { resumePendingBackups } from '@/lib/media-backup';
 import { getAllRecordings } from '@/lib/recording-store';
-import { importFileAsDeviceProject } from '@/lib/device-project-import';
+import { importFileAsDeviceProject, newDeviceProjectId } from '@/lib/device-project-import';
+import { createDefaultTimeline } from '@/lib/project-compositions';
 import { mediaTypeOfFile, probeMediaDuration } from '@/lib/media-import';
 import { uploadMediaToStorage } from '@/lib/media-upload';
 import { validateUploadFile } from '@/lib/upload-validation';
 import { formatTime, formatDate } from '@/lib/utils/format';
-import { CameraIcon, FilmIcon, LibraryIcon, ProjectsIcon, SparkleIcon } from '@/components/icons';
+import { CameraIcon, FilmIcon, PlayIcon, ProjectsIcon, SparkleIcon } from '@/components/icons';
 
 interface ProjectSummary {
   id: string;
@@ -29,10 +30,10 @@ interface RecordingSummary {
   createdAt: string;
 }
 
-interface AssetSummary {
+interface RecordingSummary {
   id: string;
   name: string;
-  type: string;
+  duration: number;
   createdAt: string;
 }
 
@@ -55,13 +56,12 @@ export function StudioLanding() {
   const [cloudProjects, setCloudProjects] = useState<ProjectSummary[]>([]);
   const [deviceProjects, setDeviceProjects] = useState<ProjectSummary[]>([]);
   const [recordings, setRecordings] = useState<RecordingSummary[]>([]);
-  const [assets, setAssets] = useState<AssetSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     setWorkspaceHeader({
       title: 'Studio',
-      subtitle: 'Record, import, and edit in one workspace',
+      subtitle: 'Record, edit, and stream in one workspace',
       breadcrumbs: [{ label: 'Studio' }],
     });
     return () => { setWorkspaceHeader(null); };
@@ -90,19 +90,12 @@ export function StudioLanding() {
             .then((body) => (Array.isArray(body.projects) ? body.projects.slice(0, 4) : []))
             .catch(() => [])
         : Promise.resolve([]);
-      const media = isAuthenticated
-        ? fetch('/api/media-assets', { cache: 'no-store' })
-            .then((res) => (res.ok ? res.json() : { assets: [] }))
-            .then((body) => (Array.isArray(body.assets) ? body.assets.slice(0, 4) : []))
-            .catch(() => [])
-        : Promise.resolve([]);
 
-      const [device, takes, projects, mediaAssets] = await Promise.all([localProjects, localRecordings, cloud, media]);
+      const [device, takes, projects] = await Promise.all([localProjects, localRecordings, cloud]);
       if (cancelled) return;
       setDeviceProjects(device);
       setRecordings(takes);
       setCloudProjects(projects);
-      setAssets(mediaAssets);
       setLoaded(true);
     };
     void load();
@@ -126,6 +119,46 @@ export function StudioLanding() {
   // presigns are rejected server-side (403), so those imports fall back to a
   // device project — the editor opens it in guest mode regardless of session.
   const router = useRouter();
+  const [openingEditor, setOpeningEditor] = useState(false);
+  // Edit card → editor directly (not via Projects): resume the most recent
+  // project when one exists, otherwise create a fresh blank one and open it.
+  const openEditor = useCallback(async () => {
+    if (openingEditor) return;
+    const latest = recentProjects[0];
+    if (latest) {
+      router.push(`/studio/editor/${encodeURIComponent(latest.id)}`);
+      return;
+    }
+    setOpeningEditor(true);
+    try {
+      if (isAuthenticated) {
+        const res = await fetch('/api/projects', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Untitled project', kind: 'edit' }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.project?.id) throw new Error(data?.error || 'Could not create a project.');
+        router.push(`/studio/editor/${encodeURIComponent(data.project.id)}`);
+        return;
+      }
+      const localId = newDeviceProjectId();
+      await saveLocalProject({
+        id: localId,
+        name: 'Untitled project',
+        timeline: createDefaultTimeline(),
+        media: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      router.push(`/studio/editor/${encodeURIComponent(localId)}`);
+    } catch {
+      // Best-effort: if creation fails, fall back to the Projects list.
+      router.push('/projects');
+    } finally {
+      setOpeningEditor(false);
+    }
+  }, [openingEditor, recentProjects, isAuthenticated, router]);
   const importInputRef = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(true);
   // Set true in the effect body, not only cleared in cleanup: React Strict
@@ -264,7 +297,7 @@ export function StudioLanding() {
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-text-primary sm:text-4xl">Studio</h1>
             <p className="max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-base">
-              Start a new recording, bring in footage, or pick up a project — record and edit live in the same workspace.
+              Start a new recording, open a project to edit, or watch for streaming — coming soon.
             </p>
           </header>
 
@@ -281,6 +314,7 @@ export function StudioLanding() {
           />
 
           <section aria-label="Start creating" className="grid gap-4 sm:grid-cols-3">
+            {/* Record — teleprompter recording workspace. */}
             <Link
               href="/studio/record"
               className="group flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface p-5 transition-all duration-150 hover:border-accent/40 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
@@ -288,37 +322,55 @@ export function StudioLanding() {
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-muted text-accent transition-colors group-hover:bg-accent group-hover:text-white">
                 <CameraIcon className="h-5 w-5" />
               </span>
-              <span className="text-[15px] font-semibold text-text-primary">Record New</span>
+              <span className="text-[15px] font-semibold text-text-primary">Record</span>
               <span className="text-[13px] leading-relaxed text-text-secondary">Camera or screen + webcam with teleprompter</span>
             </Link>
+
+            {/* Edit — straight into the editor (most recent project, or a
+                fresh blank one). Projects stays the place to browse all. */}
             <button
               type="button"
-              onClick={() => { importModeRef.current = 'local'; importInputRef.current?.click(); }}
-              disabled={importing}
-              aria-label="Import Video — choose a file from this device"
+              onClick={() => void openEditor()}
+              disabled={openingEditor}
+              aria-busy={openingEditor}
               className="group flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface p-5 text-left transition-all duration-150 hover:border-accent/40 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-wait disabled:opacity-70"
             >
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-muted text-accent transition-colors group-hover:bg-accent group-hover:text-white">
                 <FilmIcon className="h-5 w-5" />
               </span>
-              <span className="text-[15px] font-semibold text-text-primary">{importing ? 'Importing…' : 'Import Video'}</span>
-              <span className="text-[13px] leading-relaxed text-text-secondary">
-                {importing
-                  ? 'Setting up your project — the editor opens next.'
-                  : 'Pick a file from this device and start editing instantly — it stays on this device'}
+              <span className="text-[15px] font-semibold text-text-primary">{openingEditor ? 'Opening…' : 'Edit'}</span>
+              <span className="text-[13px] leading-relaxed text-text-secondary">Cut footage straight in the editor</span>
+            </button>
+
+            {/* Stream — intentionally disabled until the streaming workspace ships. */}
+            <button
+              type="button"
+              disabled
+              aria-label="Stream — coming soon"
+              className="group flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface p-5 text-left transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-muted text-text-muted transition-colors">
+                <PlayIcon className="h-5 w-5" />
+              </span>
+              <span className="text-[15px] font-semibold text-text-muted">Stream</span>
+              <span className="text-[13px] leading-relaxed text-text-muted">Coming soon</span>
+              <span className="mt-1 inline-flex items-center gap-1 rounded bg-accent/10 px-2 py-0.5 text-[10px] font-semibold text-accent">
+                Coming soon
               </span>
             </button>
-            <Link
-              href="/projects"
-              className="group flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface p-5 transition-all duration-150 hover:border-accent/40 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-            >
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-muted text-accent transition-colors group-hover:bg-accent group-hover:text-white">
-                <ProjectsIcon className="h-5 w-5" />
-              </span>
-              <span className="text-[15px] font-semibold text-text-primary">Open Project</span>
-              <span className="text-[13px] leading-relaxed text-text-secondary">Continue where you left off</span>
-            </Link>
           </section>
+
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={() => { importModeRef.current = 'local'; importInputRef.current?.click(); }}
+              disabled={importing}
+              className="text-[12px] text-text-muted underline-offset-2 transition-colors hover:text-text-primary hover:underline disabled:cursor-wait disabled:opacity-70"
+            >
+              {importing ? 'Importing…' : 'Import video → edit'} &nbsp;
+              <span className="text-text-muted">(opens in editor, stays on this device)</span>
+            </button>
+          </div>
 
           {isAuthenticated && (
             <div className="flex justify-center">
@@ -326,7 +378,7 @@ export function StudioLanding() {
                 type="button"
                 onClick={() => { importModeRef.current = 'cloud'; importInputRef.current?.click(); }}
                 disabled={importing}
-                className="text-xs text-text-muted underline-offset-2 transition-colors hover:text-text-primary hover:underline disabled:cursor-wait disabled:opacity-70"
+                className="text-[12px] text-text-muted underline-offset-2 transition-colors hover:text-text-primary hover:underline disabled:cursor-wait disabled:opacity-70"
               >
                 Upload to cloud instead — keeps the media with the project on every device
               </button>
@@ -391,32 +443,6 @@ export function StudioLanding() {
                         <span className="min-w-0 flex-1 truncate">{take.name || 'Untitled take'}</span>
                         <span className="shrink-0 text-[11px] tabular-nums text-text-muted">{formatTime(take.duration)}</span>
                       </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            {/* Recently imported — the Library owns uploads and media. */}
-            <div className="rounded-2xl border border-border-subtle bg-surface p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-text-primary">Recently Imported</h2>
-                <Link href="/library" className="text-xs text-text-muted hover:text-text-primary">Open library</Link>
-              </div>
-              {assets.length === 0 ? (
-                <p className="text-[13px] text-text-muted">{loaded ? 'Nothing imported yet — uploads land here.' : 'Loading…'}</p>
-              ) : (
-                <ul className="space-y-1">
-                  {assets.map((asset) => (
-                    <li key={asset.id}>
-                      <Link
-                        href="/library"
-                        className="flex items-center gap-2 rounded-lg px-2 py-2 text-[13px] text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
-                      >
-                        <LibraryIcon className="w-4 h-4 shrink-0 text-text-muted" />
-                        <span className="min-w-0 flex-1 truncate">{asset.name || 'Untitled media'}</span>
-                        <span className="shrink-0 text-[11px] capitalize text-text-muted">{asset.type}</span>
-                      </Link>
                     </li>
                   ))}
                 </ul>

@@ -7,7 +7,7 @@ import { Progress } from '@/components/ui/Progress';
 import { DownloadIcon, CloseIcon, ShareIcon, ArrowLeftIcon } from '@/components/icons';
 import { PostDownloadEngagement } from './PostDownloadEngagement';
 import { shouldShowPostDownloadEngagement, markPostDownloadEngagementShown } from '@/lib/engagement';
-import { VideoPlayer } from '@/components/studio/playback/VideoPlayer';
+import { VideoPlayer } from '@/features/record/components/playback/VideoPlayer';
 import { generateFilename } from '@/lib/services/download.service';
 import { useDialogFocus } from '@/hooks/useDialogFocus';
 import { setPendingDownload, stashPendingDownloadExportId } from '@/lib/auth-guard';

@@ -11,7 +11,7 @@ import {
   setClipWebcam,
   setShotGroupDuration,
   toggleClipHidden,
-} from '@/lib/editor/timeline-ops';
+} from '@/features/edit/lib/timeline-ops';
 
 function clip(id: string, startMs: number, overrides: Record<string, unknown> = {}) {
   return {

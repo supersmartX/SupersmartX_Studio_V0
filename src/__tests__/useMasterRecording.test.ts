@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useMasterRecording } from '@/hooks/useMasterRecording';
+import { useMasterRecording } from '@/features/record/hooks/useMasterRecording';
 
 const mockBlob = new Blob(['test'], { type: 'video/webm' });
 

@@ -6,9 +6,9 @@ import {
   mergePersistedRevision,
   nextSaveStatus,
   type SaveOutcome,
-} from '@/lib/editor/persistence';
+} from '@/features/edit/lib/persistence';
 import { createDefaultTimeline, type CompositionTimeline } from '@/lib/project-compositions';
-import { appendClipToTrack } from '@/lib/editor/timeline-ops';
+import { appendClipToTrack } from '@/features/edit/lib/timeline-ops';
 
 function emptyTimeline() {
   return createDefaultTimeline();

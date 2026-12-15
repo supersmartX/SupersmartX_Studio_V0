@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useScreenCapture } from '@/hooks/useScreenCapture';
+import { useScreenCapture } from '@/features/record/hooks/useScreenCapture';
 
 function fakeDisplayStream(): MediaStream {
   const videoTrack = {

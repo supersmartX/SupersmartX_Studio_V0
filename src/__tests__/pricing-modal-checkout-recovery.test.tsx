@@ -37,7 +37,7 @@ vi.mock('@/hooks/useModalAnimation', () => ({
   }),
 }));
 
-import { PricingModal } from '@/components/dialogs/PricingModal';
+import { PricingModal } from '@/features/billing/components/dialogs/PricingModal';
 
 const quote = {
   plan: 'creator_monthly',

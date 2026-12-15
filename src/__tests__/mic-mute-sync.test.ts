@@ -12,7 +12,7 @@ import { renderHook } from '@testing-library/react';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
-import { useMicMuteSync } from '@/hooks/useMicMuteSync';
+import { useMicMuteSync } from '@/features/record/hooks/useMicMuteSync';
 
 type Props = { isMicMuted: boolean; stream: MediaStream | null };
 

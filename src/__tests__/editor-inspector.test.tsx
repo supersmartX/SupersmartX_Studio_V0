@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { InspectorTabs, type InspectorTabsProps } from '@/components/editor/InspectorTabs';
+import { InspectorTabs, type InspectorTabsProps } from '@/features/edit/components/InspectorTabs';
 import { createDefaultTimeline } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 

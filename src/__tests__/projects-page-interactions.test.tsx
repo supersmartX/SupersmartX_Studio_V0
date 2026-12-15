@@ -27,7 +27,7 @@ vi.mock('@/components/shell/AppShell', () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
-vi.mock('@/components/projects/ProjectsWorkspaceHeader', () => ({
+vi.mock('@/features/projects/components/ProjectsWorkspaceHeader', () => ({
   ProjectsWorkspaceHeader: () => null,
 }));
 

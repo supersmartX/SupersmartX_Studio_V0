@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { EditorToolbar } from '@/components/editor/EditorToolbar';
-import { FramingLayoutBar } from '@/components/editor/FramingLayoutBar';
+import { EditorToolbar } from '@/features/edit/components/EditorToolbar';
+import { FramingLayoutBar } from '@/features/edit/components/FramingLayoutBar';
 
 function baseProps() {
   return {
@@ -87,7 +87,7 @@ describe('FramingLayoutBar actions', () => {
   });
 
   it('renders canvas ratio labels (Wide · 16:9, etc.)', async () => {
-    const { CanvasRatioBar } = await import('@/components/editor/FramingLayoutBar');
+    const { CanvasRatioBar } = await import('@/features/edit/components/FramingLayoutBar');
     render(
       <CanvasRatioBar
         aspectRatio="16:9"

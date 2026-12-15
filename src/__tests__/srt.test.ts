@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSrt, serializeSrt } from '../lib/editor/srt';
+import { parseSrt, serializeSrt } from '@/features/edit/lib/srt';
 
 describe('parseSrt', () => {
   it('parses a standard block with index line', () => {

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render } from '@testing-library/react';
-import { PreviewCompositor } from '@/components/editor/PreviewCompositor';
+import { PreviewCompositor } from '@/features/edit/components/PreviewCompositor';
 import { createDefaultTimeline, type CompositionTimeline } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
-import { DEFAULT_CLIP_TRANSFORM } from '@/lib/editor/timeline-ops';
+import { DEFAULT_CLIP_TRANSFORM } from '@/features/edit/lib/timeline-ops';
 
 describe('PreviewCompositor rendering', () => {
   it('does not schedule an animation loop while the preview is paused', () => {

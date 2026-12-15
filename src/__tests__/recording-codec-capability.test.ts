@@ -4,7 +4,7 @@ import {
   resetRecordingCodecCache,
   bitrateForDimensions,
   isMediaRecorderSupported,
-} from '@/lib/recording/codec-capability';
+} from '@/features/record/lib/codec-capability';
 
 /**
  * Deterministic codec fallback strategy (Phase 5/15). Every candidate must be

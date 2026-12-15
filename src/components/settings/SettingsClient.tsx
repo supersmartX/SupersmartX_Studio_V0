@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSession, signOut } from 'next-auth/react';
 import { Button } from '@/components/ui/Button';
-import { PricingModal } from '@/components/dialogs/PricingModal';
+import { PricingModal } from '@/features/billing/components/dialogs/PricingModal';
 import { Toast } from '@/components/common/Toast';
 import { useToast } from '@/hooks/useToast';
 import { useAccountBilling } from '@/hooks/useAccountBilling';

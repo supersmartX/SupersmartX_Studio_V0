@@ -9,7 +9,7 @@ import { AuthModal } from '@/components/auth/AuthModal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ArrowRightIcon, CameraIcon, ProjectsIcon } from '@/components/icons';
 import { getAllRecordings, type StoredRecording } from '@/lib/recording-store';
-import { VideoEditor } from '@/components/editor/VideoEditor';
+import { VideoEditor } from '@/features/edit/components/VideoEditor';
 import { validateUploadFile } from '@/lib/upload-validation';
 import { uploadMediaToStorage } from '@/lib/media-upload';
 
@@ -501,9 +501,9 @@ export default function ProjectDetailPage() {
                 </div>
                 {showAttachMedia && (
                   <div className="rounded-xl border border-border-subtle bg-surface/60 p-3 space-y-2">
-                    <div className="text-xs text-text-muted">Select an asset from your library to attach.</div>
+                    <div className="text-xs text-text-muted">Select an asset to attach.</div>
                     {libraryAssets.length === 0 ? (
-                      <div className="text-xs text-text-muted">No library assets found. <Link href="/library" className="text-accent-text hover:underline">Open Library</Link></div>
+                      <div className="text-xs text-text-muted">No library assets found.</div>
                     ) : (
                       <div className="max-h-56 overflow-auto space-y-1">
                         {libraryAssets.map(a => {
@@ -525,7 +525,7 @@ export default function ProjectDetailPage() {
                 {mediaLoading ? (
                   <p className="text-sm text-text-muted">Loading media assets…</p>
                 ) : mediaAssets.length === 0 ? (
-                  <p className="text-sm text-text-muted">No media assets attached yet. Upload a file or attach one from your library.</p>
+                  <p className="text-sm text-text-muted">No media assets attached yet. Upload a file to attach.</p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                     {mediaAssets.map(asset => (
@@ -578,7 +578,7 @@ export default function ProjectDetailPage() {
         isOpen={pendingAction !== null}
         title={pendingAction?.kind === 'detach' ? 'Detach media asset?' : 'Delete project?'}
         message={pendingAction?.kind === 'detach'
-          ? 'Detach this asset from the project? The asset will remain in your library.'
+          ? 'Detach this asset from the project? The asset will remain in your media.'
           : project
             ? `Delete “${project.name}”? This removes the project and its project references.`
             : ''}

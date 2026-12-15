@@ -5,12 +5,12 @@ import {
   assembleRecoveryBlob,
   sweepAbandonedSessions,
   type RecordingRecoveryDeps,
-} from '@/lib/recording/recovery';
+} from '@/features/record/lib/recovery';
 import type {
   RecordingChunkSessionMeta,
   AppendChunkInput,
   ChunkWriteResult,
-} from '@/lib/recording/chunk-store';
+} from '@/features/record/lib/chunk-store';
 
 /**
  * Local recovery policy + sink (Phase 9), driven against in-memory stand-ins

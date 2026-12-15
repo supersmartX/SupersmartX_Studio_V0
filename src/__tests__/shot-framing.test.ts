@@ -18,7 +18,7 @@ import {
   resolveClipCrop,
   setCropCenter,
   zoomSourceCrop,
-} from '@/lib/editor/framing';
+} from '@/features/edit/lib/framing';
 import {
   getShotGroups,
   panClipSource,
@@ -29,7 +29,7 @@ import {
   setClipSourceCenter,
   setClipSourceZoom,
   zoomClipSource,
-} from '@/lib/editor/timeline-ops';
+} from '@/features/edit/lib/timeline-ops';
 import { computeSourceDrawRect } from '@/lib/composition-renderer';
 import type { CompositionClip, CompositionTimeline, CompositionTrack } from '@/lib/project-compositions';
 

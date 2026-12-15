@@ -24,7 +24,7 @@ export interface WebcamOverlaySettings {
 
 export type ExportStep = 'platform' | 'encoding' | 'done';
 
-export type TabType = 'studio' | 'library';
+export type TabType = 'studio';
 
 export type TextAlignment = 'left' | 'center' | 'right';
 

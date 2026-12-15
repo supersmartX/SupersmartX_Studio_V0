@@ -23,7 +23,7 @@ vi.mock('@/lib/recording-store', () => ({
   deleteRecording: (id: string) => store.deleteRecording(id),
 }));
 
-import { useMasterRecording } from '@/hooks/useMasterRecording';
+import { useMasterRecording } from '@/features/record/hooks/useMasterRecording';
 
 const STORED_BLOB = new Blob(['the-original-take'], { type: 'video/webm' });
 const NEW_BLOB = new Blob(['a-fresh-take'], { type: 'video/webm' });

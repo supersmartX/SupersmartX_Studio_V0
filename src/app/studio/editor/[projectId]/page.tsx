@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { getProjectForUser } from '@/lib/projects';
 import { auth } from '@/auth';
 import { AppShell } from '@/components/shell/AppShell';
-import { VideoEditor } from '@/components/editor/VideoEditor';
+import { VideoEditor } from '@/features/edit/components/VideoEditor';
 import { SignInPrompt } from '@/components/auth/SignInPrompt';
 import { PREMIUM_VISUAL_PRESETS, type PremiumVisualPresetId } from '@/config/composition-presets';
 

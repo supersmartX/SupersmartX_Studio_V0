@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canAdoptRecovery, deriveRecorderLifecycle, reduceRecorderLifecycle } from '@/lib/recording/lifecycle';
+import { canAdoptRecovery, deriveRecorderLifecycle, reduceRecorderLifecycle } from '@/features/record/lib/lifecycle';
 
 describe('deriveRecorderLifecycle', () => {
   it('starts in setup until a capture stream exists', () => {

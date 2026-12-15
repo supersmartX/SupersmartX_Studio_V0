@@ -6,36 +6,35 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ASPECT_RATIO_PRESETS, NUDGE_AMOUNT_KEYBOARD, PLATFORM_PRESETS, DEFAULT_PLATFORM_ID } from '@/constants';
 
 import { useWelcomeModal } from '@/hooks/useWelcomeModal';
-import { useCamera } from '@/hooks/useCamera';
-import { useRecorder } from '@/hooks/useRecorder';
-import { useScreenCapture } from '@/hooks/useScreenCapture';
-import { useScriptStorage } from '@/hooks/useScriptStorage';
+import { useCamera } from '@/features/record/hooks/useCamera';
+import { useRecorder } from '@/features/record/hooks/useRecorder';
+import { useScreenCapture } from '@/features/record/hooks/useScreenCapture';
+import { useScriptStorage } from '@/features/record/hooks/useScriptStorage';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useFocusView } from '@/hooks/useFocusView';
 import { useToast } from '@/hooks/useToast';
 import { useShare } from '@/hooks/useShare';
-import { useMasterRecording } from '@/hooks/useMasterRecording';
+import { useMasterRecording } from '@/features/record/hooks/useMasterRecording';
 import { useExportPipeline } from '@/hooks/useExportPipeline';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { useMicMuteSync } from '@/hooks/useMicMuteSync';
-import { useVoiceFollow } from '@/hooks/useVoiceFollow';
-import { useScreenCameraComposition } from '@/hooks/useScreenCameraComposition';
-import { WorkspaceModeSwitcher } from '@/components/shell/WorkspaceModeSwitcher';
-import { mixRecordingAudioTracks, type RecordingAudioMix } from '@/lib/recording/audio-mix';
-import { FALLBACK_CAMERA_ASPECT, FALLBACK_CANVAS_WIDTH, FALLBACK_CANVAS_HEIGHT } from '@/lib/recording/webcam-overlay';
+import { useMicMuteSync } from '@/features/record/hooks/useMicMuteSync';
+import { useVoiceFollow } from '@/features/record/hooks/useVoiceFollow';
+import { useScreenCameraComposition } from '@/features/record/hooks/useScreenCameraComposition';
+import { mixRecordingAudioTracks, type RecordingAudioMix } from '@/features/record/lib/audio-mix';
+import { FALLBACK_CAMERA_ASPECT, FALLBACK_CANVAS_WIDTH, FALLBACK_CANVAS_HEIGHT } from '@/features/record/lib/webcam-overlay';
 
-import { useStudioConfig } from '@/hooks/useStudioConfig';
-import { useStudioCamera } from '@/hooks/useStudioCamera';
-import { useRecordingTimer } from '@/hooks/useRecordingTimer';
-import { useStudioUI } from '@/hooks/useStudioUI';
+import { useStudioConfig } from '@/features/record/hooks/useStudioConfig';
+import { useStudioCamera } from '@/features/record/hooks/useStudioCamera';
+import { useRecordingTimer } from '@/features/record/hooks/useRecordingTimer';
+import { useStudioUI } from '@/features/record/hooks/useStudioUI';
 import { useHydrated } from '@/hooks/useHydrated';
 import { isCreatorPlan, isPlatformLockedForUser, canVoiceFollow } from '@/lib/entitlements';
 import { getPreviewCropGeometry } from '@/lib/composition';
 import { consumePendingDownloadExportId, hasPendingDownload } from '@/lib/auth-guard';
 import { isReviewState, resolveStudioPhase } from '@/lib/review-state';
-import { runRecordingPreflight, type PreflightResult } from '@/lib/recording/preflight';
-import { readTrackCaptureInfo, buildPreferredAudioConstraints } from '@/lib/recording/capture-constraints';
-import { deriveAspectRatioLabel } from '@/lib/recording/aspect-ratio';
+import { runRecordingPreflight, type PreflightResult } from '@/features/record/lib/preflight';
+import { readTrackCaptureInfo, buildPreferredAudioConstraints } from '@/features/record/lib/capture-constraints';
+import { deriveAspectRatioLabel } from '@/features/record/lib/aspect-ratio';
 import { getRecording, saveRecording, type StoredRecording } from '@/lib/recording-store';
 import { getLocalProject, saveLocalProject } from '@/lib/local-projects-store';
 import { createDefaultTimeline } from '@/lib/project-compositions';
@@ -45,39 +44,36 @@ import {
   assembleRecoveryBlob,
   sweepAbandonedSessions,
   type RecordingRecoverySink,
-} from '@/lib/recording/recovery';
-import { deleteChunkSession, type RecordingBackupState, type RecordingChunkSessionMeta } from '@/lib/recording/chunk-store';
-import { deriveRecorderLifecycle } from '@/lib/recording/lifecycle';
-import { RecordingRecoveryDialog } from '@/components/studio/recording/RecordingRecoveryDialog';
+} from '@/features/record/lib/recovery';
+import { deleteChunkSession, type RecordingBackupState, type RecordingChunkSessionMeta } from '@/features/record/lib/chunk-store';
+import { deriveRecorderLifecycle } from '@/features/record/lib/lifecycle';
+import { RecordingRecoveryDialog } from '@/features/record/components/recording/RecordingRecoveryDialog';
 
 import { Header } from '@/components/layout/Header';
 import { AppShellFrame } from '@/components/shell/AppShell';
 import { useShell } from '@/components/shell/ShellContext';
 import { InspectorPanel } from '@/components/layout/InspectorPanel';
 import { Canvas } from '@/components/layout/Canvas';
-import { RecordingFormatPicker, FreeRotateNudge } from '@/components/studio/recording/RecordingFormatPicker';
+import { RecordingFormatPicker, FreeRotateNudge } from '@/features/record/components/recording/RecordingFormatPicker';
 import { TransportBar } from '@/components/layout/TransportBar';
 import { Footer } from '@/components/layout/Footer';
-import { CameraPreview } from '@/components/studio/recording/CameraPreview';
-import { CameraOffOverlay } from '@/components/studio/recording/CameraOffOverlay';
-import { TeleprompterOverlay } from '@/components/studio/teleprompter/TeleprompterOverlay';
-import { RecordingBadge } from '@/components/studio/recording/RecordingBadge';
-import { Timer } from '@/components/studio/recording/Timer';
-import { CountdownOverlay } from '@/components/studio/recording/CountdownOverlay';
-import { InitOverlay } from '@/components/studio/recording/InitOverlay';
-import { FocalGuideway } from '@/components/studio/recording/FocalGuideway';
+import { CameraPreview } from '@/features/record/components/recording/CameraPreview';
+import { CameraOffOverlay } from '@/features/record/components/recording/CameraOffOverlay';
+import { TeleprompterOverlay } from '@/features/record/components/teleprompter/TeleprompterOverlay';
+import { RecordingBadge } from '@/features/record/components/recording/RecordingBadge';
+import { Timer } from '@/features/record/components/recording/Timer';
+import { CountdownOverlay } from '@/features/record/components/recording/CountdownOverlay';
+import { InitOverlay } from '@/features/record/components/recording/InitOverlay';
+import { FocalGuideway } from '@/features/record/components/recording/FocalGuideway';
 import { WelcomeModal } from '@/components/dialogs/WelcomeModal';
 import { ExportModal } from '@/components/dialogs/ExportModal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Button } from '@/components/ui/Button';
-import { PricingModal } from '@/components/dialogs/PricingModal';
-import { UpgradePromptModal } from '@/components/dialogs/UpgradePromptModal';
+import { PricingModal } from '@/features/billing/components/dialogs/PricingModal';
+import { UpgradePromptModal } from '@/features/billing/components/dialogs/UpgradePromptModal';
 import { AuthModal } from '@/components/auth/AuthModal';
-import { PlatformPreviewSwitcher } from '@/components/studio/library/PlatformPreviewSwitcher';
-import { RecordingsPanel } from '@/components/studio/library/LibraryPanel';
-import { RecordingStatusLine } from '@/components/studio/recording/RecordingStatusLine';
-import { ReviewStatusLine } from '@/components/studio/playback/ReviewStatusLine';
-import { ProjectPickerModal } from '@/components/studio/library/ProjectPickerModal';
+import { RecordingStatusLine } from '@/features/record/components/recording/RecordingStatusLine';
+import { ReviewStatusLine } from '@/features/record/components/playback/ReviewStatusLine';
 import {
   projectSaveStatusLabel,
   projectSaveStatusSupportsRetry,
@@ -85,8 +81,8 @@ import {
   type ProjectSaveStatus,
 } from '@/lib/studio/project-save';
 import { uploadRecordingToProject } from '@/lib/studio/project-upload';
-import { ScreenWebcamPreview } from '@/components/studio/recording/ScreenWebcamPreview';
-import { WebcamToolbar, ScreenShareActions } from '@/components/studio/recording/WebcamToolbar';
+import { ScreenWebcamPreview } from '@/features/record/components/recording/ScreenWebcamPreview';
+import { WebcamToolbar, ScreenShareActions } from '@/features/record/components/recording/WebcamToolbar';
 import { Toast } from '@/components/common/Toast';
 import { ScreenShareIcon, TrashIcon } from '@/components/icons';
 import { formatTime } from '@/lib/utils/format';
@@ -97,32 +93,11 @@ import type { TabType, PlatformId, PlatformPreset, MasterRecording, CaptureSourc
 function StudioTopBarSetter({
   right,
   linkedProject,
-  onEditNoProject,
 }: {
   right: ReactNode;
   linkedProject: { id: string; name: string } | null;
-  onEditNoProject: () => void;
 }) {
   const { setTopBarRight, setWorkspaceTitle, setWorkspaceHeader, setAuthCallbackUrl } = useShell();
-  // Same project, two modes: the centred switcher jumps to the editor for
-  // THIS project. With no project linked yet, Edit stays enabled and the
-  // page creates one on demand before opening the editor.
-  const modeSwitcher = useMemo(
-    () => (
-      <WorkspaceModeSwitcher
-        mode="record"
-        recordHref={linkedProject ? `/studio/record?project=${encodeURIComponent(linkedProject.id)}` : '/studio/record'}
-        editHref={linkedProject ? `/studio/editor/${encodeURIComponent(linkedProject.id)}` : '/studio/record'}
-        editDisabled={false}
-        // Always route Edit through the page: even with a linked project, a
-        // take recorded this session must be attached to that project BEFORE
-        // the editor opens (otherwise Frame 1 is empty). The page decides
-        // whether to save-and-attach, navigate, or create a project.
-        onEditFallback={onEditNoProject}
-      />
-    ),
-    [linkedProject, onEditNoProject],
-  );
   useLayoutEffect(() => {
     setWorkspaceTitle('Record');
     setTopBarRight(right);
@@ -135,10 +110,9 @@ function StudioTopBarSetter({
       ],
       showBackButton: !!linkedProject,
       onBack: () => window.history.back(),
-      center: modeSwitcher,
     });
     setAuthCallbackUrl('/studio/record');
-  }, [right, linkedProject, modeSwitcher, setTopBarRight, setWorkspaceTitle, setWorkspaceHeader, setAuthCallbackUrl]);
+  }, [right, linkedProject, setTopBarRight, setWorkspaceTitle, setWorkspaceHeader, setAuthCallbackUrl]);
   useEffect(() => {
     return () => {
       setTopBarRight(null);
@@ -167,7 +141,6 @@ function StudioWorkspace() {
   // the user needs to act on it). Cleared when a different take attaches.
   const [projectSaveStatus, setProjectSaveStatus] = useState<ProjectSaveStatus | null>(null);
   const [retryingUpload, setRetryingUpload] = useState(false);
-  const [isProjectPickerOpen, setIsProjectPickerOpen] = useState(false);
   const router = useRouter();
   const userPlan = (session?.user?.plan as 'free' | 'creator_monthly' | 'creator_yearly' | 'pro_monthly' | 'pro_yearly') || 'free';
   const isCreatorUser = isCreatorPlan(userPlan);
@@ -817,8 +790,8 @@ function StudioWorkspace() {
     // Credentials logins keep the live closure, which downloads immediately —
     // don't also yank the user to the library.
     if (hasPendingDownload()) return;
-    showToast('Signed in — your recording was kept. Download it from your library.');
-    setActivePanel('library');
+    showToast('Signed in — your recording was kept. Open it in Projects.');
+    setActivePanel('studio');
   }, [sessionStatus, session?.user, showToast]);
   // Recording duration is not gated by plan. Export format, resolution,
   // storage, and watermark entitlements remain enforced separately.
@@ -1275,12 +1248,11 @@ function StudioWorkspace() {
     setIsInspectorOpen(true);
   }, [isMobileSetup, hydrated, recorderLifecycle]);
 
-  // Library hand-off (Workflow B from the global Library page): /library has
-  // no export pipeline of its own — one canonical export flow lives in the
-  // Studio. "Export" on a library recording routes here with ?recording=<id>,
-  // the stored take is adopted verbatim (no fork, no re-save) and Review opens
-  // with the inspector raised for export settings. The param is stripped after
-  // handling so a reload does not re-open the take over the user's actions.
+  // Project hand-off (Workflow B from Projects): ?recording=<id> routes here
+  // from Projects with a recording to attach. The stored take is adopted
+  // verbatim (no fork, no re-save) and Review opens with the inspector raised
+  // for export settings. The param is stripped after handling so a reload does
+  // not re-open the take over the user's actions.
   const recordingParam = searchParams.get('recording');
   const recordingParamHandledRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1771,7 +1743,7 @@ function StudioWorkspace() {
     setPendingConfirm('delete-take');
   }, [masterRecordingData, isLibraryOriginal]);
 
-  // "Open My Library" is a navigation, not a discard. It must leave the master
+  // "Open My Projects" is a navigation, not a discard. It must leave the master
   // recording untouched: this button sits on the post-export success screen, so
   // deleting here threw away the very take the user just exported and made
   // "change platform and export again" (Reels -> back to Review -> TikTok)
@@ -1781,7 +1753,7 @@ function StudioWorkspace() {
   // Workflow A branch of handlePracticeAgain above, behind its confirmation.
   const handleOpenLibrary = useCallback(() => {
     ui.setIsDrawerVisible(false);
-    setActivePanel('library');
+    setActivePanel('studio');
   }, [ui]);
 
   const handleNudgeUp = useCallback(() => {
@@ -2315,7 +2287,7 @@ function StudioWorkspace() {
           focusable and clickable behind the backdrop. The sheet itself renders
           outside this shell, so it is unaffected. */}
       <AppShellFrame inert={ui.isDrawerVisible || !!pendingConfirm}>
-        <StudioTopBarSetter right={studioTopBarRight} linkedProject={linkedProject} onEditNoProject={handleEditSwitch} />
+        <StudioTopBarSetter right={studioTopBarRight} linkedProject={linkedProject} />
         {linkedProject && (
           <div className="shrink-0 border-b border-border bg-surface-1/95 px-4 py-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 text-xs text-text-secondary">
@@ -2652,22 +2624,22 @@ function StudioWorkspace() {
                           persistent status row replaces the old transient
                           toast and carries Retry upload / Open in Editor. */}
                       <div className="flex flex-col gap-2 lg:gap-1.5" data-testid="review-project-section">
-                        {!linkedProject && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (session?.user) {
-                                setIsProjectPickerOpen(true);
-                              } else {
-                                // Guests need an account to own the project;
-                                // the standard auth flow returns them here.
-                                setAuthIntent('register');
-                                ui.handleAuthRequired();
-                              }
-                            }}
-                            className="min-h-[40px] px-3 rounded-lg bg-hover ring-1 ring-ring-faint text-[12px] font-medium text-text-primary hover:bg-hover-strongest transition-colors"
-                          >
-                            {session?.user ? 'Save to project…' : 'Sign in to save to a project'}
+                          {!linkedProject && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (session?.user) {
+                                  router.push('/projects');
+                                } else {
+                                  // Guests need an account to own the project;
+                                  // the standard auth flow returns them here.
+                                  setAuthIntent('register');
+                                  ui.handleAuthRequired();
+                                }
+                              }}
+                              className="min-h-[40px] px-3 rounded-lg bg-hover ring-1 ring-ring-faint text-[12px] font-medium text-text-primary hover:bg-hover-strongest transition-colors"
+                            >
+                              {session?.user ? 'Save to project…' : 'Sign in to save to a project'}
                           </button>
                         )}
                         {/* Cloud save only: a device draft (Create dialog
@@ -2717,49 +2689,12 @@ function StudioWorkspace() {
                         )}
                       </div>
 
-                      <PlatformPreviewSwitcher
-                        sidebar
-                        compact
-                        selectedPlatformId={previewPlatformId}
-                        onSelect={setPreviewPlatformId}
-                        isLocked={(id) => !isCreatorUser && isPlatformLockedForUser(id, session?.user?.plan || 'free')}
-                        onLockedClick={(id) => {
-                          handlePlatformUpgradeRequired(id);
-                        }}
-                      />
                     </div>
                   </div>
                 </div>
               )}
               </div>
             </div>
-
-            {activePanel === 'library' && (
-              <div className="flex-1 min-h-0 overflow-auto">
-                <RecordingsPanel
-                  // Keyed on the persisted master take, NOT recorder.recordingResult:
-                  // the take is written to IndexedDB from a video-element
-                  // loadedmetadata callback, which runs AFTER recordingResult
-                  // changes. Keying on the earlier value raced the write.
-                  recordingsKey={masterRecordingData}
-                  // Workflow B: attach the EXISTING master. This used to call
-                  // createMasterRecording, which minted a fresh
-                  // `master-<ts>-<rand>` id and re-saved the row — so opening a
-                  // library item forked it into a second, identical recording
-                  // and orphaned the original id, on every single open. The
-                  // stored row IS the master; its identity is adopted verbatim.
-                  onExportRecording={(recording) => {
-                    // The library selection replaces master state; a pending
-                    // probe from a just-finished take must not fire afterwards
-                    // and overwrite the selection with its stale blob.
-                    probeCancelRef.current?.();
-                    openStoredRecording(recording);
-                    ui.setIsDrawerVisible(true);
-                  }}
-                  onBack={() => setActivePanel('studio')}
-                />
-              </div>
-            )}
 
             {/* Review renders its own player chrome; mounting the dock here
                 leaves an empty bar shell (surface, border, shadow) below the
@@ -2920,18 +2855,9 @@ function StudioWorkspace() {
       />
 
       {/* IA §3.2: in-studio project association for takes recorded without a
-          ?project= deep link. Choosing (or creating) a project sets the SAME
-          linkedProject state the deep-link path uses, so the banner, save and
-          Open in Editor all activate. The deep-link behavior is untouched. */}
-      <ProjectPickerModal
-        isOpen={isProjectPickerOpen}
-        onClose={() => setIsProjectPickerOpen(false)}
-        onChoose={(project) => {
-          setIsProjectPickerOpen(false);
-          setLinkedProject(project);
-          setProjectSaveStatus(null);
-        }}
-      />
+          ?project= deep link. Users can pick or create a project at /projects
+          and the linkedProject state activates the banner, save and
+          Open in Editor paths. The deep-link behavior is untouched. */}
 
       <RecordingRecoveryDialog
         isOpen={recoverySession !== null}

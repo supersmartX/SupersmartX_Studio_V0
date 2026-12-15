@@ -36,7 +36,7 @@ vi.mock('@/lib/recording-store', () => ({
   deleteRecording: store.deleteRecording,
 }));
 
-import { useMasterRecording } from '@/hooks/useMasterRecording';
+import { useMasterRecording } from '@/features/record/hooks/useMasterRecording';
 
 describe('master recording delete ordering', () => {
   beforeEach(() => {

@@ -35,7 +35,7 @@ import {
   undoState,
   upsertCaption,
   upsertTextOverlay,
-} from '@/lib/editor/timeline-ops';
+} from '@/features/edit/lib/timeline-ops';
 
 
 function makeClip(overrides: Record<string, unknown> = {}) {

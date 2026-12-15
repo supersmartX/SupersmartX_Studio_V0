@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useCamera } from '@/hooks/useCamera';
+import { useCamera } from '@/features/record/hooks/useCamera';
 
 type FakeTrack = {
   kind: 'video' | 'audio';

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import { WebcamToolbar, ScreenShareActions } from '@/components/studio/recording/WebcamToolbar';
-import { DEFAULT_WEBCAM_OVERLAY } from '@/lib/recording/webcam-overlay';
+import { WebcamToolbar, ScreenShareActions } from '@/features/record/components/recording/WebcamToolbar';
+import { DEFAULT_WEBCAM_OVERLAY } from '@/features/record/lib/webcam-overlay';
 import type { WebcamOverlaySettings } from '@/types';
 
 /**

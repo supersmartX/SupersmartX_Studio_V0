@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { BrandTab } from '@/components/editor/BrandTab';
+import { BrandTab } from '@/features/edit/components/BrandTab';
 import * as brandAssets from '@/lib/brand-assets';
 
 /**

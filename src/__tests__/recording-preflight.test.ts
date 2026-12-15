@@ -2,8 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   runRecordingPreflight,
   type PreflightIssue,
-} from '@/lib/recording/preflight';
-import { resetRecordingCodecCache } from '@/lib/recording/codec-capability';
+} from '@/features/record/lib/preflight';
+import { resetRecordingCodecCache } from '@/features/record/lib/codec-capability';
 
 /**
  * Recording preflight (Phase 12): a REAL readiness check. The fatal mass is

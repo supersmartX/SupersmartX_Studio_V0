@@ -1,4 +1,4 @@
-import type { RecordingBackupState } from '@/lib/recording/chunk-store';
+import type { RecordingBackupState } from '@/features/record/lib/chunk-store';
 
 /**
  * IA §3.2 "project association tail" — shared, pure helpers for the post-save

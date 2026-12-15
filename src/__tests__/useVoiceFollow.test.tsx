@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { useVoiceFollow, type UseVoiceFollowResult } from '@/hooks/useVoiceFollow';
+import { useVoiceFollow, type UseVoiceFollowResult } from '@/features/record/hooks/useVoiceFollow';
 import type {
   SpeechRecognitionEventLike,
   SpeechRecognitionErrorEventLike,

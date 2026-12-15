@@ -3,7 +3,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import type { TeleprompterSettings, AspectRatio, PlatformId, WebcamOverlaySettings } from '@/types';
 import { DEFAULT_SETTINGS, PLATFORM_PRESETS, DEFAULT_PLATFORM_ID } from '@/constants';
-import { DEFAULT_WEBCAM_OVERLAY, sanitizeWebcamOverlay } from '@/lib/recording/webcam-overlay';
+import { DEFAULT_WEBCAM_OVERLAY, sanitizeWebcamOverlay } from '@/features/record/lib/webcam-overlay';
 import { COMPOSITION_ASPECTS, DEFAULT_SOURCE_DIMENSIONS } from '@/config/composition-presets';
 
 const SETTINGS_KEY = 'sxs-studio-settings';

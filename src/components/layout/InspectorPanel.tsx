@@ -9,7 +9,7 @@ import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { CloseIcon, ChevronDownIcon } from '@/components/icons';
 import { FONT_FAMILIES } from '@/constants';
-import { InspirationLoader } from '@/components/editor/InspirationLoader';
+import { InspirationLoader } from '@/features/edit/components/InspirationLoader';
 import type { VoiceFollowPhase } from '@/lib/voice-follow';
 
 /** Voice speech-follow control state (CR-002) — rendered only when visible. */

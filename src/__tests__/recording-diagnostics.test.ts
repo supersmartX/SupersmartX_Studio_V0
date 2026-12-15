@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { recordRecordingDiagnostic } from '@/lib/recording/diagnostics';
+import { recordRecordingDiagnostic } from '@/features/record/lib/diagnostics';
 
 describe('development recording diagnostics', () => {
   beforeEach(() => {

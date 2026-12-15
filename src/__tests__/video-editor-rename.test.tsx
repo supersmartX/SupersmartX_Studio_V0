@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { VideoEditor } from '@/components/editor/VideoEditor';
+import { VideoEditor } from '@/features/edit/components/VideoEditor';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -11,7 +11,7 @@ vi.mock('next-auth/react', () => ({
 vi.mock('@/hooks/useSettings', () => ({
   useSettings: () => ({ defaultExportQuality: 'medium', soundEffectsEnabled: false }),
 }));
-vi.mock('@/components/editor/EditorWorkspaceHeader', () => ({
+vi.mock('@/features/edit/components/EditorWorkspaceHeader', () => ({
   EditorWorkspaceHeader: ({
     projectTitle,
     onTitleChange,
@@ -24,11 +24,11 @@ vi.mock('@/components/editor/EditorWorkspaceHeader', () => ({
     </div>
   ),
 }));
-vi.mock('@/components/editor/PreviewCompositor', () => ({ PreviewCompositor: () => null }));
-vi.mock('@/components/editor/InspectorTabs', () => ({ InspectorTabs: () => null }));
-vi.mock('@/components/editor/FramingLayoutBar', () => ({ FramingLayoutBar: () => null }));
-vi.mock('@/components/editor/TransportBar', () => ({ TransportBar: () => null }));
-vi.mock('@/components/editor/CanvasAddMenu', () => ({ CanvasAddMenu: () => null }));
+vi.mock('@/features/edit/components/PreviewCompositor', () => ({ PreviewCompositor: () => null }));
+vi.mock('@/features/edit/components/InspectorTabs', () => ({ InspectorTabs: () => null }));
+vi.mock('@/features/edit/components/FramingLayoutBar', () => ({ FramingLayoutBar: () => null }));
+vi.mock('@/features/edit/components/TransportBar', () => ({ TransportBar: () => null }));
+vi.mock('@/features/edit/components/CanvasAddMenu', () => ({ CanvasAddMenu: () => null }));
 
 /**
  * Rename in the editor must reach the server: the composition PUT carries the

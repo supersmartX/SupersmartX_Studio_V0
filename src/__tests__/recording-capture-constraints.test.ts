@@ -5,7 +5,7 @@ import {
   buildCaptureConstraintLadder,
   readTrackCaptureInfo,
   readTrackCaptureMetadata,
-} from '@/lib/recording/capture-constraints';
+} from '@/features/record/lib/capture-constraints';
 
 /**
  * Stable camera capture layer (Phase 4): source-quality constraints that

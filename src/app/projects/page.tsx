@@ -7,7 +7,7 @@ import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/shell/AppShell';
 import { useShell } from '@/components/shell/ShellContext';
 import { ArrowRightIcon, PlusIcon, ProjectsIcon } from '@/components/icons';
-import { ProjectsWorkspaceHeader } from '@/components/projects/ProjectsWorkspaceHeader';
+import { ProjectsWorkspaceHeader } from '@/features/projects/components/ProjectsWorkspaceHeader';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Modal } from '@/components/ui/Modal';
@@ -17,13 +17,14 @@ import { isCreatorPlan } from '@/lib/entitlements';
 import { humanBytes } from '@/lib/format';
 import { reconcileProjectBackups } from '@/lib/media-backup';
 
+type ProjectKind = 'all' | 'record' | 'edit' | 'stream';
 type ProjectStatus = 'draft' | 'active' | 'archived';
 type ProjectRecord = {
   id: string;
   name: string;
   description: string;
-  status: ProjectStatus;
-  kind: string;
+  status: 'draft' | 'active' | 'archived';
+  kind: 'record' | 'edit' | 'stream';
   updatedAt: string;
   createdAt: string;
   lastOpenedAt: string | null;
@@ -34,7 +35,7 @@ type ProjectRecord = {
   thumbnailUrl?: string | null;
 };
 
-type DeviceProjectRecord = { id: string; name: string; createdAt: string; updatedAt: string; mediaCount: number };
+type DeviceProjectRecord = { id: string; name: string; kind: 'record' | 'edit' | 'stream'; createdAt: string; updatedAt: string; mediaCount: number };
 type PendingProjectDeletion =
   | { storage: 'device'; project: DeviceProjectRecord }
   | { storage: 'account'; project: ProjectRecord };
@@ -45,12 +46,7 @@ type UsageStats = {
   storage: { usedBytes: number; limitMB: number | null };
 };
 
-const STATUS_LABELS: Record<ProjectStatus, string> = { draft: 'Draft', active: 'Active', archived: 'Archived' };
-const STATUS_CLASS: Record<ProjectStatus, string> = {
-  draft: 'bg-overlay text-text-secondary',
-  active: 'bg-accent/15 text-accent-text',
-  archived: 'bg-overlay text-text-muted',
-};
+const KIND_LABELS: Record<ProjectKind, string> = { all: 'All', record: 'Record', edit: 'Edit', stream: 'Stream' };
 
 function formatDate(value: string | null | undefined) {
   if (!value) return 'Never';
@@ -95,7 +91,7 @@ export default function ProjectsPage() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<ProjectStatus | 'all'>('all');
+  const [filter, setFilter] = useState<ProjectKind>('all');
   const [usage, setUsage] = useState<UsageStats | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   // Grid/list density for both project surfaces (on-device + account).
@@ -123,7 +119,7 @@ export default function ProjectsPage() {
     if (sessionStatus !== 'authenticated') { setLoading(false); setProjects([]); return; }
     setLoading(true); setError(null);
     try {
-      const data = await api<{ projects: ProjectRecord[] }>(`/api/projects?status=${encodeURIComponent(filter)}`);
+      const data = await api<{ projects: ProjectRecord[] }>(`/api/projects?kind=${encodeURIComponent(filter)}`);
       setProjects(Array.isArray(data.projects) ? data.projects : []);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load projects');
@@ -168,7 +164,7 @@ export default function ProjectsPage() {
     setDeviceError(null);
     try {
       const rows = await listLocalProjects();
-      setDeviceProjects(rows.map(({ id, name, createdAt, updatedAt, mediaCount }) => ({ id, name, createdAt, updatedAt, mediaCount })));
+      setDeviceProjects(rows.map(({ id, name, createdAt, updatedAt, mediaCount }) => ({ id, name, kind: 'edit' as const, createdAt, updatedAt, mediaCount })));
     } catch (e) {
       setDeviceError(e instanceof Error ? e.message : 'Failed to load projects stored on this device');
     } finally {
@@ -207,9 +203,9 @@ export default function ProjectsPage() {
     [projects, query],
   );
   const visibleDeviceProjects = useMemo(
-    () => (filter === 'all' || filter === 'active'
+    () => (filter === 'all'
       ? deviceProjects.filter((project) => !query || project.name.toLocaleLowerCase().includes(query))
-      : []),
+      : deviceProjects.filter((project) => project.kind === filter && (!query || project.name.toLocaleLowerCase().includes(query)))),
     [deviceProjects, filter, query],
   );
   // Shared arrangement for both project surfaces so on-device and account
@@ -228,7 +224,6 @@ export default function ProjectsPage() {
     if (loading || deviceLoading) return null;
     const entries = [
       ...projects
-        .filter((project) => project.status !== 'archived')
         .map((project) => ({ id: project.id, sortKey: project.lastOpenedAt ?? project.updatedAt })),
       ...deviceProjects.map((project) => ({ id: project.id, sortKey: project.updatedAt || project.createdAt })),
     ];
@@ -348,22 +343,25 @@ export default function ProjectsPage() {
                   className="w-full rounded-lg border border-border-default bg-elevated px-3 py-2.5 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/40"
                 />
               </div>
-              <div className="md:w-56">
-                <label htmlFor="project-filter" className="block text-xs font-semibold uppercase tracking-[0.14em] text-text-muted mb-2">Filter</label>
-                <select
-                  id="project-filter"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value as ProjectStatus | 'all')}
-                  className="w-full rounded-lg border border-border-default bg-elevated px-3 py-2.5 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <option value="all">All projects</option>
-                  <option value="active">Active</option>
-                  <option value="draft">Draft</option>
-                  <option value="archived">Archived</option>
-                </select>
-              </div>
               <div className="md:w-auto md:self-end">
                 <ViewToggle value={viewMode} onChange={changeViewMode} label="Projects" />
+              </div>
+              <div className="md:w-auto md:self-end flex gap-1">
+                {(['all', 'record', 'edit', 'stream'] as ProjectKind[]).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => setFilter(kind)}
+                    aria-pressed={filter === kind}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors border ${
+                      filter === kind
+                        ? 'bg-accent text-white border-accent'
+                        : 'bg-elevated text-text-secondary border-border-subtle hover:bg-hover hover:text-text-primary'
+                    }`}
+                  >
+                    {KIND_LABELS[kind]}
+                  </button>
+                ))}
               </div>
             </div>
             {/* One compact plan + storage line — the dashboard's useful bit,
@@ -532,10 +530,12 @@ export default function ProjectsPage() {
                           <Link href={`/studio/editor/${project.id}`} className="text-base font-semibold text-text-primary hover:text-accent transition-colors truncate">
                             {project.name}
                           </Link>
-                          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_CLASS[project.status]}`}>
-                            {STATUS_LABELS[project.status]}
+                          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            project.kind === 'record' ? 'bg-accent/15 text-accent-text' : project.kind === 'edit' ? 'bg-overlay text-text-secondary' : 'bg-overlay text-text-muted'
+                          }`}>
+                            {project.kind === 'record' ? 'Record' : project.kind === 'edit' ? 'Edit' : 'Stream'}
                           </span>
-                          <span className="inline-flex items-center rounded-full bg-overlay px-2 py-0.5 text-[11px] font-medium text-text-muted uppercase tracking-wide">{project.kind}</span>
+                          <span className="inline-flex items-center rounded-full bg-overlay px-2 py-0.5 text-[11px] font-medium text-text-muted uppercase tracking-wide">{project.status}</span>
                         </div>
                         {project.description && <p className="mt-1 text-sm text-text-muted line-clamp-2">{project.description}</p>}
                         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">

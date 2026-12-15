@@ -18,7 +18,7 @@ import {
   ScreenWebcamIcon,
   StopIcon,
 } from '@/components/icons';
-import { DailyRecordingIndicator } from '@/components/studio/recording/DailyRecordingIndicator';
+import { DailyRecordingIndicator } from '@/features/record/components/recording/DailyRecordingIndicator';
 
 /**
  * Stable id for the line that names the current Start blocker.

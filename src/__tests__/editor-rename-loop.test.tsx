@@ -4,7 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { ShellProvider } from '@/components/shell/ShellContext';
 import { AppTopBar } from '@/components/shell/AppTopBar';
 import { CommandBar } from '@/components/shell/CommandBar';
-import { EditorWorkspaceHeader } from '@/components/editor/EditorWorkspaceHeader';
+import { EditorWorkspaceHeader } from '@/features/edit/components/EditorWorkspaceHeader';
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/studio/editor/local-1',
@@ -18,7 +18,7 @@ vi.mock('@/components/auth/AuthModal', () => ({
 vi.mock('@/components/theme/ThemeToggle', () => ({
   ThemeToggle: () => <button type="button" data-testid="theme-toggle" />,
 }));
-vi.mock('@/components/editor/EditorToolbar', () => ({
+vi.mock('@/features/edit/components/EditorToolbar', () => ({
   EditorToolbar: () => <button type="button">Export</button>,
 }));
 

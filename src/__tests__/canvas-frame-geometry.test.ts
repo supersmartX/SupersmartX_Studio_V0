@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { deriveLayoutTransform, getLayoutSlotCount } from '@/lib/editor/timeline-ops';
+import { deriveLayoutTransform, getLayoutSlotCount } from '@/features/edit/lib/timeline-ops';
 import { computeDrawRect } from '@/lib/composition-renderer';
 import { ASPECT_DIMS, COMPOSITION_ASPECTS } from '@/config/composition-presets';
 import type { ClipTransform, FramingLayout } from '@/lib/project-compositions';

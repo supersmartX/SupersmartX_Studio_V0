@@ -22,7 +22,7 @@ import {
   getVideoTrackSlotIndex,
   appendClipToTrack,
   LAYOUT_SLOT_COUNTS,
-} from '@/lib/editor/timeline-ops';
+} from '@/features/edit/lib/timeline-ops';
 
 function makeClip(id: string, overrides: Partial<CompositionClip> = {}): CompositionClip {
   return {

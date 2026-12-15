@@ -8,9 +8,10 @@ export const metadata: Metadata = {
 export const dynamic = 'force-dynamic';
 
 /**
- * Studio is the single creation entry point: Record New, Import Video,
- * Open Project, plus the lightest recents view. The record workspace lives
- * at /studio/record; the editor at /studio/editor/[projectId].
+ * Studio is the single creation entry point: Record, Edit, and Stream cards.
+ * Record opens the teleprompter recording workspace at /studio/record; Edit
+ * opens /projects to cut an existing project; Stream is disabled (coming
+ * soon). Recents sit below for picking up where you left off.
  */
 export default function StudioPage() {
   return <StudioLanding />;

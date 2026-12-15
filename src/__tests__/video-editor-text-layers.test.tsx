@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createDefaultTimeline, type CompositionTimeline } from '@/lib/project-compositions';
-import { VideoEditor } from '@/components/editor/VideoEditor';
+import { VideoEditor } from '@/features/edit/components/VideoEditor';
 import type { LocalProject } from '@/lib/local-projects-store';
 
 vi.mock('next/navigation', () => ({
@@ -24,10 +24,10 @@ vi.mock('next-auth/react', () => ({ useSession: () => ({ data: null }) }));
 vi.mock('@/hooks/useSettings', () => ({
   useSettings: () => ({ defaultExportQuality: 'medium', soundEffectsEnabled: false }),
 }));
-vi.mock('@/components/editor/EditorWorkspaceHeader', () => ({ EditorWorkspaceHeader: () => null }));
-vi.mock('@/components/editor/FramingLayoutBar', () => ({ FramingLayoutBar: () => null }));
-vi.mock('@/components/editor/TransportBar', () => ({ TransportBar: () => null }));
-vi.mock('@/components/editor/CanvasAddMenu', () => ({ CanvasAddMenu: () => null }));
+vi.mock('@/features/edit/components/EditorWorkspaceHeader', () => ({ EditorWorkspaceHeader: () => null }));
+vi.mock('@/features/edit/components/FramingLayoutBar', () => ({ FramingLayoutBar: () => null }));
+vi.mock('@/features/edit/components/TransportBar', () => ({ TransportBar: () => null }));
+vi.mock('@/features/edit/components/CanvasAddMenu', () => ({ CanvasAddMenu: () => null }));
 
 /**
  * The canvas is replaced by plain buttons that report the same selections the
@@ -43,7 +43,7 @@ const canvas = vi.hoisted(() => ({
   onMoveCaption: undefined as ((id: string, y: number) => void) | undefined,
 }));
 
-vi.mock('@/components/editor/PreviewCompositor', () => ({
+vi.mock('@/features/edit/components/PreviewCompositor', () => ({
   PreviewCompositor: (props: {
     timeline: CompositionTimeline;
     selectedOverlayId?: string | null;

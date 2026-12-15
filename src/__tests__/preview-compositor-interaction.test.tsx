@@ -11,7 +11,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render } from '@testing-library/react';
-import { PreviewCompositor } from '@/components/editor/PreviewCompositor';
+import { PreviewCompositor } from '@/features/edit/components/PreviewCompositor';
 import { createDefaultTimeline, type CompositionTimeline } from '@/lib/project-compositions';
 
 function stubCanvas() {

@@ -25,7 +25,7 @@ import {
   applyLayoutSlotToClip,
   deriveLayoutTransform,
   fillEmptyFramesWithSource,
-} from '@/lib/editor/timeline-ops';
+} from '@/features/edit/lib/timeline-ops';
 import { computeSourceDrawRect } from '@/lib/composition-renderer';
 import { ASPECT_DIMS, COMPOSITION_ASPECTS, type CompositionAspect } from '@/config/composition-presets';
 

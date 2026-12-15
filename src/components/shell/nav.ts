@@ -4,7 +4,7 @@ export type ShellNavItem = {
   id: string;
   label: string;
   href: string;
-  icon: 'home' | 'studio' | 'projects' | 'library' | 'exports' | 'settings';
+  icon: 'home' | 'studio' | 'projects' | 'exports' | 'settings';
   /** Match exact path or prefix. */
   match?: 'exact' | 'prefix';
   /** Show in primary rail section. */
@@ -17,24 +17,27 @@ export type ShellNavItem = {
 };
 
 export const SHELL_NAV_ITEMS: ShellNavItem[] = [
+  // Studio is the single creation entry point (Record / Edit / Stream cards at
+  // /studio). It stays in the primary rail so creators can always find it —
+  // both on desktop (rail) and phone (tab bar).
+  {
+    id: 'studio',
+    label: 'Studio',
+    href: '/studio',
+    icon: 'studio',
+    match: 'prefix',
+    section: 'primary',
+    status: 'live',
+  },
   // "Projects are home": the workspace is the primary landing, and creation
   // is the global + Create action (rail, phone tab bar, command bar) rather
   // than a destination. The /studio route stays alive for marketing CTAs and
-  // checkout returns — it is simply no longer a nav item.
+  // checkout returns.
   {
     id: 'projects',
     label: 'Projects',
     href: '/projects',
     icon: 'projects',
-    match: 'prefix',
-    section: 'primary',
-    status: 'live',
-  },
-  {
-    id: 'library',
-    label: 'Library',
-    href: '/library',
-    icon: 'library',
     match: 'prefix',
     section: 'primary',
     status: 'live',

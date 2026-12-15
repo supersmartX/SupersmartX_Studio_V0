@@ -540,11 +540,11 @@ export default function ExportsPage() {
                                         </Link>
                                       ) : (
                                         <Link
-                                          href="/library"
+                                          href="/projects"
                                           className="rounded-button border border-border-default bg-surface-base px-2.5 py-1.5 text-xs hover:bg-surface-overlay"
                                           title="Re-encoding runs in your browser"
                                         >
-                                          Export again from Library
+                                          Export again from Projects
                                         </Link>
                                       )
                                     )}
@@ -619,11 +619,11 @@ export default function ExportsPage() {
                                   Retry in Editor
                                 </Link>
                               ) : (
-                                <Link
-                                  href="/library"
-                                  className="self-start rounded-button border border-border-default bg-surface-base px-2.5 py-1.5 text-xs hover:bg-surface-overlay"
-                                >
-                                  Export again from Library
+                                  <Link
+                                    href="/projects"
+                                    className="self-start rounded-button border border-border-default bg-surface-base px-2.5 py-1.5 text-xs hover:bg-surface-overlay"
+                                  >
+                                    Export again from Projects
                                 </Link>
                               )
                             )}

@@ -23,7 +23,7 @@ vi.mock('@/lib/upload-validation', () => ({ validateUploadFile: mocks.validateUp
 vi.mock('@/lib/project-compositions', () => ({ createDefaultTimeline: () => ({ tracks: [] }) }));
 
 import { ShellProvider, useShell } from '@/components/shell/ShellContext';
-import { CreateModal } from '@/components/dialogs/CreateModal';
+import { CreateModal } from '@/features/projects/components/dialogs/CreateModal';
 
 /** Exposes the shared dialog state so open/close is observable in tests. */
 function CreateStateProbe() {

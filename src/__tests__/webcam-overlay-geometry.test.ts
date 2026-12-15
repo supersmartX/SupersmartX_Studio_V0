@@ -12,7 +12,7 @@ import {
   sanitizeWebcamOverlay,
   sizeCanvasForAspect,
   webcamNormalizedSize,
-} from '@/lib/recording/webcam-overlay';
+} from '@/features/record/lib/webcam-overlay';
 
 const CANVAS_W = 1920;
 const CANVAS_H = 1080;
