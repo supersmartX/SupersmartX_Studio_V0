@@ -15,7 +15,7 @@ import { mediaTypeOfFile, probeMediaDuration } from '@/lib/media-import';
 import { uploadMediaToStorage } from '@/lib/media-upload';
 import { validateUploadFile } from '@/lib/upload-validation';
 import { formatTime, formatDate } from '@/lib/utils/format';
-import { CameraIcon, FilmIcon, PlayIcon, ProjectsIcon, SparkleIcon } from '@/components/icons';
+import { ArrowRightIcon, CameraIcon, ClockIcon, FilmIcon, PlayIcon, ProjectsIcon, SparkleIcon } from '@/components/icons';
 
 interface ProjectSummary {
   id: string;
@@ -286,7 +286,7 @@ export function StudioLanding() {
   return (
     <AppShell>
       <div className="h-full overflow-y-auto overflow-x-hidden custom-scrollbar">
-        <div className="mx-auto max-w-[1180px] space-y-8 px-4 py-6 pb-16 sm:px-6 sm:py-8 lg:px-8">
+        <div className="mx-auto max-w-workbench space-y-8 px-4 py-6 pb-16 sm:px-6 sm:py-8 lg:px-8">
           <header className="space-y-2">
             <div className="inline-flex items-center gap-2 rounded-full border border-border-subtle bg-elevated px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">
               <SparkleIcon className="w-3.5 h-3.5" />
@@ -340,33 +340,46 @@ export function StudioLanding() {
                 <span className="text-[15px] font-semibold text-text-primary">{openingEditor ? 'Creating…' : 'Remix'}</span>
                 <span className="text-[13px] leading-relaxed text-text-secondary">New blank project — import media in the editor.</span>
               </button>
-              {recentProjects[0] && (
-                <button
-                  type="button"
-                  onClick={continueLatestProject}
-                  disabled={openingEditor}
-                  className="border-t border-border-subtle pt-2 text-left text-xs text-text-muted transition-colors hover:text-accent disabled:opacity-60"
-                >
-                  Continue: <span className="font-medium text-text-secondary">{recentProjects[0].name || 'Untitled project'}</span>
-                </button>
-              )}
-              <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-subtle pt-2">
+              <div className="mt-auto space-y-2 border-t border-border-subtle pt-3">
+                {recentProjects[0] && (
+                  <button
+                    type="button"
+                    onClick={continueLatestProject}
+                    disabled={openingEditor}
+                    className="flex w-full items-center gap-2.5 rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-left text-[13px] font-medium text-text-primary transition-colors hover:border-accent/50 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    <ClockIcon className="h-4 w-4 shrink-0 text-accent" />
+                    <span className="min-w-0 flex-1 truncate">
+                      <span className="font-normal text-text-muted">Continue: </span>
+                      {recentProjects[0].name || 'Untitled project'}
+                    </span>
+                    <ArrowRightIcon className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => { importModeRef.current = 'local'; importInputRef.current?.click(); }}
                   disabled={importing}
-                  className="text-xs font-medium text-text-muted transition-colors hover:text-accent disabled:cursor-wait disabled:opacity-70"
+                  className="flex w-full items-center gap-2.5 rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-left text-[13px] font-medium text-text-primary transition-colors hover:border-accent/50 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-wait disabled:opacity-60"
                 >
-                  {importing ? 'Importing…' : 'Import video → Remix'}
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent-muted text-accent">
+                    <FilmIcon className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{importing ? 'Importing…' : 'Import video → Remix'}</span>
+                  <ArrowRightIcon className="h-3.5 w-3.5 shrink-0 text-accent" />
                 </button>
                 {isAuthenticated && (
                   <button
                     type="button"
                     onClick={() => { importModeRef.current = 'cloud'; importInputRef.current?.click(); }}
                     disabled={importing}
-                    className="text-xs text-text-muted transition-colors hover:text-text-primary disabled:cursor-wait disabled:opacity-70"
+                    className="flex w-full items-center gap-2.5 rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-left text-[13px] font-medium text-text-primary transition-colors hover:border-accent/50 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-wait disabled:opacity-60"
                   >
-                    Upload to cloud instead
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-accent-muted text-accent">
+                      <SparkleIcon className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">Upload to cloud instead</span>
+                    <ArrowRightIcon className="h-3.5 w-3.5 shrink-0 text-accent" />
                   </button>
                 )}
               </div>

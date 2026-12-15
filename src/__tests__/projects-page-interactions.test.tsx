@@ -125,7 +125,7 @@ describe('Projects page interactions', () => {
     renderPage();
 
     const accountSection = await screen.findByTestId('account-projects');
-    expect(within(accountSection).getByText('Launch video')).toBeInTheDocument();
+    expect(await within(accountSection).findByText('Launch video')).toBeInTheDocument();
     fireEvent.click(within(accountSection).getByRole('button', { name: 'Rename' }));
     expect(await screen.findByRole('dialog', { name: 'Rename project' })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Project name' }), { target: { value: '   ' } });

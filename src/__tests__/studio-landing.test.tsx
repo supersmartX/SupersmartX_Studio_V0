@@ -56,6 +56,8 @@ vi.mock('@/components/icons', () => ({
   PlayIcon: () => <span data-testid="icon-play" />,
   ProjectsIcon: () => <span data-testid="icon-projects" />,
   SparkleIcon: () => <span data-testid="icon-sparkle" />,
+  ArrowRightIcon: () => <span data-testid="icon-arrow-right" />,
+  ClockIcon: () => <span data-testid="icon-clock" />,
 }));
 
 import { StudioLanding } from '@/components/studio/common/StudioLanding';

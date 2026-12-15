@@ -411,7 +411,7 @@ export default function ExportsPage() {
     <AppShell>
       <ExportsWorkspaceHeader />
       <div className="h-full overflow-y-auto overflow-x-hidden custom-scrollbar">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+        <div className="max-w-workbench mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
 
           {error && <div role="alert" aria-live="assertive" className="rounded-button border border-red-500/20 bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</div>}
 

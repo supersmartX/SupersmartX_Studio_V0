@@ -272,7 +272,7 @@ if (!portalReady || !shouldRender) return null;
               <h1 className="text-4xl font-semibold leading-tight tracking-tight text-white whitespace-nowrap">
                 Start Creating
               </h1>
-              <p className="text-white/85 text-sm leading-relaxed px-1">
+              <p className="text-white/90 text-sm leading-relaxed px-1">
                 Three quick steps to your studio.
               </p>
             </div>

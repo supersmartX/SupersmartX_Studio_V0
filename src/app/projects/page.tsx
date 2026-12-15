@@ -293,7 +293,7 @@ export default function ProjectsPage() {
     <AppShell>
       <ProjectsWorkspaceHeader />
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 sm:px-6 lg:px-8 py-6">
-        <div className="max-w-[1320px] mx-auto space-y-6 pb-10">
+        <div className="max-w-workbench mx-auto space-y-6 pb-10">
 
           {/* Start or continue — the two things this workspace exists for.
               Create opens the global Record / Edit dialog (one action, two

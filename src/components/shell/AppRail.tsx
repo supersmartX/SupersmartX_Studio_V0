@@ -58,7 +58,7 @@ function RailAccountMenu({ expanded }: { expanded: boolean }) {
       aria-label="Account menu"
       data-testid="rail-account-button"
       className={['flex items-center rounded-xl transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
-        expanded ? 'w-full gap-3 px-3 py-2' : 'w-10 h-10 justify-center',
+        expanded ? 'w-full gap-2.5 px-3 py-2' : 'w-10 h-10 justify-center',
         open ? 'bg-hover' : ''].join(' ')}
     >
       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent/20 text-accent text-[11px] font-bold overflow-hidden">
@@ -362,6 +362,9 @@ export function AppRail() {
 
         <div className="flex-1 py-3 overflow-y-auto overflow-x-hidden">
           <nav aria-label="Primary" className="flex flex-col gap-1">
+            {showLabels && (
+              <p className="px-5 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">Workspace</p>
+            )}
             {PRIMARY_NAV.map((item) => (
               <RailItem key={item.id} item={item} expanded={showLabels} onNavigate={isMobile ? closeMobile : undefined} />
             ))}
@@ -370,6 +373,9 @@ export function AppRail() {
 
         <div className="py-3 border-t border-border-faint min-w-0 overflow-x-hidden">
           <nav aria-label="Secondary" className="flex flex-col gap-1">
+            {showLabels && (
+              <p className="px-5 pt-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-text-muted">General</p>
+            )}
             {SECONDARY_NAV.map((item) => (
               <RailItem key={item.id} item={item} expanded={showLabels} onNavigate={isMobile ? closeMobile : undefined} />
             ))}
@@ -382,7 +388,7 @@ export function AppRail() {
               <button
                 onClick={toggleExpanded}
                 className={[
-                  'flex items-center gap-3 rounded-xl text-text-muted hover:text-text-secondary hover:bg-hover transition-colors',
+                  'flex items-center gap-2.5 rounded-xl text-text-muted hover:text-text-secondary hover:bg-hover transition-colors',
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
                   showLabels ? 'w-full px-3 py-2' : 'w-10 h-10 justify-center',
                 ].join(' ')}
@@ -411,7 +417,7 @@ export function AppRail() {
           // account popover (z-drawer) would only compete inside the rail and
           // page content would paint over it.
           'relative z-drawer',
-          expanded ? 'w-[200px]' : 'w-[64px]',
+          expanded ? 'w-[232px]' : 'w-[64px]',
         ].join(' ')}
       >
         {railContent(false)}

@@ -63,6 +63,13 @@
   --dt-shadow-glow:            0 0 20px rgba(192, 133, 82, 0.28);
   --dt-shadow-glow-recording:  0 0 20px rgba(239, 68, 68, 0.3);
   --dt-shadow-canvas:          0 8px 32px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.04);
+
+  /* Workbench surface aliases (spec names): the same tokens under the
+     --bg-* and --border-hairline vocabulary shared components consume. */
+  --bg-canvas:       var(--dt-canvas);
+  --bg-surface:      var(--dt-surface);
+  --bg-elevated:     var(--dt-elevated);
+  --border-hairline: var(--dt-border-faint);
 }
 
 [data-theme='light'] {
@@ -104,6 +111,12 @@
   --dt-shadow-glow:            0 0 20px rgba(180, 113, 58, 0.2);
   --dt-shadow-glow-recording:  0 0 20px rgba(239, 68, 68, 0.25);
   --dt-shadow-canvas:          0 8px 32px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.04);
+
+  /* Workbench surface aliases (see dark theme). */
+  --bg-canvas:       var(--dt-canvas);
+  --bg-surface:      var(--dt-surface);
+  --bg-elevated:     var(--dt-elevated);
+  --border-hairline: var(--dt-border-faint);
 }
 
 @theme inline {
@@ -131,10 +144,21 @@
   --color-overlay:       var(--dt-overlay);
   --color-subtle:        var(--dt-subtle);
 
+  /* Surface ladder used by raised cards/controls (Exports tables, buttons on
+     cards): base sits on the card, raised is the card surface, overlay is
+     the hover layer. These had no definitions — utilities silently no-oped. */
+  --color-surface-base:    var(--dt-surface);
+  --color-surface-raised:  var(--dt-elevated);
+  --color-surface-overlay: var(--dt-overlay);
+
+  /* Standard workbench content width (Studio/Projects/Exports containers). */
+  --container-workbench: 80rem;
+
   /* ── Color: Border ─────────────────────────────────────────────────────── */
   --color-border-subtle: var(--dt-border-subtle);
   --color-border-default:var(--dt-border-default);
   --color-border-strong: var(--dt-border-strong);
+  --color-border-hairline: var(--border-hairline);
 
   /* ── Color: Text ───────────────────────────────────────────────────────── */
   --color-text-primary:  var(--dt-text-primary);
