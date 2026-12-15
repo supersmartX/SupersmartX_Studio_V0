@@ -4,7 +4,6 @@ import {
   addTrack,
   appendClipToTrack,
   applyFramingLayout,
-  canSplitClipAtTime,
   clearClipTransform,
   commitSnapshot,
   commitTimeline,
@@ -21,6 +20,7 @@ import {
   patchClip,
   redoState,
   removeClip,
+  removeClipsForMediaAsset,
   renameTrack,
   replaceTimeline,
   setBackgroundMedia,
@@ -29,7 +29,6 @@ import {
   setMasterVolume,
   setTimelineBackground,
   setTrackMuted,
-  splitClipAtTime,
   trimClipEnd,
   trimClipStart,
   undoState,
@@ -100,40 +99,22 @@ describe('timeline-ops: clip mutations', () => {
     expect(trimClipEnd(t, 'v1', 'c1', 3500).tracks[0].clips[0].durationMs).toBe(3500);
   });
 
-  it('splitClipAtTime produces left/right halves with advanced trim-in on the right', () => {
-    const t = makeTimeline({ tracks: [{ id: 'v1', kind: 'video', label: 'V', order: 0, muted: false, clips: [makeClip({ startMs: 0, durationMs: 4000, trimInMs: 1000 })] }] });
-    const { timeline: split, rightClipId } = splitClipAtTime(t, 'v1', 'c1', 1500, 'right-1');
-    expect(rightClipId).toBe('right-1');
-    const clips = split.tracks[0].clips;
-    expect(clips).toHaveLength(2);
-    expect(clips[0].durationMs).toBe(1500);
-    expect(clips[0].trimInMs).toBe(1000);
-    expect(clips[1].startMs).toBe(1500);
-    expect(clips[1].durationMs).toBe(2500);
-    expect(clips[1].trimInMs).toBe(2500);
-  });
-
-  it('splitClipAtTime refuses to split too close to the edges', () => {
-    const t = makeTimeline({ tracks: [{ id: 'v1', kind: 'video', label: 'V', order: 0, muted: false, clips: [makeClip({ durationMs: 4000 })] }] });
-    const nearStart = splitClipAtTime(t, 'v1', 'c1', 100, 'r');
-    expect(nearStart.rightClipId).toBeNull();
-    expect(nearStart.timeline).toBe(t);
-    const nearEnd = splitClipAtTime(t, 'v1', 'c1', 3900, 'r');
-    expect(nearEnd.rightClipId).toBeNull();
-  });
-
-  it('reports whether the playhead is far enough inside a clip to split', () => {
-    const clip = makeClip({ startMs: 500, durationMs: 2000 });
-    expect(canSplitClipAtTime(clip, 650)).toBe(false);
-    expect(canSplitClipAtTime(clip, 651)).toBe(true);
-    expect(canSplitClipAtTime(clip, 2349)).toBe(true);
-    expect(canSplitClipAtTime(clip, 2350)).toBe(false);
-  });
-
   it('removeClip drops only the target clip', () => {
     const t = makeTimeline({ tracks: [{ id: 'v1', kind: 'video', label: 'V', order: 0, muted: false, clips: [makeClip(), makeClip({ id: 'c2' })] }] });
     const next = removeClip(t, 'v1', 'c2');
     expect(next.tracks[0].clips.map((c) => c.id)).toEqual(['c1']);
+  });
+
+  it('removeClipsForMediaAsset drops every clip using the asset across tracks', () => {
+    const t = makeTimeline({ tracks: [
+      { id: 'v1', kind: 'video', label: 'V1', order: 0, muted: false, clips: [makeClip({ id: 'c1', mediaAssetId: 'asset-1' }), makeClip({ id: 'c2', mediaAssetId: 'asset-2', startMs: 5000 })] },
+      { id: 'a1', kind: 'audio', label: 'A', order: 1, muted: false, clips: [makeClip({ id: 'c3', mediaAssetId: 'asset-1' })] },
+    ] });
+    const { timeline: next, removedCount } = removeClipsForMediaAsset(t, 'asset-1');
+    expect(removedCount).toBe(2);
+    expect(next.tracks[0].clips.map((c) => c.id)).toEqual(['c2']);
+    expect(next.tracks[1].clips).toHaveLength(0);
+    expect(removeClipsForMediaAsset(t, 'missing').removedCount).toBe(0);
   });
 
   it('duplicateClip places the copy right after the original with a new id', () => {
@@ -298,7 +279,7 @@ describe('timeline-ops: media asset usage (remove-from-project gating)', () => {
     expect(getMediaAssetUsage(t, 'asset-1')).toEqual({ inUse: false, places: [] });
   });
 
-  it('names every frame, audio track and background holding the asset', () => {
+  it('names every video track, audio track and background holding the asset', () => {
     const t = makeTimeline({
       backgroundMediaAssetId: 'asset-1',
       tracks: [
@@ -309,7 +290,7 @@ describe('timeline-ops: media asset usage (remove-from-project gating)', () => {
     });
     expect(getMediaAssetUsage(t, 'asset-1')).toEqual({
       inUse: true,
-      places: ['Frame 1', 'Frame 2', 'Audio track', 'Background'],
+      places: ['Video track 1', 'Video track 2', 'Audio track', 'Background'],
     });
   });
 

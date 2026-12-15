@@ -338,7 +338,7 @@ export default function ProjectDetailPage() {
             <div className="flex flex-wrap gap-2">
               <Link href="/projects" className="rounded-lg border border-border-default bg-elevated px-3 py-2 text-sm text-text-secondary hover:text-text-primary hover:border-border-strong transition-colors">All projects</Link>
               <Link href={`/studio/editor/${encodeURIComponent(String(id || ''))}`} className="inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover transition-colors">
-                Open in Studio Editor
+                Open in Remix
               </Link>
               <Link href={`/studio?project=${encodeURIComponent(String(id || ''))}`} className="inline-flex items-center gap-2 rounded-lg border border-border-default bg-elevated px-3 py-2 text-sm font-semibold text-text-primary hover:border-border-strong hover:bg-overlay transition-colors">
                 <CameraIcon className="w-4 h-4" /> Record in Studio
@@ -407,10 +407,10 @@ export default function ProjectDetailPage() {
               <section className="rounded-2xl border border-border-subtle bg-surface overflow-hidden">
                 <div className="px-4 sm:px-5 py-3 border-b border-border-subtle flex items-center justify-between gap-3">
                   <div>
-                    <h2 className="text-sm font-semibold text-text-primary">Studio Editor</h2>
-                    <p className="text-xs text-text-muted">Framing, timeline, trim, and composition export for this project.</p>
+                    <h2 className="text-sm font-semibold text-text-primary">Remix</h2>
+                    <p className="text-xs text-text-muted">Upload video, choose a canvas ratio and layout, preview, then export.</p>
                   </div>
-                  <a href={`/studio/editor/${encodeURIComponent(String(project?.id || ''))}`} className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent-hover transition-colors shrink-0">Open full editor</a>
+                  <a href={`/studio/editor/${encodeURIComponent(String(project?.id || ''))}`} className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent-hover transition-colors shrink-0">Open full Remix</a>
                 </div>
                 <div className="h-[760px] min-h-[560px]">
                   {project?.id ? <VideoEditor projectId={project.id} projectTitle={project.name} /> : null}

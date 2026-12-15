@@ -68,10 +68,10 @@ const FLOW_STEPS = [
       'Capture direct 1080p video straight through your browser pipeline with zero latency, background noise filtering, and no desktop apps choking device memory.',
   },
   {
-    stage: 'Edit',
-    title: 'One-Canvas Browser Editor',
+    stage: 'Remix',
+    title: 'One-Canvas Remix Workspace',
     description:
-      'Import footage you already have or polish the take you just captured. Add text, captions, stickers, background and audio directly on the canvas - no timeline to learn.',
+      'Upload footage you already have or remix the take you just captured. Choose a canvas ratio and layout, add text, captions, stickers, background and audio directly on the canvas - no timeline to learn. Preview, then export.',
   },
   {
     stage: 'Publish',
@@ -118,11 +118,11 @@ const FAQ_ITEMS = [
   },
   {
     q: 'Do I need editing software or editing skills?',
-    a: 'No. There is no timeline to learn. The built-in editor lets you add text, captions, stickers, backgrounds and audio directly on the canvas, then renders native 9:16, 16:9, 1:1 and 4:5 ratios without re-cropping footage.',
+    a: 'No. There is no timeline to learn. The built-in Remix workspace lets you add text, captions, stickers, backgrounds and audio directly on the canvas, then renders native 9:16, 16:9, 1:1 and 4:5 ratios without re-cropping footage.',
   },
   {
     q: 'Can I use videos I already recorded?',
-    a: 'Yes. Use Import Video on the Studio screen to bring footage in from your device, then edit and export it exactly like a take you recorded inside the app. On the free plan, imported projects are stored privately on your device.',
+    a: 'Yes. Use Import Video on the Studio screen to bring footage in from your device, then remix and export it exactly like a take you recorded inside the app. On the free plan, imported projects are stored privately on your device.',
   },
   {
     q: 'What do I need to get started?',
@@ -146,7 +146,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How is SupersmartX Studio different from desktop editors like CapCut or Premiere?',
-    a: 'SupersmartX Studio runs entirely in the browser: there are zero installs and no desktop app competing for your device memory, the teleprompter and one-canvas editor open in seconds, and there is no timeline learning curve. You record and edit with text, captions, backgrounds, and audio on a single canvas, then export every platform ratio at once.',
+    a: 'SupersmartX Studio runs entirely in the browser: there are zero installs and no desktop app competing for your device memory, the teleprompter and one-canvas Remix workspace open in seconds, and there is no timeline learning curve. You record with the teleprompter and remix uploaded videos with text, captions, backgrounds, and audio on a single canvas, then export every platform ratio at once.',
   },
 ];
 
@@ -959,10 +959,10 @@ export default function LandingPage() {
             <div className="lsx-section-header">
               <span className="lsx-section-label">How it works</span>
               <h2 id="flow-title" className="lsx-section-title">
-                Script → Record → Edit → Publish
+                Script → Record → Remix → Publish
               </h2>
               <p className="lsx-section-subtitle">
-                Voice-paced prompting or instant import, one-canvas editing,
+                Voice-paced prompting or instant import, one-canvas remixing,
                 then multi-format export.
               </p>
             </div>

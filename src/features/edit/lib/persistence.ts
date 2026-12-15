@@ -143,6 +143,11 @@ export class SaveQueue {
     }
   }
 
+  /** Drops the coalesced follow-up revision (used when leaving without saving). */
+  cancelQueued(): void {
+    this.queuedRevision = null;
+  }
+
   dispose(): void {
     this.disposed = true;
     this.queuedRevision = null;

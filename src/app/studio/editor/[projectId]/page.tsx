@@ -1,8 +1,10 @@
 import Link from 'next/link';
-import { getProjectForUser } from '@/lib/projects';
+import { redirect } from 'next/navigation';
+import { createProjectForUser, getProjectForUser } from '@/lib/projects';
 import { auth } from '@/auth';
 import { AppShell } from '@/components/shell/AppShell';
 import { VideoEditor } from '@/features/edit/components/VideoEditor';
+import { NewRemixProject } from '@/features/edit/components/NewRemixProject';
 import { SignInPrompt } from '@/components/auth/SignInPrompt';
 import { PREMIUM_VISUAL_PRESETS, type PremiumVisualPresetId } from '@/config/composition-presets';
 
@@ -14,6 +16,25 @@ export default async function StudioEditorPage({ params, searchParams }: { param
   const visual = PREMIUM_VISUAL_PRESETS.some((preset) => preset.id === query.visual) ? query.visual as PremiumVisualPresetId : undefined;
   const handoff = query.handoff === 'instant-review' ? 'instant-review' as const : undefined;
   const initialConfig = { handoff, aspectRatio: query.aspect, premiumVisualPresetId: visual };
+  // Creation entry point: `/studio/editor/new` (and bare `/studio/editor`,
+  // which redirects here) always lands on a concrete project id. Signed-in
+  // creators get a cloud project created server-side; guests get a device
+  // project minted client-side — either way the editor never opens on an
+  // id-less draft, and save/discard is the editor's autosave contract.
+  if (projectId === 'new') {
+    const session = await auth().catch(() => null);
+    if (session?.user?.id) {
+      const created = await createProjectForUser(session.user.id, { name: 'Untitled project', kind: 'edit' });
+      redirect(`/studio/editor/${created.id}`);
+    }
+    return (
+      <AppShell>
+        <div className="h-full min-h-0">
+          <NewRemixProject />
+        </div>
+      </AppShell>
+    );
+  }
   // Local projects are device-only guest projects. Do not make their first
   // render depend on an authentication secret being configured in Preview.
   const isDeviceProject = projectId.startsWith('local-');

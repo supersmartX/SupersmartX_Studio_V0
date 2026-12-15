@@ -8,7 +8,7 @@ import { COMPOSITION_ASPECTS, DEFAULT_SOURCE_DIMENSIONS } from '@/config/composi
 
 const SETTINGS_KEY = 'sxs-studio-settings';
 
-/** Default canvas ratio preference (Settings → Editor preferences). */
+/** Default canvas ratio preference (Settings → Remix preferences). */
 export const CANVAS_RATIOS = COMPOSITION_ASPECTS;
 export type DefaultCanvasRatio = (typeof CANVAS_RATIOS)[number];
 

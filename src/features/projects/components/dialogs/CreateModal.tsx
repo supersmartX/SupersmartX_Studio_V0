@@ -29,10 +29,13 @@ const nameInputClass =
  * device project for guests) → open the Recording Studio directly on it via
  * the existing `?project=` contract. No confirmation screen.
  *
- * Edit: optional name + a local file → the shared local-first import path →
- * the existing shared Video Editor. No Media Library detour, no second
- * editor: imported media lands on the editor's timeline exactly like every
- * other import.
+ * Edit: optional name + EITHER a local file (the shared local-first import
+ * path) OR "New blank project" (an empty Remix draft with a concrete id) →
+ * the existing shared Video Editor. Imported media lands on the editor's
+ * timeline exactly like every other import; a blank project starts empty
+ * for the canvas click-to-upload flow. No Media Library detour, no second
+ * editor. Save/discard happens in the editor (autosave vs. leave-without-
+ * saving restore), never at creation time.
  *
  * Rendered once by AppShell (outside the inert wrapper, like CommandBar), so
  * the rail, the phone tab bar, the Projects workspace and the command bar
@@ -115,6 +118,51 @@ export function CreateModal() {
     }
   };
 
+  // Blank Remix project: same creation contract as Record (cloud when
+  // signed in, device row for guests) with kind 'edit' — a concrete project
+  // id exists from the first second, and the canvas click-to-upload flow is
+  // the import path inside the editor.
+  const createBlankRemix = async () => {
+    if (busyRef.current || sessionStatus === 'loading') return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const projectName = name.trim() || DEFAULT_PROJECT_NAME;
+      if (sessionStatus === 'authenticated') {
+        const res = await fetch('/api/projects', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: projectName, kind: 'edit' }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.project?.id) {
+          throw new Error(data?.error || 'Could not create a project. Please try again.');
+        }
+        closeCreateDialog();
+        router.push(`/studio/editor/${encodeURIComponent(data.project.id)}`);
+        return;
+      }
+      const localId = newDeviceProjectId();
+      await saveLocalProject({
+        id: localId,
+        name: projectName,
+        timeline: createDefaultTimeline(),
+        media: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      closeCreateDialog();
+      router.push(`/studio/editor/${encodeURIComponent(localId)}`);
+    } catch (err) {
+      fail(err, 'Could not create a Remix project. Please try again.');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
   const importMedia = async () => {
     if (busyRef.current || !pickedFile || sessionStatus === 'loading') return;
     busyRef.current = true;
@@ -163,7 +211,7 @@ export function CreateModal() {
           ariaLabel="Creation type"
           options={[
             { value: 'record', label: 'Record', icon: <CameraIcon className="w-4 h-4" /> },
-            { value: 'edit', label: 'Edit', icon: <FilmIcon className="w-4 h-4" /> },
+            { value: 'edit', label: 'Remix', icon: <FilmIcon className="w-4 h-4" /> },
           ]}
           value={tab}
           onChange={(value) => {
@@ -175,8 +223,8 @@ export function CreateModal() {
 
         <p className="text-xs text-text-muted">
           {tab === 'record'
-            ? 'Record with your camera or screen, review the take, and continue in the editor.'
-            : 'Pick a video, audio or image from this device and open it straight in the editor.'}
+            ? 'Record with your camera or screen, review the take, and continue in Remix.'
+            : 'Upload a video, choose a canvas ratio and layout, preview, then export.'}
         </p>
 
         <div>
@@ -194,8 +242,9 @@ export function CreateModal() {
               event.preventDefault();
               if (tab === 'record') void startRecording();
               else if (pickedFile) void importMedia();
+              else void createBlankRemix();
             }}
-            placeholder={tab === 'record' ? DEFAULT_PROJECT_NAME : 'Default: the file name'}
+            placeholder={tab === 'record' ? DEFAULT_PROJECT_NAME : 'Project name — optional'}
             maxLength={120}
             disabled={busy}
             className={nameInputClass}
@@ -267,15 +316,20 @@ export function CreateModal() {
               <PlusIcon className="w-4 h-4" /> {busy ? 'Creating…' : 'Start recording'}
             </Button>
           ) : (
-            <Button
-              type="button"
-              onClick={() => void importMedia()}
-              disabled={busy || sessionLoading || !pickedFile}
-              aria-busy={busy}
-              data-testid="create-import-submit"
-            >
-              <PlusIcon className="w-4 h-4" /> {busy ? 'Importing…' : 'Import & open editor'}
-            </Button>
+            <>
+              <Button type="button" variant="secondary" onClick={() => void createBlankRemix()} disabled={busy || sessionLoading} aria-busy={busy} data-testid="create-blank-remix">
+                <PlusIcon className="w-4 h-4" /> {busy ? 'Creating…' : 'New blank project'}
+              </Button>
+              <Button
+                type="button"
+                onClick={() => void importMedia()}
+                disabled={busy || sessionLoading || !pickedFile}
+                aria-busy={busy}
+                data-testid="create-import-submit"
+              >
+                <PlusIcon className="w-4 h-4" /> {busy ? 'Importing…' : 'Import & open editor'}
+              </Button>
+            </>
           )}
         </div>
       </div>

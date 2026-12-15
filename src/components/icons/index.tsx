@@ -502,7 +502,7 @@ export function CommandIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
-/** Film frame — the Editor workspace (distinct from Create's sparkles). */
+/** Film frame — the Remix workspace (distinct from Create's sparkles). */
 export function FilmIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
     <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">

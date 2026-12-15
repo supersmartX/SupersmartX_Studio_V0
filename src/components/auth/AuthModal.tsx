@@ -219,6 +219,13 @@ export function AuthModal({
     },
   });
 
+  // Form readiness drives the submit buttons' enabled/muted state exactly:
+  // a malformed address or missing password keeps the button muted, and the
+  // moment both are present it renders at full strength.
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const loginReady = emailValid && loginPassword.length > 0;
+  const registerReady = emailValid && validatePassword(password).valid;
+
 if (!portalReady || !shouldRender) return null;
 
   // Portal to <body>: ancestors with `backdrop-filter` (e.g. the shell top
@@ -231,7 +238,7 @@ if (!portalReady || !shouldRender) return null;
         onClick={handleModalClose}
       />
 
-      <div ref={panelRef} className={`relative flex w-full max-w-[960px] max-h-[90vh] bg-canvas rounded-2xl shadow-2xl overflow-hidden border border-border-subtle ${isClosing ? 'animate-scale-out' : 'animate-scale-in'}`}>
+      <div ref={panelRef} className={`relative flex w-full max-w-[960px] max-h-[90vh] bg-canvas rounded-2xl shadow-2xl overflow-hidden border border-border-default ${isClosing ? 'animate-scale-out' : 'animate-scale-in'}`}>
         {/* Close button */}
         <button
           onClick={handleModalClose}
@@ -255,18 +262,18 @@ if (!portalReady || !shouldRender) return null;
             />
           </video>
 
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/55 to-black/10" />
           <div className="absolute inset-0 bg-gradient-to-r from-transparent to-black/30" />
 
           <div className="relative z-10 w-full max-w-xs space-y-8 animate-fade-in">
-            <BrandLogo />
+            <BrandLogo tone="light" />
 
             <div className="space-y-3">
-              <h1 className="text-4xl font-medium tracking-tight text-text-primary whitespace-nowrap">
+              <h1 className="text-4xl font-semibold leading-tight tracking-tight text-white whitespace-nowrap">
                 Start Creating
               </h1>
-              <p className="text-text-secondary text-sm leading-relaxed px-1">
-                Follow these 3 quick steps to activate your studio and start recording.
+              <p className="text-white/85 text-sm leading-relaxed px-1">
+                Three quick steps to your studio.
               </p>
             </div>
 
@@ -283,7 +290,7 @@ if (!portalReady || !shouldRender) return null;
             name fields can exceed the dialog height at exactly the `lg` widths
             where the left hero appears, and clipping there trapped content
             with no way to reach it. The column scrolls instead. */}
-        <div className="flex-1 flex flex-col items-center justify-center py-10 lg:py-6 px-6 sm:px-12 lg:px-16 xl:px-20 overflow-y-auto">
+        <div className="flex-1 flex flex-col items-center justify-center py-10 lg:py-6 px-6 sm:px-12 lg:px-16 xl:px-20 overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div className="w-full max-w-xl space-y-7 lg:space-y-5 sm:space-y-8 animate-fade-in">
             {/* Header */}
             <div className="space-y-2">
@@ -291,21 +298,21 @@ if (!portalReady || !shouldRender) return null;
                 <BrandLogo size="sm" />
               </div>
                 <div>
-                <h2 className="text-3xl font-medium tracking-tight text-text-primary">
+                <h2 className="text-[28px] font-semibold leading-tight tracking-tight text-text-primary">
                   {step === 'chooser' ? 'Create New Profile' : step === 'forgot' ? 'Reset your password' : 'Enter your email'}
                 </h2>
                 {step === 'chooser' && (
-                  <p className="text-text-secondary text-sm mt-1">
+                  <p className="text-text-secondary text-sm leading-relaxed mt-1">
                     {title}
                   </p>
                 )}
                 {step === 'email' && (
-                  <p className="text-text-secondary text-sm mt-1">
+                  <p className="text-text-secondary text-sm leading-relaxed mt-1">
                     We&apos;ll log you in with your email.
                   </p>
                 )}
                 {step === 'forgot' && (
-                  <p className="text-text-secondary text-sm mt-1">
+                  <p className="text-text-secondary text-sm leading-relaxed mt-1">
                     Enter your email and we&apos;ll send you a reset link.
                   </p>
                 )}
@@ -327,7 +334,7 @@ if (!portalReady || !shouldRender) return null;
                 {/* Divider */}
                 <div className="relative">
                   <div className="absolute inset-0 flex items-center">
-                    <div className="w-full border-t border-white/10" />
+                    <div className="w-full border-t border-border-subtle" />
                   </div>
                   <div className="relative flex justify-center">
                     <span className="bg-canvas px-4 text-xs font-medium text-text-secondary uppercase tracking-widest">
@@ -400,7 +407,7 @@ if (!portalReady || !shouldRender) return null;
                 {/* Submit */}
                 <Button
                   onClick={handleEmailSubmit}
-                  disabled={isLoading}
+                  disabled={isLoading || !registerReady}
                   size="lg"
                   className="w-full"
                 >
@@ -412,7 +419,7 @@ if (!portalReady || !shouldRender) return null;
                   Already have an account?{' '}
                   <button
                     onClick={() => setStep('email')}
-                    className="relative text-white font-medium hover:underline after:absolute after:-inset-x-3 after:-inset-y-3 after:content-['']"
+                    className="relative text-accent-text font-medium hover:underline after:absolute after:-inset-x-3 after:-inset-y-3 after:content-['']"
                   >
                     Log in
                   </button>
@@ -439,7 +446,7 @@ if (!portalReady || !shouldRender) return null;
                 {/* Divider */}
                 <div className="relative">
                   <div className="absolute inset-0 flex items-center">
-                    <div className="w-full border-t border-white/10" />
+                    <div className="w-full border-t border-border-subtle" />
                   </div>
                   <div className="relative flex justify-center">
                     <span className="bg-canvas px-4 text-xs font-medium text-text-secondary uppercase tracking-widest">
@@ -495,7 +502,7 @@ if (!portalReady || !shouldRender) return null;
 
                 <Button
                   onClick={handleEmailSubmit}
-                  disabled={isLoading || !email || !loginPassword}
+                  disabled={isLoading || !loginReady}
                   size="lg"
                   className="w-full"
                 >
@@ -563,7 +570,7 @@ if (!portalReady || !shouldRender) return null;
 
                     <Button
                       onClick={handleForgotSubmit}
-                      disabled={isLoading || !email}
+                      disabled={isLoading || !emailValid}
                       size="lg"
                       className="w-full"
                     >

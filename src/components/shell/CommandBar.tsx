@@ -117,9 +117,9 @@ export function CommandBar() {
       {
         id: 'action-create',
         label: 'Create project',
-        description: 'Record a new video or import media to edit',
+        description: 'Record a new video or import media to remix',
         group: 'Actions',
-        keywords: ['create', 'new', 'plus', 'record', 'edit', 'import', 'video'],
+        keywords: ['create', 'new', 'plus', 'record', 'edit', 'remix', 'import', 'video'],
         onSelect: openCreateDialog,
       },
       {

@@ -24,7 +24,7 @@ function baseProps() {
 describe('EditorToolbar', () => {
   it('renders one labelled toolbar without repeating product branding', () => {
     render(<EditorToolbar {...baseProps()} />);
-    const toolbar = screen.getByRole('toolbar', { name: 'Editor actions' });
+    const toolbar = screen.getByRole('toolbar', { name: 'Remix actions' });
     expect(toolbar).toBeInTheDocument();
     expect(toolbar.textContent).not.toMatch(/supersmartx/i);
     expect(screen.queryByTestId('theme-toggle')).not.toBeInTheDocument();

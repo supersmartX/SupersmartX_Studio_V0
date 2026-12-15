@@ -26,9 +26,8 @@ vi.mock('@/features/edit/components/EditorWorkspaceHeader', () => ({
 }));
 vi.mock('@/features/edit/components/PreviewCompositor', () => ({ PreviewCompositor: () => null }));
 vi.mock('@/features/edit/components/InspectorTabs', () => ({ InspectorTabs: () => null }));
-vi.mock('@/features/edit/components/FramingLayoutBar', () => ({ FramingLayoutBar: () => null }));
+vi.mock('@/features/edit/components/FramingLayoutBar', () => ({ FramingLayoutBar: () => null, CanvasRatioBar: () => null }));
 vi.mock('@/features/edit/components/TransportBar', () => ({ TransportBar: () => null }));
-vi.mock('@/features/edit/components/CanvasAddMenu', () => ({ CanvasAddMenu: () => null }));
 
 /**
  * Rename in the editor must reach the server: the composition PUT carries the

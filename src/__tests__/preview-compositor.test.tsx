@@ -33,15 +33,25 @@ describe('PreviewCompositor rendering', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context);
 
     const onSelect = vi.fn();
+    const timeline = createDefaultTimeline();
+    timeline.tracks[0].clips.push({
+      id: 'clip-1',
+      mediaAssetId: 'asset-1',
+      startMs: 0,
+      durationMs: 1000,
+      trimInMs: 0,
+      trimOutMs: 0,
+      speed: 1,
+      volume: 1,
+    });
     const { unmount } = render(
       <PreviewCompositor
-        timeline={createDefaultTimeline()}
+        timeline={timeline}
         mediaById={new Map()}
         playheadMs={0}
         playing={false}
         framingEnabled
         selectedClipId={null}
-        selectedEmptyTrackId={null}
         framingPadding={0.08}
         onSelect={onSelect}
         onBeginTransform={vi.fn()}
@@ -149,7 +159,6 @@ describe('PreviewCompositor rendering', () => {
         playing={false}
         framingEnabled={false}
         selectedClipId={null}
-        selectedEmptyTrackId={null}
         framingPadding={0.08}
         onSelect={vi.fn()}
         onBeginTransform={vi.fn()}
@@ -241,7 +250,6 @@ describe('PreviewCompositor rendering', () => {
         playing={false}
         framingEnabled={false}
         selectedClipId={null}
-        selectedEmptyTrackId={null}
         framingPadding={0.08}
         onSelect={vi.fn()}
         onBeginTransform={vi.fn()}

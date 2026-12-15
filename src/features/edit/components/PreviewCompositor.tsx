@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { hasMirroredAudioClip, type ClipTransform, type CompositionClip, type CompositionTimeline } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 import {
@@ -16,7 +16,6 @@ import {
 import { DEFAULT_CLIP_TRANSFORM, deriveLayoutTransform, getLayoutSlotCount, getFramingSlots } from '@/features/edit/lib/timeline-ops';
 import { resolveClipCrop } from '@/features/edit/lib/framing';
 import { drawPremiumBackground } from '@/lib/composition';
-import { drawTemplateChrome } from '@/features/edit/lib/template-chrome';
 
 /** Layout effect that does not warn during SSR (client components still
  *  server-render once in Next.js). */
@@ -70,12 +69,8 @@ interface ActiveBox {  trackId: string;
   boxY: number;
   boxW: number;
   boxH: number;
-  /** An EMPTY FRAME: the track has no media at this time. Selectable, not draggable. */
-  empty?: boolean;
   /** A floating overlay LAYER: dragging its interior moves it (no source pan). */
   overlay?: boolean;
-  /** 1-based video frame index, drawn as a subtle badge in Directing Mode. */
-  frameIndex?: number;
 }
 
 interface ElementBoundsEntry {
@@ -94,25 +89,19 @@ export interface PreviewCompositorProps {
   /** The currently selected text overlay / caption (canvas elements). */
   selectedOverlayId?: string | null;
   selectedCaptionId?: string | null;
-  /** The currently selected EMPTY frame (track with no media at the playhead). */
-  selectedEmptyTrackId: string | null;
-  /** Centered-layout padding, so empty frames match the applied layout geometry. */
+  /** Centered-layout padding, so empty layout regions match the applied layout geometry. */
   framingPadding: number;
-  onSelect: (selection: { trackId: string; clipId: string | null } | null) => void;
+  onSelect: (selection: { trackId: string; clipId: string } | null) => void;
   /** Canvas element selection (text overlays and captions are real layers). */
   onSelectTextOverlay?: (id: string) => void;
   onSelectCaption?: (id: string) => void;
   /** Direct manipulation of text/caption layers on the canvas. */
   onMoveTextOverlay?: (id: string, patch: { x?: number; y?: number; fontSize?: number }) => void;
   onMoveCaption?: (id: string, y: number) => void;
-  /** Clicking empty canvas (no frame, layer or element) opens the Add Media action. */
-  onEmptyCanvas?: (point: { x: number; y: number }) => void;
   /** Called once at the start of an actual transform drag (history batch). */
   onBeginTransform: () => void;
   /** Called on every transform drag tick with the next full transform. */
   onTransform: (trackId: string, clipId: string, next: ClipTransform) => void;
-  /** Drag-and-drop media assignment/replace straight onto a frame. */
-  onDropAsset?: (assetId: string, trackId: string, clipId: string | null) => void;
   /** Keyboard Delete/Backspace on a selected clip (canvas focused). */
   onDeleteClip?: (trackId: string, clipId: string) => void;
   /** Keyboard Delete/Backspace on a selected text overlay / caption. */
@@ -205,17 +194,14 @@ export function PreviewCompositorImpl({
   selectedClipId,
   selectedOverlayId,
   selectedCaptionId,
-  selectedEmptyTrackId,
   framingPadding,
   onSelect,
   onSelectTextOverlay,
   onSelectCaption,
   onMoveTextOverlay,
   onMoveCaption,
-  onEmptyCanvas,
   onBeginTransform,
   onTransform,
-  onDropAsset,
   onDeleteClip,
   onDeleteTextOverlay,
   onDeleteCaption,
@@ -236,8 +222,6 @@ export function PreviewCompositorImpl({
   /** Wall-clock of the last completed paint — bounds the held-frame window. */
   const lastPaintAtRef = useRef(0);
   const [mediaRevision, setMediaRevision] = useState(0);
-  /** Empty frames from the last paint, for the DOM "Add media" affordances. */
-  const [emptyFrames, setEmptyFrames] = useState<Array<{ trackId: string; frameIndex: number; cx: number; cy: number }>>([]);
   // A repaint request from a media element only matters while the compositor
   // is mounted. The unmount sweep detaches elements (removeAttribute + load),
   // which fires their `error` listeners — without this guard that would set
@@ -260,20 +244,10 @@ export function PreviewCompositorImpl({
     () => [...timeline.tracks].sort((a, b) => a.order - b.order),
     [timeline],
   );
-  const frameIndexByTrack = useMemo(() => {
-    const map = new Map<string, number>();
-    let index = 0;
-    for (const track of sortedTracks) {
-      if (track.kind !== 'video') continue;
-      index += 1;
-      map.set(track.id, index);
-    }
-    return map;
-  }, [sortedTracks]);
 
   // Latest props for the playback draw loop.
-  const latest = useRef({ timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingPadding, sortedTracks, frameIndexByTrack });
-  latest.current = { timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingPadding, sortedTracks, frameIndexByTrack };
+  const latest = useRef({ timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, framingPadding, sortedTracks });
+  latest.current = { timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, framingPadding, sortedTracks };
 
   // Assets needed right now: every non-audio clip covering the playhead plus
   // the optional background asset.
@@ -579,22 +553,6 @@ export function PreviewCompositorImpl({
           ctx.fill();
           ctx.restore();
         }
-        const frameIndex = isOverlay ? 0 : (latest.current.frameIndexByTrack.get(track.id) ?? 0);
-        if (framingEnabled && !isOverlay && frameIndex > 0) {
-          // A quiet frame badge: identifies Frame 1/2/3 without a permanent
-          // chrome that would compete with the composition.
-          const badge = Math.max(16, Math.round(w * 0.026));
-          ctx.save();
-          ctx.fillStyle = 'rgba(0,0,0,0.55)';
-          roundRect(ctx, r.boxX + badge * 0.4, r.boxY + badge * 0.4, badge, badge, badge * 0.3);
-          ctx.fill();
-          ctx.fillStyle = 'rgba(255,255,255,0.85)';
-          ctx.font = `600 ${Math.round(badge * 0.55)}px Inter, system-ui, sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(String(frameIndex), r.boxX + badge * 0.9, r.boxY + badge * 0.95);
-          ctx.restore();
-        }
         // All active clip boxes are tracked so a click can select any of them.
         boxes.push({
           trackId: track.id,
@@ -605,7 +563,6 @@ export function PreviewCompositorImpl({
           boxW: r.boxW,
           boxH: r.boxH,
           overlay: isOverlay,
-          frameIndex,
         });
       }
 
@@ -619,51 +576,32 @@ export function PreviewCompositorImpl({
         if (v && !v.paused) { try { v.pause(); } catch { /* ignore */ } }
       }
 
-      // EMPTY FRAMES: video tracks without media at the playhead still render
-      // as their layout slot — a real, selectable frame region. Only slots the
+      // EMPTY LAYOUT REGIONS: video tracks without media at the playhead
+      // still show their layout region as a dashed outline. Only slots the
       // layout actually defines are drawn (a stray empty track beyond the
-      // layout's slot count is not a frame of this layout).
+      // layout's slot count is not part of this layout).
       const layout = tl.framingLayout ?? 'solo';
       const slotCount = getLayoutSlotCount(layout);
       const slots = getFramingSlots(tl, timeMs);
-      const nextEmptyFrames: Array<{ trackId: string; frameIndex: number; cx: number; cy: number }> = [];
       slots.forEach((slot, index) => {
-        if (slot.clip) return; // occupied frames were drawn in the track loop
+        if (slot.clip) return; // occupied regions were drawn in the track loop
         if (index >= slotCount) return;
         const t = deriveLayoutTransform(layout, index, latest.current.framingPadding, tl.aspectRatio);
-        // The empty frame IS the slot box: paint the frame region itself, never
-        // the source-fitted rect. Empty frames have no source, so fitting the
-        // 16:9 stand-in with 'contain' shrank the painted box to a band in the
-        // middle of the slot (427x240 inside a 427x720 Trio column at 16:9),
-        // while the hit target and the Navigator used the full slot.
+        // The outline IS the slot box: paint the region itself, never the
+        // source-fitted rect. Empty regions have no source, so fitting the
+        // 16:9 stand-in with 'contain' shrank the painted box to a band in
+        // the middle of the slot (427x240 inside a 427x720 Trio column at 16:9).
         const r = computeDrawRect(16, 9, w, h, { ...DEFAULT_CLIP_TRANSFORM, ...t });
         const box = { x: r.boxX, y: r.boxY, w: r.boxW, h: r.boxH };
-        const isSelected = latest.current.selectedEmptyTrackId === slot.trackId;
         ctx.save();
         ctx.setLineDash([10, 7]);
-        ctx.strokeStyle = isSelected ? 'rgba(192,133,82,0.95)' : 'rgba(255,255,255,0.3)';
+        ctx.strokeStyle = 'rgba(255,255,255,0.3)';
         ctx.lineWidth = Math.max(2, w * 0.003);
         roundRect(ctx, box.x + 6, box.y + 6, Math.max(10, box.w - 12), Math.max(10, box.h - 12), 10);
         ctx.stroke();
         ctx.setLineDash([]);
-        // The "+ Add media" affordance is a real DOM button over the canvas
-        // (see `emptyFrames` below) so it can be clicked and focused; painting
-        // it here too would show it twice and make it unclickable.
         ctx.restore();
-        boxes.push({ trackId: slot.trackId, clipId: '', clipLabel: '', boxX: box.x, boxY: box.y, boxW: box.w, boxH: box.h, empty: true, frameIndex: index + 1 });
-        nextEmptyFrames.push({
-          trackId: slot.trackId,
-          frameIndex: index + 1,
-          cx: (box.x + box.w / 2) / w,
-          cy: (box.y + box.h / 2) / h,
-        });
       });
-      setEmptyFrames((prev) => (prev.length === nextEmptyFrames.length
-        && prev.every((f, i) => f.trackId === nextEmptyFrames[i].trackId
-          && Math.abs(f.cx - nextEmptyFrames[i].cx) < 0.001
-          && Math.abs(f.cy - nextEmptyFrames[i].cy) < 0.001)
-        ? prev
-        : nextEmptyFrames));
 
       boxesRef.current = boxes;
 
@@ -691,10 +629,6 @@ export function PreviewCompositorImpl({
         }
       }
       captionBoxesRef.current = captionEntries;
-
-      // Template chrome LAST (same drawTemplateChrome the MP4 export uses),
-      // before snap guides so guides stay visible above it during a drag.
-      drawTemplateChrome(ctx, tl, w, h);
 
       // Move-snapping guides, visible only during an active move gesture.
       const guides = snapGuidesRef.current;
@@ -733,7 +667,7 @@ export function PreviewCompositorImpl({
   useEffect(() => {
     const raf = requestAnimationFrame(() => drawRef.current());
     return () => cancelAnimationFrame(raf);
-  }, [timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, selectedEmptyTrackId, framingEnabled, framingPadding, mediaRevision]);
+  }, [timeline, mediaById, playheadMs, playing, selectedClipId, selectedOverlayId, selectedCaptionId, framingEnabled, framingPadding, mediaRevision]);
 
   // A canvas resize (e.g. an aspect-ratio change) reallocates the bitmap and
   // wipes it. Repaint synchronously in the same commit so the cleared frame
@@ -763,7 +697,7 @@ export function PreviewCompositorImpl({
     //    Checked first so the knob is grabbable even where it overlaps
     //    another box.
     if (selectedClipId) {
-      const selBox = boxesRef.current.find((b) => b.clipId === selectedClipId && !b.empty);
+      const selBox = boxesRef.current.find((b) => b.clipId === selectedClipId);
       if (selBox) {
         const knob = rotateKnobRadius(canvas.width) + HIT_TOLERANCE_PX;
         const knobX = selBox.boxX + selBox.boxW / 2;
@@ -848,7 +782,7 @@ export function PreviewCompositorImpl({
       return;
     }
 
-    // 2) Frames and floating layers.
+    // 2) Clips and floating layers.
     // Topmost first: boxes were collected in draw order (bottom track first).
     const boxes = [...boxesRef.current].reverse();
     const handleSize = resizeHandleSize(canvas.width) + HIT_TOLERANCE_PX;
@@ -857,24 +791,15 @@ export function PreviewCompositorImpl({
       const inside = p.x >= b.boxX && p.x <= b.boxX + b.boxW && p.y >= b.boxY && p.y <= b.boxY + b.boxH;
       if (!inside) continue;
       const onHandle = p.x >= b.boxX + b.boxW - handleSize && p.y >= b.boxY + b.boxH - handleSize;
-      // Frame regions are selectable but fixed. Floating overlay layers use
-      // the same hit boxes and remain directly movable.
       if (onHandle) hit = { box: b, mode: 'resize' };
       else hit = { box: b, mode: 'move' };
       break;
     }
     if (!hit) {
       onSelect(null);
-      // Clicking empty canvas area: offer the Add Media action for exactly
-      // where the user clicked (normalized canvas coordinates).
-      onEmptyCanvas?.({ x: p.x / Math.max(1, canvas.width), y: p.y / Math.max(1, canvas.height) });
       return;
     }
-    onSelect({ trackId: hit.box.trackId, clipId: hit.box.empty ? null : hit.box.clipId });
-    // Empty frame regions have no transform to move yet. Occupied frames and
-    // floating layers both use the same transform gesture; frame dragging is
-    // optional and preserves the selected frame's resize/position controls.
-    if (hit.box.empty) return;
+    onSelect({ trackId: hit.box.trackId, clipId: hit.box.clipId });
     const clip = timeline.tracks.find((t) => t.id === hit!.box.trackId)?.clips.find((c) => c.id === hit!.box.clipId);
     dragRef.current = {
       trackId: hit.box.trackId,
@@ -928,7 +853,7 @@ export function PreviewCompositorImpl({
         return;
       }
       if (selectedClipId) {
-        const box = boxesRef.current.find((b) => b.clipId === selectedClipId && !b.empty);
+        const box = boxesRef.current.find((b) => b.clipId === selectedClipId);
         const clip = timeline.tracks.flatMap((t) => t.clips.map((c) => ({ track: t, clip: c })))
           .find((entry) => entry.clip.id === selectedClipId)?.clip;
         if (box && clip) {
@@ -959,7 +884,7 @@ export function PreviewCompositorImpl({
       }
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && selectedClipId && onDeleteClip && framingEnabled) {
-      const box = boxesRef.current.find((b) => b.clipId === selectedClipId && !b.empty);
+      const box = boxesRef.current.find((b) => b.clipId === selectedClipId);
       if (box) {
         e.preventDefault();
         onDeleteClip(box.trackId, box.clipId);
@@ -968,12 +893,10 @@ export function PreviewCompositorImpl({
     }
     if (e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
-    const target = boxesRef.current.find((box) => box.empty) ?? boxesRef.current[0];
+    const target = boxesRef.current[0];
     if (target) {
-      onSelect({ trackId: target.trackId, clipId: target.empty ? null : target.clipId });
-      return;
+      onSelect({ trackId: target.trackId, clipId: target.clipId });
     }
-    onEmptyCanvas?.({ x: 0.5, y: 0.5 });
   };
 
   const onCanvasPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -1108,26 +1031,6 @@ export function PreviewCompositorImpl({
     try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
   };
 
-  // Drag-and-drop media assignment: drop an asset directly onto a frame —
-  // empty frames get media, occupied frames are replaced in place.
-  const isMediaDrag = (e: ReactDragEvent<HTMLCanvasElement>) =>
-    Array.from(e.dataTransfer.types || []).includes('application/x-sxs-media-asset');
-
-  const onCanvasDragOver = (e: ReactDragEvent<HTMLCanvasElement>) => {
-    if (onDropAsset && isMediaDrag(e)) e.preventDefault();
-  };
-
-  const onCanvasDrop = (e: ReactDragEvent<HTMLCanvasElement>) => {
-    if (!onDropAsset || !isMediaDrag(e)) return;
-    e.preventDefault();
-    const assetId = e.dataTransfer.getData('application/x-sxs-media-asset');
-    if (!assetId) return;
-    const p = toCanvasPx(e as unknown as ReactPointerEvent<HTMLCanvasElement>);
-    const boxes = [...boxesRef.current].reverse();
-    const box = boxes.find((b) => p.x >= b.boxX && p.x <= b.boxX + b.boxW && p.y >= b.boxY && p.y <= b.boxY + b.boxH);
-    if (box) onDropAsset(assetId, box.trackId, box.empty ? null : box.clipId);
-  };
-
   return (
     <>
       <canvas
@@ -1137,7 +1040,7 @@ export function PreviewCompositorImpl({
         style={{ width: cssWidth, height: cssHeight, touchAction: 'none' }}
         className={`block bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/70 ${framingEnabled ? 'cursor-default' : ''}`}
         role="img"
-        aria-label="Composition preview. Press Enter to select the first frame; arrow keys move the selected frame; use Add media to add assets."
+        aria-label="Composition preview. Press Enter to select the first clip; arrow keys move the selected clip."
         aria-keyshortcuts="Enter Space ArrowLeft ArrowRight ArrowUp ArrowDown Delete"
         tabIndex={0}
         data-testid="preview-compositor"
@@ -1147,31 +1050,8 @@ export function PreviewCompositorImpl({
         onPointerCancel={endCanvasGesture}
         onLostPointerCapture={endCanvasGesture}
         onKeyDown={onCanvasKeyDown}
-        onDragOver={onCanvasDragOver}
-        onDrop={onCanvasDrop}
       />
       <div ref={poolHostRef} className="hidden" aria-hidden="true" />
-      {/* Real (DOM) affordance over each empty frame: the canvas paints an
-          "+ Add media" label, but only a real element can be clicked,
-          focused and reached by keyboard. It opens the Add media popover
-          anchored at that frame. */}
-      {framingEnabled && emptyFrames.length > 0 && (
-        <div className="pointer-events-none absolute inset-0 z-10">
-          {emptyFrames.map((frame) => (
-            <button
-              key={frame.trackId}
-              type="button"
-              data-testid="empty-frame-add-media"
-              aria-label={`Add media to frame ${frame.frameIndex}`}
-              onClick={() => onEmptyCanvas?.({ x: frame.cx, y: frame.cy })}
-              className="pointer-events-auto absolute flex h-9 w-9 items-center justify-center rounded-full border border-white/30 bg-black/55 text-lg leading-none text-white/90 shadow-lg backdrop-blur-sm transition hover:scale-105 hover:border-accent hover:bg-accent hover:text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              style={{ left: `${frame.cx * 100}%`, top: `${frame.cy * 100}%`, transform: 'translate(-50%, -50%)' }}
-            >
-              <span aria-hidden>+</span>
-            </button>
-          ))}
-        </div>
-      )}
     </>
   );
 }

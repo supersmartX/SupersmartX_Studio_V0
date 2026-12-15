@@ -22,9 +22,11 @@
  * working via read-time compatibility in local-projects-store). Version 6
  * adds `backup-sessions`: background cloud-backup state for device media
  * (one row per media item, keyed by mediaId) so an interrupted upload can be
- * resumed after a refresh. Version 7 adds `brand-assets`: the local-first
- * brand kit (colors, text presets, logos, stings). The store set of versions
- * 1–6 is preserved untouched — never rename existing stores.
+ * resumed after a refresh. Version 7 previously added a `brand-assets`
+ * store; the Brand feature is retired, so new databases no longer create it.
+ * Any pre-existing `brand-assets` store in an existing browser database is
+ * left untouched. The store set of versions 1–6 is preserved untouched —
+ * never rename existing stores.
  */
 
 export const STUDIO_DB_NAME = 'sxs-studio';
@@ -37,7 +39,6 @@ export const RECORDING_SESSIONS_STORE = 'recording-sessions';
 export const LOCAL_PROJECTS_STORE = 'local-projects';
 export const LOCAL_MEDIA_STORE = 'local-media';
 export const BACKUP_SESSIONS_STORE = 'backup-sessions';
-export const BRAND_ASSETS_STORE = 'brand-assets';
 
 export function openStudioDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -104,14 +105,6 @@ export function openStudioDatabase(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(BACKUP_SESSIONS_STORE)) {
         const store = db.createObjectStore(BACKUP_SESSIONS_STORE, { keyPath: 'mediaId' });
         store.createIndex('projectId', 'projectId', { unique: false });
-      }
-
-      // v7: local-first Brand kit. One row per asset, keyed by id; blobs for
-      // logos and audio stings travel in the row (structured clone), so the
-      // kit works offline and never touches the media library until applied.
-      if (!db.objectStoreNames.contains(BRAND_ASSETS_STORE)) {
-        const store = db.createObjectStore(BRAND_ASSETS_STORE, { keyPath: 'id' });
-        store.createIndex('kind', 'kind', { unique: false });
       }
     };
 

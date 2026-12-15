@@ -132,4 +132,23 @@ describe('SaveQueue', () => {
     await vi.waitFor(() => expect(failed).toHaveBeenCalledWith(1, { ok: false }));
     expect(queue.busy).toBe(false);
   });
+
+  it('cancelQueued drops the coalesced follow-up so no draft write follows a discard', async () => {
+    const resolvers: Array<(outcome: SaveOutcome) => void> = [];
+    const persist = vi.fn((revision: number) => new Promise<SaveOutcome>((resolve) => {
+      resolvers.push(resolve);
+      void revision;
+    }));
+    const queue = new SaveQueue(persist, () => {}, () => {});
+
+    queue.enqueue(1);
+    queue.enqueue(2);
+    queue.cancelQueued();
+    resolvers[0]({ ok: true });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(queue.busy).toBe(false);
+  });
 });

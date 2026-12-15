@@ -137,17 +137,14 @@ export const VolumeControl = memo(function VolumeControl({ volume, onChange, lab
   );
 });
 
-/** Visual media (video or image) — the filter CanvasAddMenu and
- *  EmptyFramePanel both apply to project media. */
+/** Visual media (video or image) in the project media list. */
 export function isVisualMedia(m: { type: string }): boolean {
   return m.type === 'video' || m.type === 'image';
 }
 
 /**
  * Hidden file input with an uploading-aware label — the shared upload control
- * used by the canvas add menu and the empty-frame panel. `accept` is caller-
- * supplied on purpose: an empty video frame accepts video/image only, while
- * the general add menu also accepts audio.
+ * used by the editor media import.
  */
 export const MediaUploadInput = memo(function MediaUploadInput({ accept, uploading, onFile, ariaLabel, className = '' }: {
   accept: string;

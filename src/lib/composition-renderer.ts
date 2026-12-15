@@ -8,7 +8,7 @@ import { resolveClipCrop, FULL_SOURCE_CROP, type SourceCrop } from '@/features/e
 import { recordExportTelemetry } from '@/lib/export/export-telemetry';
 import { getExportHardwareAcceleration } from '@/lib/export/browser-support';
 import { drawPremiumBackground } from '@/lib/composition';
-import { drawTemplateChrome } from '@/features/edit/lib/template-chrome';
+import { createWatermarkCanvas } from '@/lib/export/export-watermark';
 import type { PremiumVisualConfig } from '@/config/composition-presets';
 
 export interface RenderCompositionOptions {
@@ -21,6 +21,8 @@ export interface RenderCompositionOptions {
   signal?: AbortSignal;
   onProgress?: (progress: number, stage: string) => void;
   includeAudio?: boolean;
+  /** Free/guest exports carry the SupersmartX watermark burned into every frame. */
+  watermark?: boolean;
 }
 
 export interface RenderCompositionResult {
@@ -583,11 +585,13 @@ export async function renderCompositionToMp4(opts: RenderCompositionOptions): Pr
   }
 
   // Render frames
+  const watermarkCanvas = opts.watermark ? createWatermarkCanvas(width, height) : null;
   for (let frame = 0; frame < totalFrames; frame++) {
     throwIfAborted(signal);
     const timeMs = Math.round((frame / fps) * 1000);
     const timeSec = timeMs / 1000;
     await renderFrame(ctx, timeline, loaded, timeMs, width, height, signal);
+    if (watermarkCanvas) ctx.drawImage(watermarkCanvas, 0, 0);
     const frameDur = 1 / fps;
     await videoSource.add(timeSec, frameDur);
     if (frame % 3 === 0) {
@@ -761,11 +765,6 @@ async function renderFrame(
       drawCaption(ctx, caption, w, h);
     }
   }
-
-  // Template chrome LAST: this is the same canvas furniture the live preview
-  // draws (drawTemplateChrome in PreviewCompositor), so the exported MP4
-  // carries exactly the template/brand/hook the editor showed.
-  drawTemplateChrome(ctx, timeline, w, h);
 
   ctx.restore();
 }

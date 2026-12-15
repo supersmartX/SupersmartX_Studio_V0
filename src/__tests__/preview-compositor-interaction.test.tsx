@@ -77,7 +77,6 @@ function renderCompositor(props: {
       selectedClipId={props.selectedClipId ?? null}
       selectedOverlayId={props.selectedOverlayId ?? null}
       selectedCaptionId={props.selectedCaptionId ?? null}
-      selectedEmptyTrackId={null}
       framingPadding={0.08}
       onSelect={vi.fn()}
       onBeginTransform={props.onBeginTransform ?? vi.fn()}

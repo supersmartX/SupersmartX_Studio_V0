@@ -203,6 +203,11 @@ async function processQueueItem(item: BackupQueueItem): Promise<void> {
     session.updatedAt = new Date().toISOString();
     await saveSession(session);
 
+    const blob = await getBlobForMediaId(session.deviceProjectId, mediaId);
+    if (!blob) {
+      throw new MediaUploadError('Local media blob not found on this device. Re-import the file, then retry the backup.');
+    }
+
     if (session.r2Key && session.uploadId && session.partCount) {
       const resumeRes = await fetch('/api/media-assets/resume', {
         method: 'POST',
@@ -225,7 +230,7 @@ async function processQueueItem(item: BackupQueueItem): Promise<void> {
       const partUrls = resume.parts.map((p: { url: string }) => p.url);
       const uploadedPartIndexes = resume.uploadedParts.map((p: number) => p - 1);
 
-      await uploadBlobParts(await getBlobForMediaId(mediaId), {
+        await uploadBlobParts(blob, {
         partUrls,
         partSize: resume.partSize,
         partCount: resume.partCount,
@@ -241,7 +246,7 @@ async function processQueueItem(item: BackupQueueItem): Promise<void> {
       const presignRes = await fetch('/api/media-assets/presign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fileName, contentType, sizeBytes: (await getBlobForMediaId(mediaId)).size }),
+        body: JSON.stringify({ fileName, contentType, sizeBytes: blob.size }),
       });
       const presign = await presignRes.json().catch(() => ({} as any));
       if (!presignRes.ok) {
@@ -271,7 +276,7 @@ async function processQueueItem(item: BackupQueueItem): Promise<void> {
       await saveSession(session);
 
       if (presign.multipart) {
-        await uploadBlobParts(await getBlobForMediaId(mediaId), {
+      await uploadBlobParts(blob, {
           partUrls: presign.multipart.partUrls,
           partSize: presign.multipart.partSize,
           partCount: presign.multipart.partCount,
@@ -290,7 +295,6 @@ async function processQueueItem(item: BackupQueueItem): Promise<void> {
         // "Complete failed" instead of the real storage error. Transient
         // failures are retried with backoff, exactly like uploadBlobParts'
         // per-part retries.
-        const blob = await getBlobForMediaId(mediaId);
         for (let attempt = 1; ; attempt++) {
           try {
             await xhrPut(presign.uploadUrl, blob, presign.contentType, undefined, (loaded, total) => {
@@ -348,13 +352,17 @@ async function processQueueItem(item: BackupQueueItem): Promise<void> {
   }
 }
 
-async function getBlobForMediaId(mediaId: string): Promise<Blob> {
+async function getBlobForMediaId(projectId: string, mediaId: string): Promise<Blob | null> {
   return new Promise((resolve, reject) => {
     openStudioDatabase().then((db) => {
       const tx = db.transaction([LOCAL_MEDIA_STORE], 'readonly');
       const store = tx.objectStore(LOCAL_MEDIA_STORE);
-      const request = store.get(mediaId);
-      request.onsuccess = () => { db.close(); resolve(request.result?.blob); };
+      // local-media is keyed by the compound [projectId, id] keyPath (see
+      // studio-db / saveLocalProject's put) — a scalar get(mediaId) can
+      // never match, which resolved undefined here and crashed every backup
+      // at presign reading `.size`.
+      const request = store.get([projectId, mediaId]);
+      request.onsuccess = () => { db.close(); resolve(request.result?.blob ?? null); };
       request.onerror = () => { db.close(); reject(request.error); };
     }).catch(reject);
   });
@@ -450,6 +458,23 @@ export async function resumePendingBackups(): Promise<void> {
       if (session.r2Key && session.uploadId) {
         await abortUpload(session.r2Key, session.uploadId);
       }
+      // Sessions poisoned by the compound-key blob lookup bug (the banner
+      // repeated on every editor open) get one automatic retry now that the
+      // lookup is fixed; genuine failures (e.g. plan-denied presign) stay
+      // parked until the user presses Retry.
+      if (session.error?.startsWith('TypeError: Cannot read properties of undefined')) {
+        session.status = 'pending';
+        session.error = undefined;
+        session.progress = 0;
+        session.r2Key = undefined;
+        session.uploadId = undefined;
+        session.partCount = undefined;
+        session.partSize = undefined;
+        session.uploadedPartIndexes = undefined;
+        session.updatedAt = new Date().toISOString();
+        await saveSession(session);
+        item.session = session;
+      }
       continue;
     }
 
@@ -488,7 +513,7 @@ export async function retryBackup(mediaId: string): Promise<void> {
   if (existingIndex >= 0) {
     queue[existingIndex].session = session;
   } else {
-    const mediaItem = await getBlobForMediaId(mediaId);
+    const mediaItem = await getBlobForMediaId(session.deviceProjectId, mediaId);
     if (!mediaItem) {
       session.status = 'needs-attention';
       session.error = 'Local media blob not found';

@@ -5,7 +5,6 @@ import {
   useCallback,
   useContext,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -96,17 +95,11 @@ type ShellContextValue = {
   /** Global sign-in callback URL for the auth CTA */
   authCallbackUrl: string;
   setAuthCallbackUrl: (url: string) => void;
-  /**
-   * Route through the active workspace navigation guard. When the guard is
-   * absent (no dirty editor) the default navigation runs immediately.
-   */
+  /** Programmatic navigation shared by the top bar and command bar. */
   requestNavigation: (target: NavigationTarget) => void;
-  registerNavigationGuard: (guard: NavigationGuard | null) => void;
 };
 
 export type NavigationTarget = { href: string } | { back: true };
-/** Returns true when the guard handled (blocked) the navigation. */
-export type NavigationGuard = (target: NavigationTarget) => boolean;
 
 const ShellContext = createContext<ShellContextValue | null>(null);
 
@@ -122,14 +115,8 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   // "Projects are home": the sign-in CTA lands creators in their workspace.
   const [authCallbackUrl, setAuthCallbackUrl] = useState<string>('/projects');
   const router = useRouter();
-  const navigationGuardRef = useRef<NavigationGuard | null>(null);
-
-  const registerNavigationGuard = useCallback((guard: NavigationGuard | null) => {
-    navigationGuardRef.current = guard;
-  }, []);
 
   const requestNavigation = useCallback((target: NavigationTarget) => {
-    if (navigationGuardRef.current?.(target)) return;
     if ('href' in target) router.push(target.href);
     else window.history.back();
   }, [router]);
@@ -164,7 +151,6 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       authCallbackUrl,
       setAuthCallbackUrl,
       requestNavigation,
-      registerNavigationGuard,
     }),
     [
       commandBarOpen,
@@ -182,7 +168,6 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       workspaceHeader,
       authCallbackUrl,
       requestNavigation,
-      registerNavigationGuard,
     ],
   );
 

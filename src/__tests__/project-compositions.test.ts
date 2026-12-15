@@ -27,6 +27,71 @@ describe('project-compositions', () => {
     expect(t).not.toHaveProperty('platformTemplate');
   });
 
+  it('drops retired template and brand fields while preserving legacy project content', () => {
+    const base = createDefaultTimeline();
+    base.tracks[0].clips.push({
+      id: 'clip-1',
+      mediaAssetId: 'asset-1',
+      startMs: 0,
+      durationMs: 5000,
+      trimInMs: 0,
+      trimOutMs: 0,
+      speed: 1,
+      volume: 1,
+      transform: { x: 0, y: 0, width: 0.5, height: 1, scale: 1, opacity: 1, fit: 'contain' },
+    });
+    const t = normalizeTimeline({
+      ...base,
+      framingLayout: 'split',
+      premiumVisual: {
+        background: '#101820',
+        backgroundSecondary: '#000000',
+        backgroundStyle: 'solid',
+        frameRadius: 12,
+        framePadding: 0.05,
+        frameShadow: 'soft',
+        innerHighlight: true,
+        webcamLayout: 'split',
+        captionTreatment: 'pill',
+      },
+      textOverlays: [{
+        id: 'tpl-ugc-hook-headline',
+        startMs: 0,
+        endMs: 5000,
+        text: 'Legacy headline',
+        x: 0.5,
+        y: 0.5,
+        fontSize: 48,
+        fontFamily: 'Inter, sans-serif',
+        color: '#ffffff',
+        backgroundColor: 'transparent',
+        fontWeight: 'bold',
+        align: 'center',
+        opacity: 1,
+      }],
+      templateId: 'ugc-hook',
+      templateHookText: 'Legacy hook',
+      brand: {
+        primaryColor: '#c08552',
+        secondaryColor: '#111113',
+        textColor: '#fafafa',
+        displayName: 'Legacy brand',
+        handle: '@legacy',
+        verified: true,
+        logoUrl: null,
+      },
+    });
+
+    expect(t).not.toHaveProperty('templateId');
+    expect(t).not.toHaveProperty('templateHookText');
+    expect(t).not.toHaveProperty('brand');
+    expect(t.framingLayout).toBe('split');
+    expect(t.premiumVisual?.background).toBe('#101820');
+    expect(t.tracks[0].clips[0]).toEqual(expect.objectContaining({ id: 'clip-1', mediaAssetId: 'asset-1' }));
+    expect(t.tracks[0].clips[0].transform).toEqual(expect.objectContaining({ width: 0.5, fit: 'contain' }));
+    expect(t.textOverlays?.[0]).toEqual(expect.objectContaining({ id: 'tpl-ugc-hook-headline', text: 'Legacy headline' }));
+  });
+
   it('normalizes clips, clamps values, and sorts by startMs', () => {
     const t = normalizeTimeline({
       aspectRatio: '9:16',

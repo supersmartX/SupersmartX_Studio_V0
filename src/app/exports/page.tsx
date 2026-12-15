@@ -10,6 +10,7 @@ import { isActiveJobStatus, isTerminalJobStatus } from '@/lib/export/job-transit
 import type { ExportJobStatus } from '@/types/db';
 import { ExportsWorkspaceHeader } from '@/components/exports/ExportsWorkspaceHeader';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { ViewToggle, type ViewMode } from '@/components/ui/ViewToggle';
 
 export const dynamic = 'force-dynamic';
@@ -409,7 +410,7 @@ export default function ExportsPage() {
   return (
     <AppShell>
       <ExportsWorkspaceHeader />
-      <div className="h-full overflow-y-auto custom-scrollbar">
+      <div className="h-full overflow-y-auto overflow-x-hidden custom-scrollbar">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
 
           {error && <div role="alert" aria-live="assertive" className="rounded-button border border-red-500/20 bg-red-500/10 px-4 py-2 text-sm text-red-300">{error}</div>}
@@ -439,26 +440,24 @@ export default function ExportsPage() {
           )}
 
           {status !== 'authenticated' ? (
-            <div className="rounded-card border border-dashed border-border-default bg-surface-raised p-10 text-center">
-              <ExportsIcon className="w-8 h-8 text-text-muted mx-auto mb-3" />
-              <h2 className="text-base font-semibold text-text-primary">No exports yet</h2>
-              <p className="mt-2 text-sm text-text-muted max-w-md mx-auto">When you export a recording or editor timeline, the rendered output will appear here. Exports are saved to your account, so signing in restores your export history on any device.</p>
-              <div className="mt-5 flex items-center justify-center gap-3">
-                <Link href="/studio" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-white shadow-sm shadow-accent/20 transition-all hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">Open Studio</Link>
-              </div>
-            </div>
+            <EmptyState
+              icon={<ExportsIcon className="w-6 h-6" />}
+              title="No exports yet"
+              description="Rendered videos appear here. Sign in to sync export history across devices."
+            >
+              <Link href="/studio" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-white shadow-sm shadow-accent/20 transition-all hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">Open Studio</Link>
+            </EmptyState>
           ) : loading ? (
             <div className="rounded-card border border-border-subtle bg-surface-raised p-8 text-sm text-text-muted" role="status" aria-live="polite">Loading exports…</div>
           ) : nothingAtAll && tab === 'all' ? (
-            <div className="rounded-card border border-dashed border-border-default bg-surface-raised p-10 text-center">
-              <ExportsIcon className="w-8 h-8 text-text-muted mx-auto mb-3" />
-              <h2 className="text-base font-semibold text-text-primary">No exports yet</h2>
-              <p className="mt-2 text-sm text-text-muted max-w-md mx-auto">When you export a recording or editor timeline, the rendered output will appear here.</p>
-              <div className="mt-5 flex items-center justify-center gap-3">
-                <Link href="/studio" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-white shadow-sm shadow-accent/20 transition-all hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">Open Studio</Link>
-                <Link href="/projects" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border-default bg-elevated px-4 text-sm font-medium text-text-primary transition-all hover:border-border-strong hover:bg-overlay focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">View Projects</Link>
-              </div>
-            </div>
+            <EmptyState
+              icon={<ExportsIcon className="w-6 h-6" />}
+              title="No exports yet"
+              description="Rendered videos appear here."
+            >
+              <Link href="/studio" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-accent px-4 text-sm font-medium text-white shadow-sm shadow-accent/20 transition-all hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">Open Studio</Link>
+              <Link href="/projects" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-border-default bg-elevated px-4 text-sm font-medium text-text-primary transition-all hover:border-border-strong hover:bg-overlay focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98]">View Projects</Link>
+            </EmptyState>
           ) : (
             <div className="space-y-6">
               {showJobs && (
@@ -534,9 +533,9 @@ export default function ExportsPage() {
                                         <Link
                                           href={`/studio/editor/${encodeURIComponent(job.config.projectId)}`}
                                           className="px-2.5 py-1.5 rounded-button border border-border-default bg-surface-base text-xs hover:bg-surface-overlay"
-                                          title="Re-encoding runs in your browser, so retrying reopens the editor"
+                                          title="Re-encoding runs in your browser, so retrying reopens Remix"
                                         >
-                                          Retry in Editor
+                                          Retry in Remix
                                         </Link>
                                       ) : (
                                         <Link
@@ -616,7 +615,7 @@ export default function ExportsPage() {
                                   href={`/studio/editor/${encodeURIComponent(job.config.projectId)}`}
                                   className="self-start rounded-button border border-border-default bg-surface-base px-2.5 py-1.5 text-xs hover:bg-surface-overlay"
                                 >
-                                  Retry in Editor
+                                  Retry in Remix
                                 </Link>
                               ) : (
                                   <Link
@@ -650,7 +649,7 @@ export default function ExportsPage() {
               {showExports && (
                 exportsList.length === 0 ? (
                   <div className="rounded-card border border-dashed border-border-default bg-surface-raised px-4 py-8 text-center text-sm text-text-muted">
-                    {tab === 'completed' ? 'No completed exports yet.' : 'No completed exports in the last 100 records.'}
+                    No completed exports yet.
                   </div>
                 ) : (
                   <div className="rounded-card border border-border-subtle bg-surface-raised overflow-hidden">

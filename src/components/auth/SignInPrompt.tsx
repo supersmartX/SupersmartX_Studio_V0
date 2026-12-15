@@ -6,7 +6,7 @@ import { useSession } from 'next-auth/react';
 import { AuthModal } from '@/components/auth/AuthModal';
 
 /**
- * Sign-in surface for auth-gated pages (Editor, Settings, Billing). Rendered
+ * Sign-in surface for auth-gated pages (Remix, Settings, Billing). Rendered
  * by /auth/signin with the originally requested screen as callbackUrl. The
  * login modal opens automatically — an unauthenticated visitor must see a
  * sign-in prompt, never a silent redirect to the landing page. Closing the

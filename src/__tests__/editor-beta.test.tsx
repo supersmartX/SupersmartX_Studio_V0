@@ -22,10 +22,10 @@ vi.mock('@/features/edit/components/EditorToolbar', () => ({
 }));
 
 /**
- * The editor ships as a beta, so its status must be visible everywhere a
- * creator decides to enter it: a Beta badge beside the project title in the
- * shared workspace header, and a Beta tag on the Edit segment of the
- * Record/Edit switcher. Pins both against the real publishing path.
+ * The editor ships as a beta, so its status must be visible where a creator
+ * decides to enter it: a Beta badge beside the project title in the shared
+ * workspace header. (A former header Record/Edit switcher carrying a Beta
+ * tag no longer exists; the workspace-header badge is the surviving mark.)
  */
 const noop = () => {};
 
@@ -54,30 +54,5 @@ describe('editor beta marking', () => {
 
     expect(screen.getByTestId('workspace-title-badge')).toHaveTextContent('Beta');
     expect(screen.getByRole('heading', { name: 'Product demo' })).toBeInTheDocument();
-  });
-
-  it('tags the Edit segment of the header switcher while Record stays plain', () => {
-    render(
-      <ShellProvider>
-        <EditorWorkspaceHeader
-          projectTitle="Product demo"
-          projectId="local-1"
-          saveStatus="saved"
-          canUndo={false}
-          canRedo={false}
-          onUndo={noop}
-          onRedo={noop}
-          canExport={false}
-          exporting={false}
-          onExport={noop}
-          onCancelExport={noop}
-        />
-        <AppTopBar contextualOnly />
-        <CommandBar />
-      </ShellProvider>,
-    );
-
-    expect(screen.getByTestId('segmented-option-edit').textContent).toContain('Beta');
-    expect(screen.getByTestId('segmented-option-record').textContent).not.toContain('Beta');
   });
 });

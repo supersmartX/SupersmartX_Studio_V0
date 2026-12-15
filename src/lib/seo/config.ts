@@ -3,7 +3,7 @@ export const SEO_CONFIG = {
   siteUrl: 'https://studio.supersmartx.com',
   defaultTitle: 'SupersmartX Studio — Creator Content Studio',
   defaultDescription:
-    'Record once. Edit on one canvas. Publish everywhere. Turn your script — or a video you already have — into a platform-ready Reel, Short, or YouTube video. No downloads, no timeline to learn. Private by design.',
+    'Record once. Remix on one canvas. Publish everywhere. Turn your script — or a video you already have — into a platform-ready Reel, Short, or YouTube video. No downloads, no timeline to learn. Private by design.',
   defaultImage: '/brand/studio/exports/social/og-image-1200x630.png',
   organization: {
     name: 'SupersmartX',

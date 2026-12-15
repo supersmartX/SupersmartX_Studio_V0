@@ -30,13 +30,6 @@ interface RecordingSummary {
   createdAt: string;
 }
 
-interface RecordingSummary {
-  id: string;
-  name: string;
-  duration: number;
-  createdAt: string;
-}
-
 /** Newest-first by updatedAt; copies the input, never mutates the source rows. */
 function sortProjectsByUpdatedDesc<T extends { updatedAt: string }>(rows: T[]): T[] {
   return [...rows].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
@@ -61,7 +54,7 @@ export function StudioLanding() {
   useEffect(() => {
     setWorkspaceHeader({
       title: 'Studio',
-      subtitle: 'Record, edit, and stream in one workspace',
+      subtitle: 'Record a take or remix a clip.',
       breadcrumbs: [{ label: 'Studio' }],
     });
     return () => { setWorkspaceHeader(null); };
@@ -120,15 +113,14 @@ export function StudioLanding() {
   // device project — the editor opens it in guest mode regardless of session.
   const router = useRouter();
   const [openingEditor, setOpeningEditor] = useState(false);
-  // Edit card → editor directly (not via Projects): resume the most recent
-  // project when one exists, otherwise create a fresh blank one and open it.
-  const openEditor = useCallback(async () => {
+  // Remix card → ALWAYS a fresh project (creation is the card's job;
+  // resuming lives in Recent Projects / the card's Continue action). The
+  // new project gets a concrete id immediately — cloud via POST, device via
+  // a saved local row — so the editor never opens on an id-less draft.
+  // Persistence then happens inside the editor: autosave writes real work
+  // to the project as it happens (no save/discard choice on exit).
+  const createNewRemixProject = useCallback(async () => {
     if (openingEditor) return;
-    const latest = recentProjects[0];
-    if (latest) {
-      router.push(`/studio/editor/${encodeURIComponent(latest.id)}`);
-      return;
-    }
     setOpeningEditor(true);
     try {
       if (isAuthenticated) {
@@ -158,7 +150,12 @@ export function StudioLanding() {
     } finally {
       setOpeningEditor(false);
     }
-  }, [openingEditor, recentProjects, isAuthenticated, router]);
+  }, [openingEditor, isAuthenticated, router]);
+  const continueLatestProject = useCallback(() => {
+    if (openingEditor) return;
+    const latest = recentProjects[0];
+    if (latest) router.push(`/studio/editor/${encodeURIComponent(latest.id)}`);
+  }, [openingEditor, recentProjects, router]);
   const importInputRef = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(true);
   // Set true in the effect body, not only cleared in cleanup: React Strict
@@ -288,7 +285,7 @@ export function StudioLanding() {
 
   return (
     <AppShell>
-      <div className="h-full overflow-y-auto custom-scrollbar">
+      <div className="h-full overflow-y-auto overflow-x-hidden custom-scrollbar">
         <div className="mx-auto max-w-[1180px] space-y-8 px-4 py-6 pb-16 sm:px-6 sm:py-8 lg:px-8">
           <header className="space-y-2">
             <div className="inline-flex items-center gap-2 rounded-full border border-border-subtle bg-elevated px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted">
@@ -297,7 +294,7 @@ export function StudioLanding() {
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-text-primary sm:text-4xl">Studio</h1>
             <p className="max-w-2xl text-sm leading-relaxed text-text-secondary sm:text-base">
-              Start a new recording, open a project to edit, or watch for streaming — coming soon.
+              Record a take, or import a video to Remix.
             </p>
           </header>
 
@@ -326,21 +323,54 @@ export function StudioLanding() {
               <span className="text-[13px] leading-relaxed text-text-secondary">Camera or screen + webcam with teleprompter</span>
             </Link>
 
-            {/* Edit — straight into the editor (most recent project, or a
-                fresh blank one). Projects stays the place to browse all. */}
-            <button
-              type="button"
-              onClick={() => void openEditor()}
-              disabled={openingEditor}
-              aria-busy={openingEditor}
-              className="group flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface p-5 text-left transition-all duration-150 hover:border-accent/40 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-wait disabled:opacity-70"
-            >
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-muted text-accent transition-colors group-hover:bg-accent group-hover:text-white">
-                <FilmIcon className="h-5 w-5" />
-              </span>
-              <span className="text-[15px] font-semibold text-text-primary">{openingEditor ? 'Opening…' : 'Edit'}</span>
-              <span className="text-[13px] leading-relaxed text-text-secondary">Cut footage straight in the editor</span>
-            </button>
+            {/* Remix — always starts a NEW project; continuing the most
+                recent one is the explicit secondary action (and Recent
+                Projects below lists everything). */}
+            <div className="group flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface p-5 transition-all duration-150 hover:border-accent/40 hover:bg-elevated">
+              <button
+                type="button"
+                onClick={() => void createNewRemixProject()}
+                disabled={openingEditor}
+                aria-busy={openingEditor}
+                className="flex flex-col gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-wait disabled:opacity-70"
+              >
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-muted text-accent transition-colors group-hover:bg-accent group-hover:text-white">
+                  <FilmIcon className="h-5 w-5" />
+                </span>
+                <span className="text-[15px] font-semibold text-text-primary">{openingEditor ? 'Creating…' : 'Remix'}</span>
+                <span className="text-[13px] leading-relaxed text-text-secondary">New blank project — import media in the editor.</span>
+              </button>
+              {recentProjects[0] && (
+                <button
+                  type="button"
+                  onClick={continueLatestProject}
+                  disabled={openingEditor}
+                  className="border-t border-border-subtle pt-2 text-left text-xs text-text-muted transition-colors hover:text-accent disabled:opacity-60"
+                >
+                  Continue: <span className="font-medium text-text-secondary">{recentProjects[0].name || 'Untitled project'}</span>
+                </button>
+              )}
+              <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border-subtle pt-2">
+                <button
+                  type="button"
+                  onClick={() => { importModeRef.current = 'local'; importInputRef.current?.click(); }}
+                  disabled={importing}
+                  className="text-xs font-medium text-text-muted transition-colors hover:text-accent disabled:cursor-wait disabled:opacity-70"
+                >
+                  {importing ? 'Importing…' : 'Import video → Remix'}
+                </button>
+                {isAuthenticated && (
+                  <button
+                    type="button"
+                    onClick={() => { importModeRef.current = 'cloud'; importInputRef.current?.click(); }}
+                    disabled={importing}
+                    className="text-xs text-text-muted transition-colors hover:text-text-primary disabled:cursor-wait disabled:opacity-70"
+                  >
+                    Upload to cloud instead
+                  </button>
+                )}
+              </div>
+            </div>
 
             {/* Stream — intentionally disabled until the streaming workspace ships. */}
             <button
@@ -353,37 +383,9 @@ export function StudioLanding() {
                 <PlayIcon className="h-5 w-5" />
               </span>
               <span className="text-[15px] font-semibold text-text-muted">Stream</span>
-              <span className="text-[13px] leading-relaxed text-text-muted">Coming soon</span>
-              <span className="mt-1 inline-flex items-center gap-1 rounded bg-accent/10 px-2 py-0.5 text-[10px] font-semibold text-accent">
-                Coming soon
-              </span>
+              <span className="text-[13px] leading-relaxed text-text-muted">Live streaming is in development.</span>
             </button>
           </section>
-
-          <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={() => { importModeRef.current = 'local'; importInputRef.current?.click(); }}
-              disabled={importing}
-              className="text-[12px] text-text-muted underline-offset-2 transition-colors hover:text-text-primary hover:underline disabled:cursor-wait disabled:opacity-70"
-            >
-              {importing ? 'Importing…' : 'Import video → edit'} &nbsp;
-              <span className="text-text-muted">(opens in editor, stays on this device)</span>
-            </button>
-          </div>
-
-          {isAuthenticated && (
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={() => { importModeRef.current = 'cloud'; importInputRef.current?.click(); }}
-                disabled={importing}
-                className="text-[12px] text-text-muted underline-offset-2 transition-colors hover:text-text-primary hover:underline disabled:cursor-wait disabled:opacity-70"
-              >
-                Upload to cloud instead — keeps the media with the project on every device
-              </button>
-            </div>
-          )}
 
           {importError && (
             <p role="alert" className="text-[13px] text-error">{importError}</p>
@@ -402,7 +404,7 @@ export function StudioLanding() {
                 <Link href="/projects" className="text-xs text-text-muted hover:text-text-primary">View all</Link>
               </div>
               {recentProjects.length === 0 ? (
-                <p className="text-[13px] text-text-muted">{loaded ? 'No projects yet — start with Record New or Import Video.' : 'Loading…'}</p>
+                <p className="text-[13px] text-text-muted">{loaded ? 'No projects yet — record a take or import a clip.' : 'Loading…'}</p>
               ) : (
                 <ul className="space-y-1">
                   {recentProjects.map((project) => (

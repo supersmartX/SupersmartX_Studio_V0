@@ -150,6 +150,43 @@ describe('Create dialog', () => {
     expect(mocks.routerPush).not.toHaveBeenCalled();
   });
 
+  it('creates a blank Remix project for guests (concrete device id, empty timeline)', async () => {
+    renderDialog();
+    openDialog();
+
+    fireEvent.click(screen.getByTestId('segmented-option-edit'));
+    fireEvent.change(screen.getByTestId('create-name-input'), { target: { value: '  My remix  ' } });
+    fireEvent.click(screen.getByTestId('create-blank-remix'));
+
+    await waitFor(() => expect(mocks.routerPush).toHaveBeenCalledWith('/studio/editor/local-test-1'));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mocks.saveLocalProject).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'local-test-1',
+      name: 'My remix',
+      media: [],
+    }));
+    expect(screen.getByTestId('create-state')).toHaveTextContent('closed');
+  });
+
+  it('creates a blank cloud Remix project when signed in (kind edit)', async () => {
+    mocks.sessionStatus.current = 'authenticated';
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ project: { id: 'project-7' } }) });
+    renderDialog();
+    openDialog();
+
+    fireEvent.click(screen.getByTestId('segmented-option-edit'));
+    fireEvent.click(screen.getByTestId('create-blank-remix'));
+
+    await waitFor(() => expect(mocks.routerPush).toHaveBeenCalledWith('/studio/editor/project-7'));
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/projects',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ name: 'Untitled project', kind: 'edit' }),
+      }),
+    );
+  });
+
   it('imports a picked file straight into the shared editor with a backup queued', async () => {
     mocks.sessionStatus.current = 'authenticated';
     mocks.importFileAsDeviceProject.mockResolvedValue({

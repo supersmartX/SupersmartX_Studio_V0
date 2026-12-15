@@ -81,11 +81,17 @@ vi.mock('@/lib/studio-db', () => {
         });
         return req;
       },
-      get: (id: string) => {
+      get: (id: string | Array<string | number>) => {
         const req: Req = {};
-        settle(tx, req, () =>
-          name === 'backup-sessions' ? dbState.sessions.get(id) : dbState.media.get(id),
-        );
+        settle(tx, req, () => {
+          if (name !== 'backup-sessions') {
+            // Real local media rows live under the compound key
+            // [projectId, id] (studio-db keyPath) — a scalar get can never
+            // match, which is exactly the production bug this guards.
+            return Array.isArray(id) ? dbState.media.get(id.join(':')) : undefined;
+          }
+          return dbState.sessions.get(id as string);
+        });
         return req;
       },
       delete: (id: string) => {
@@ -183,8 +189,9 @@ const fetchMock = vi.fn(
 
 function enqueueOneMedia() {
   const blob = new Blob([new Uint8Array(16)], { type: 'video/mp4' });
-  // local-media rows are { id, blob } shaped — getBlobForMediaId reads .blob.
-  dbState.media.set('media-1', { id: 'media-1', blob });
+  // local-media rows are stored under the compound key [projectId, id] —
+  // the same key saveLocalProject's put produces.
+  dbState.media.set('proj-1:media-1', { id: 'media-1', blob });
   return enqueueDeviceBackup({
     id: 'proj-1',
     media: [
@@ -285,6 +292,9 @@ describe('background backup single (non-multipart) PUT', () => {
       url: 'https://r2.example/put',
       headers: { 'Content-Type': 'video/mp4' },
     });
+    // Regression: the blob was read through the compound [projectId, id] key
+    // — a scalar get returned undefined and presign crashed on `.size`.
+    expect(fetchCallsTo('/api/media-assets/presign')[0].body).toMatchObject({ sizeBytes: 16 });
   }, 15000);
 
   it('stops draining after bounded retries on a persistent storage failure', async () => {

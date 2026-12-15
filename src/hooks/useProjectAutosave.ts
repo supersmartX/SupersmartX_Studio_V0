@@ -29,6 +29,14 @@ export interface ProjectAutosave {
   /** Revision has advanced past the last confirmed write. */
   hasUnsavedChanges: boolean;
   retry: () => void;
+  /**
+   * Leave-without-saving support: cancel every queued/scheduled write, then
+   * resolve once the in-flight write (if any) has settled, so a caller can
+   * safely restore the persisted baseline without a late draft write landing
+   * on top of it.
+   */
+  stop: () => void;
+  whenIdle: () => Promise<void>;
 }
 
 /**
@@ -60,6 +68,7 @@ export function useProjectAutosave({
   const saveRef = useRef(save);
   saveRef.current = save;
   const disposedRef = useRef(false);
+  const stoppedRef = useRef(false);
 
   const recompute = useCallback(() => {
     if (disposedRef.current) return;
@@ -99,7 +108,7 @@ export function useProjectAutosave({
         // Edits that arrived while this write was in flight were coalesced
         // out of the schedule (busy); persist the newest one immediately
         // instead of waiting for yet another edit.
-        if (outcome.ok && meaningfulRef.current && revisionRef.current > persistedRef.current) {
+        if (outcome.ok && !stoppedRef.current && meaningfulRef.current && revisionRef.current > persistedRef.current) {
           queueRef.current?.enqueue(revisionRef.current);
         }
       },
@@ -107,6 +116,7 @@ export function useProjectAutosave({
   }
 
   const retry = useCallback(() => {
+    if (stoppedRef.current) return;
     failedRef.current = false;
     offlineRef.current = false;
     if (revisionRef.current <= persistedRef.current) {
@@ -117,11 +127,23 @@ export function useProjectAutosave({
     queueRef.current?.enqueue(revisionRef.current);
   }, [recompute]);
 
+  const stop = useCallback(() => {
+    stoppedRef.current = true;
+    queueRef.current?.cancelQueued();
+  }, []);
+
+  const whenIdle = useCallback(async () => {
+    while (inFlightRef.current || queueRef.current?.busy) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }, []);
+
   useEffect(() => {
     // React StrictMode mounts, cleans up, then mounts again without recreating
     // this component. Marking the queue permanently disposed on the simulated
     // unmount silently disabled every autosave in development.
     disposedRef.current = false;
+    stoppedRef.current = false;
     return () => { disposedRef.current = true; };
   }, []);
 
@@ -144,7 +166,9 @@ export function useProjectAutosave({
     if (failedRef.current || offlineRef.current) return;
     if (queueRef.current?.busy) return;
     setStatus('unsaved');
-    const timer = setTimeout(() => queueRef.current?.enqueue(revisionRef.current), debounceMs);
+    const timer = setTimeout(() => {
+      if (!stoppedRef.current) queueRef.current?.enqueue(revisionRef.current);
+    }, debounceMs);
     return () => clearTimeout(timer);
   }, [enabled, meaningful, revision, hasPersisted, paused, debounceMs, recompute]);
 
@@ -168,5 +192,7 @@ export function useProjectAutosave({
     status,
     hasUnsavedChanges: revision > persistedRevision,
     retry,
+    stop,
+    whenIdle,
   };
 }

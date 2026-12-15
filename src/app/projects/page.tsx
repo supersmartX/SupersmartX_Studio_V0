@@ -9,6 +9,7 @@ import { useShell } from '@/components/shell/ShellContext';
 import { ArrowRightIcon, PlusIcon, ProjectsIcon } from '@/components/icons';
 import { ProjectsWorkspaceHeader } from '@/features/projects/components/ProjectsWorkspaceHeader';
 import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Modal } from '@/components/ui/Modal';
 import { ViewToggle, type ViewMode } from '@/components/ui/ViewToggle';
@@ -46,7 +47,7 @@ type UsageStats = {
   storage: { usedBytes: number; limitMB: number | null };
 };
 
-const KIND_LABELS: Record<ProjectKind, string> = { all: 'All', record: 'Record', edit: 'Edit', stream: 'Stream' };
+const KIND_LABELS: Record<ProjectKind, string> = { all: 'All', record: 'Record', edit: 'Remix', stream: 'Stream' };
 
 function formatDate(value: string | null | undefined) {
   if (!value) return 'Never';
@@ -291,7 +292,7 @@ export default function ProjectsPage() {
   return (
     <AppShell>
       <ProjectsWorkspaceHeader />
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 sm:px-6 lg:px-8 py-6">
         <div className="max-w-[1320px] mx-auto space-y-6 pb-10">
 
           {/* Start or continue — the two things this workspace exists for.
@@ -317,7 +318,7 @@ export default function ProjectsPage() {
               <div className="flex flex-1 items-center rounded-xl border border-border-subtle bg-elevated/40 px-4 py-3 text-sm text-text-muted">
                 {loading || deviceLoading
                   ? 'Loading your projects…'
-                  : 'No projects yet — record a take or import a file to start.'}
+                  : 'No projects yet — record or import a clip to start.'}
               </div>
             )}
             <Button
@@ -408,7 +409,7 @@ export default function ProjectsPage() {
               <div className="px-4 sm:px-5 py-4 border-b border-border-subtle">
                 <h2 className="text-sm font-semibold text-text-primary">On this device</h2>
                 <p className="text-xs text-text-muted mt-0.5" role={loading ? 'status' : undefined} aria-live={loading ? 'polite' : undefined}>
-                  Stored in this browser only. Export anything you want to keep before clearing site data.
+                  Stored only in this browser — export to keep a copy.
                 </p>
               </div>
               {visibleDeviceProjects.length === 0 ? (
@@ -481,42 +482,41 @@ export default function ProjectsPage() {
                 </div>
               </div>
             ) : sessionStatus === 'unauthenticated' ? (
-              <div className="p-8 sm:p-10 text-center">
-                <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-overlay text-text-muted mb-3">
-                  <ProjectsIcon className="w-6 h-6" />
-                </div>
-                <h3 className="text-base font-semibold text-text-primary">Your account projects live behind sign-in</h3>
-                <p className="mt-2 text-sm text-text-muted max-w-md mx-auto">
-                  Everything above is on this device. Sign in to see the projects saved to your account — device projects stay here and keep working.
-                </p>
-                <Link
-                  href="/auth/signin?callbackUrl=%2Fprojects"
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover transition-colors"
+              <div className="p-4 sm:p-5">
+                <EmptyState
+                  headingLevel={3}
+                  icon={<ProjectsIcon className="w-6 h-6" />}
+                  title="Sign in to sync account projects"
+                  description="Device projects stay local. Sign in to access projects saved to your account."
                 >
-                  Sign in
-                </Link>
+                  <Link
+                    href="/auth/signin?callbackUrl=%2Fprojects"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover transition-colors"
+                  >
+                    Sign in
+                  </Link>
+                </EmptyState>
               </div>
             ) : visible.length === 0 ? (
-              <div className="p-8 sm:p-10 text-center">
-                <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-overlay text-text-muted mb-3">
-                  <ProjectsIcon className="w-6 h-6" />
-                </div>
-                <h3 className="text-base font-semibold text-text-primary">{query ? 'No projects match your search' : 'No projects yet'}</h3>
-                <p className="mt-2 text-sm text-text-muted max-w-md mx-auto">
-                  {query
-                    ? 'Try another name or description, or clear the search to see all projects.'
-                    : 'Record a take or import a file — recordings, editing state, captions and exports all live together in a project.'}
-                </p>
-                {!query && (
-                  <Button
-                    type="button"
-                    onClick={openCreateDialog}
-                    data-testid="projects-empty-create"
-                    className="mt-4"
-                  >
-                    <PlusIcon className="w-4 h-4" /> Create your first project
-                  </Button>
-                )}
+              <div className="p-4 sm:p-5">
+                <EmptyState
+                  headingLevel={3}
+                  icon={<ProjectsIcon className="w-6 h-6" />}
+                  title={query ? 'No projects match your search' : 'No projects yet'}
+                  description={query
+                    ? 'Try another name or description.'
+                    : 'Record a take or import a clip to create your first project.'}
+                >
+                  {!query && (
+                    <Button
+                      type="button"
+                      onClick={openCreateDialog}
+                      data-testid="projects-empty-create"
+                    >
+                      <PlusIcon className="w-4 h-4" /> Create project
+                    </Button>
+                  )}
+                </EmptyState>
               </div>
             ) : (
               <div className={projectListClass}>
@@ -533,7 +533,7 @@ export default function ProjectsPage() {
                           <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${
                             project.kind === 'record' ? 'bg-accent/15 text-accent-text' : project.kind === 'edit' ? 'bg-overlay text-text-secondary' : 'bg-overlay text-text-muted'
                           }`}>
-                            {project.kind === 'record' ? 'Record' : project.kind === 'edit' ? 'Edit' : 'Stream'}
+                            {project.kind === 'record' ? 'Record' : project.kind === 'edit' ? 'Remix' : 'Stream'}
                           </span>
                           <span className="inline-flex items-center rounded-full bg-overlay px-2 py-0.5 text-[11px] font-medium text-text-muted uppercase tracking-wide">{project.status}</span>
                         </div>

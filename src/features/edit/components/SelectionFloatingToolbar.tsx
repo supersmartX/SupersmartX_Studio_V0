@@ -30,8 +30,6 @@ export interface SelectionFloatingToolbarProps {
   onVolume: (volume: number) => void;
   /** Clip only: duplicate on its track. */
   onDuplicate: () => void;
-  /** Split the selected clip/audio at the playhead. */
-  onSplit: () => void;
   onDelete: () => void;
   /** Opens the advanced (on-demand) properties panel for this selection. */
   onMore: () => void;
@@ -105,7 +103,6 @@ export function SelectionFloatingToolbar({
   onRotate,
   onVolume,
   onDuplicate,
-  onSplit,
   onDelete,
   onMore,
 }: SelectionFloatingToolbarProps) {
@@ -147,9 +144,6 @@ export function SelectionFloatingToolbar({
         <VolumeControl volume={selection.volume} onChange={onVolume} label="Audio volume" widthClass="w-16" />
       )}
 
-      <ToolButton label="Split at playhead" onClick={onSplit}>
-        ✂
-      </ToolButton>
       <ToolButton label="Duplicate" onClick={onDuplicate}>
         ⧉
       </ToolButton>

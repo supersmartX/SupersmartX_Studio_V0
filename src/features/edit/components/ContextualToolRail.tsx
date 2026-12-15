@@ -1,24 +1,13 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { FilmIcon, GridIcon } from '@/components/icons';
+import { FilmIcon } from '@/components/icons';
 
 /**
- * Editor tools that own an inspector panel. Clip remains a canvas-selection
+ * Remix tools that own an inspector panel. Clip remains a canvas-selection
  * context (opened by selecting a clip), never a rail tool.
  */
-export type EditorTool = 'media' | 'brand' | 'templates';
-
-function TemplatesIcon({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-      <rect x="3" y="3" width="7" height="7" strokeWidth="2" rx="1" />
-      <rect x="14" y="3" width="7" height="7" strokeWidth="2" rx="1" />
-      <rect x="3" y="14" width="7" height="7" strokeWidth="2" rx="1" />
-      <rect x="14" y="14" width="7" height="7" strokeWidth="2" rx="1" />
-    </svg>
-  );
-}
+export type EditorTool = 'media';
 
 interface ContextualToolRailProps {
   /** Null when the inspector shows a canvas-selection context (e.g. clip
@@ -32,12 +21,10 @@ interface ContextualToolRailProps {
 
 const TOOLS: Array<{ id: EditorTool; label: string; icon: ReactNode }> = [
   { id: 'media', label: 'Media', icon: <FilmIcon className="h-4 w-4" /> },
-  { id: 'brand', label: 'Brand', icon: <GridIcon className="h-4 w-4" /> },
-  { id: 'templates', label: 'Templates', icon: <TemplatesIcon className="h-4 w-4" /> },
 ];
 
 /**
- * The editor's contextual tool navigation. Selecting a tool opens the
+ * The Remix workspace's contextual tool navigation. Selecting a tool opens the
  * matching panel in the WorkspaceInspector — it owns no state of its own and
  * never renders editor controls, so tool selection lives in exactly one
  * place at any viewport width (rail on lg+, compact strip below).
@@ -46,7 +33,7 @@ export function ContextualToolRail({ active, onSelect, orientation, className = 
   const vertical = orientation === 'vertical';
   return (
     <nav
-      aria-label="Editor tools"
+      aria-label="Remix tools"
       data-testid="contextual-tool-rail"
       className={[
         vertical ? 'flex w-[76px] shrink-0 flex-col gap-1 border-r border-border-subtle bg-surface p-2' : 'flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',

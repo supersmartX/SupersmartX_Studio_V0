@@ -18,7 +18,6 @@ import type {
   TextOverlay,
 } from '@/lib/project-compositions';
 import { COMPOSITION_ASPECTS } from '@/config/composition-presets';
-import { normalizeLogoUrl } from '@/lib/utils/url';
 import {
   cropZoomFactor,
   isFullSourceCrop,
@@ -136,43 +135,31 @@ export function trimClipEnd(timeline: CompositionTimeline, trackId: string, clip
   return mapClip(timeline, trackId, clipId, (c) => ({ ...c, durationMs: next }));
 }
 
-/**
- * Splits a clip at a timeline position, producing [left, right]. The right
- * half gets `newId` and its trim-in advances by the source-time offset.
- * Returns the timeline unchanged when the split point is inside the clip
- * margins (<= 150ms from either edge) or outside the clip entirely.
- */
-export function canSplitClipAtTime(clip: CompositionClip, atMs: number): boolean {
-  const offset = atMs - clip.startMs;
-  return offset > 150 && offset < clip.durationMs - 150;
-}
-
-export function splitClipAtTime(timeline: CompositionTimeline, trackId: string, clipId: string, atMs: number, newId: string): { timeline: CompositionTimeline; rightClipId: string | null } {
-  const track = timeline.tracks.find((t) => t.id === trackId);
-  const clip = track?.clips.find((c) => c.id === clipId);
-  if (!track || !clip || !canSplitClipAtTime(clip, atMs)) return { timeline, rightClipId: null };
-  const offset = atMs - clip.startMs;
-  const left: CompositionClip = { ...clip, durationMs: offset };
-  const right: CompositionClip = {
-    ...clip,
-    id: newId,
-    startMs: clip.startMs + offset,
-    durationMs: clip.durationMs - offset,
-    trimInMs: clip.trimInMs + Math.floor(offset * Math.max(0.1, clip.speed || 1)),
-  };
-  const next = mapTrackClips(timeline, trackId, (clips) => clips.flatMap((c) => (c.id === clipId ? [left, right] : [c])).sort((a, b) => a.startMs - b.startMs));
-  return { timeline: next, rightClipId: right.id };
-}
-
 export function removeClip(timeline: CompositionTimeline, trackId: string, clipId: string): CompositionTimeline {
   return mapTrackClips(timeline, trackId, (clips) => clips.filter((c) => c.id !== clipId));
+}
+
+/**
+ * Removes every clip backed by one media asset, across video and audio
+ * tracks. This is the first step of the Media tab's delete flow: an uploaded
+ * asset lands on the canvas automatically, so "Remove from project" stays
+ * blocked until its clips are gone — this op is the inspector-side way out.
+ */
+export function removeClipsForMediaAsset(timeline: CompositionTimeline, mediaAssetId: string): { timeline: CompositionTimeline; removedCount: number } {
+  let removedCount = 0;
+  const tracks = timeline.tracks.map((track) => {
+    const clips = track.clips.filter((c) => c.mediaAssetId !== mediaAssetId);
+    removedCount += track.clips.length - clips.length;
+    return clips.length === track.clips.length ? track : { ...track, clips };
+  });
+  return { timeline: removedCount === 0 ? timeline : { ...timeline, tracks }, removedCount };
 }
 
 /**
  * The ONE answer to "is this media asset still used, and where?" — every
  * remove/delete surface in the editor (Media tab, frame list, confirm
  * dialogs) reads from here so the blocked-remove guidance can never drift:
- * places are navigator frame numbers (video tracks in canvas order), plus
+ * places are video track numbers (video tracks in canvas order), plus
  * "Audio track" / "Background" when those hold the asset.
  */
 export function getMediaAssetUsage(
@@ -185,7 +172,7 @@ export function getMediaAssetUsage(
     .sort((a, b) => a.order - b.order);
   videoTracks.forEach((track, index) => {
     if (track.clips.some((clip) => clip.mediaAssetId === mediaAssetId)) {
-      places.push(`Frame ${index + 1}`);
+      places.push(`Video track ${index + 1}`);
     }
   });
   const audioTracks = timeline.tracks.filter((track) => track.kind === 'audio');
@@ -480,71 +467,6 @@ export function setFramingLayoutField(timeline: CompositionTimeline, layout: Fra
 }
 
 // ---------------------------------------------------------------------------
-// Template chrome (template id + hook text + brand identity)
-// ---------------------------------------------------------------------------
-
-export type TimelineBrand = NonNullable<CompositionTimeline['brand']>;
-
-/** Sanitized brand identity for persistence — same bounds as normalizeTimeline. */
-export function normalizeTimelineBrand(brand: Partial<TimelineBrand> | undefined): TimelineBrand {
-  const color = (v: unknown, fallback: string) =>
-    typeof v === 'string' && v.trim() ? v.trim().slice(0, 32) : fallback;
-  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-  return {
-    primaryColor: color(brand?.primaryColor, '#C08552'),
-    secondaryColor: color(brand?.secondaryColor, '#111113'),
-    textColor: color(brand?.textColor, '#FAFAFA'),
-    displayName: text(brand?.displayName, 80),
-    handle: text(brand?.handle, 80),
-    verified: brand?.verified === true,
-    logoUrl: normalizeLogoUrl(brand?.logoUrl),
-  };
-}
-
-export function sameTimelineBrand(a?: TimelineBrand, b?: TimelineBrand): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.primaryColor === b.primaryColor
-    && a.secondaryColor === b.secondaryColor
-    && a.textColor === b.textColor
-    && a.displayName === b.displayName
-    && a.handle === b.handle
-    && a.verified === b.verified
-    && a.logoUrl === b.logoUrl;
-}
-
-/**
- * Writes the template chrome fields the shared renderer (drawTemplateChrome)
- * reads in BOTH the live preview and the MP4 export. Omitted keys are left
- * untouched; `undefined` explicitly clears a field. Returns the SAME timeline
- * object when nothing changed, so autosave/history see no-op edits.
- */
-export function setTemplateChrome(
-  timeline: CompositionTimeline,
-  patch: {
-    templateId?: string | null;
-    templateHookText?: string | null;
-    brand?: TimelineBrand | null;
-  },
-): CompositionTimeline {
-  const next: CompositionTimeline = { ...timeline };
-  let changed = false;
-  if ('templateId' in patch) {
-    const id = patch.templateId ? patch.templateId.trim().slice(0, 64) : undefined;
-    if (next.templateId !== id) { if (id) next.templateId = id; else delete next.templateId; changed = true; }
-  }
-  if ('templateHookText' in patch) {
-    const hook = patch.templateHookText ? patch.templateHookText.trim().slice(0, 500) : undefined;
-    if (next.templateHookText !== hook) { if (hook) next.templateHookText = hook; else delete next.templateHookText; changed = true; }
-  }
-  if ('brand' in patch) {
-    const brand = patch.brand ? normalizeTimelineBrand(patch.brand) : undefined;
-    if (!sameTimelineBrand(brand, next.brand)) { if (brand) next.brand = brand; else delete next.brand; changed = true; }
-  }
-  return changed ? next : timeline;
-}
-
-// ---------------------------------------------------------------------------
 // Framing layouts: derive per-clip transforms
 // ---------------------------------------------------------------------------
 
@@ -630,7 +552,7 @@ export function ensureLayoutTracks(
     created.push({
       id: newId(videoTracks),
       kind: 'video',
-      label: `Frame ${videoTracks + 1}`,
+      label: `Video ${videoTracks + 1}`,
       order: 0,
       muted: false,
       clips: [],
@@ -805,17 +727,9 @@ export function deriveLayoutTransform(
 export interface ApplyFramingLayoutOptions {
   /**
    * Restricts re-framing to ONE video track — the clip the user acted on, via
-   * the per-clip framing controls. Omit it to lay out every frame of the
-   * timeline (layout pickers, template selection, export preparation).
+   * the per-clip framing controls. Omit it to lay out every track.
    */
   scope?: { trackId: string };
-  /**
-   * A selected template owns the outer frame (brand header + hook banner) and
-   * the export draws it in ONE cell inside those bars. With `singleCell`,
-   * every video track lands in that same cell so the preview confined to it
-   * is byte-for-byte the export geometry.
-   */
-  singleCell?: boolean;
 }
 
 /**
@@ -842,19 +756,16 @@ export function applyFramingLayout(
   const slotByTrack = new Map<string, number>();
   slots.forEach((s, i) => slotByTrack.set(s.trackId, i));
   const aspect = timeline.aspectRatio;
-  const { scope, singleCell = false } = options;
-  const effectiveLayout: FramingLayout = singleCell ? 'solo' : layout;
+  const { scope } = options;
   let next = timeline;
   for (const track of timeline.tracks) {
     if (track.kind !== 'video') continue;
-    // Default (no scope): every frame takes the layout's geometry for its slot.
-    // A scoped call re-frames ONE frame — the clip the user acted on — leaving
-    // the other frames' framing untouched.
+    // Default (no scope): every track takes the layout's geometry for its slot.
+    // A scoped call re-frames ONE track — the clip the user acted on — leaving
+    // the other tracks' framing untouched.
     if (scope?.trackId && track.id !== scope.trackId) continue;
     const slotIndex = slotByTrack.get(track.id);
-    const transform = singleCell
-      ? deriveLayoutTransform('solo', 0, padding, aspect)
-      : deriveLayoutTransform(effectiveLayout, slotIndex ?? slots.length, padding, aspect);
+    const transform = deriveLayoutTransform(layout, slotIndex ?? slots.length, padding, aspect);
     for (const clip of track.clips) {
       next = setClipTransform(next, track.id, clip.id, transform);
     }
@@ -863,7 +774,7 @@ export function applyFramingLayout(
   // a wider layout (Split→Solo/Centered) are safe to drop — they hold nothing
   // — so the canvas shows the layout's real frame count instead of stacked
   // duplicate empty frames.
-  const slotCount = singleCell ? 1 : getLayoutSlotCount(layout);
+  const slotCount = getLayoutSlotCount(layout);
   const videoTracks = [...next.tracks].filter((t) => t.kind === 'video').sort((a, b) => a.order - b.order);
   const surplus = new Set(
     videoTracks.filter((t, index) => index >= slotCount && t.clips.length === 0).map((t) => t.id),

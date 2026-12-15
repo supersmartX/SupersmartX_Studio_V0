@@ -19,13 +19,13 @@ export function BackupPreferencesCard({ authenticated }: { authenticated: boolea
     <section className="rounded-xl border border-border-default bg-surface p-5">
       <h2 className="font-semibold">Media backup</h2>
       <p className="mt-1 text-sm text-text-secondary">
-        What happens to imported media after the editor opens.
+        What happens to imported media after Remix opens.
       </p>
       <label className="mt-4 flex min-h-11 items-center justify-between gap-4 rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-sm">
         <span>
           <span className="block font-medium">Back up imported media to cloud</span>
           <span className="block text-xs text-text-muted">
-            Editing always starts instantly on this device; the original is copied to your cloud storage in the background.
+            Remix always starts instantly on this device; the original is copied to your cloud storage in the background.
           </span>
         </span>
         <input

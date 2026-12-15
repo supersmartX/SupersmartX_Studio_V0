@@ -13,8 +13,8 @@ export function ExportsWorkspaceHeader() {
   useLayoutEffect(() => {
     setWorkspaceHeader({
       title: 'Exports',
-      subtitle: 'Rendered videos and delivery status',
-      breadcrumbs: [{ label: 'Projects', href: '/projects' }, { label: 'Exports' }],
+      subtitle: 'Rendered videos and export history.',
+      breadcrumbs: [{ label: 'Exports' }],
     });
     setAuthCallbackUrl('/exports');
   }, [setWorkspaceHeader, setAuthCallbackUrl]);

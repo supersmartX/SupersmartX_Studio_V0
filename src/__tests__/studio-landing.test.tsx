@@ -1,12 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ShellProvider } from '@/components/shell/ShellContext';
+
+const mocks = vi.hoisted(() => ({
+  push: vi.fn(),
+  listLocalProjects: vi.fn(() => Promise.resolve([] as Array<{ id: string; name: string; updatedAt: string }>)),
+  saveLocalProject: vi.fn(() => Promise.resolve()),
+}));
 
 vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: null, status: 'unauthenticated' }),
 }));
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: mocks.push }),
 }));
 vi.mock('@/components/shell/AppShell', () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => (
@@ -14,8 +20,8 @@ vi.mock('@/components/shell/AppShell', () => ({
   ),
 }));
 vi.mock('@/lib/local-projects-store', () => ({
-  listLocalProjects: vi.fn(() => Promise.resolve([])),
-  saveLocalProject: vi.fn(() => Promise.resolve()),
+  listLocalProjects: mocks.listLocalProjects,
+  saveLocalProject: mocks.saveLocalProject,
 }));
 vi.mock('@/lib/media-backup', () => ({
   resumePendingBackups: vi.fn(() => Promise.resolve()),
@@ -57,6 +63,9 @@ import { StudioLanding } from '@/components/studio/common/StudioLanding';
 describe('StudioLanding', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.push.mockReset();
+    mocks.listLocalProjects.mockReset().mockResolvedValue([]);
+    mocks.saveLocalProject.mockReset().mockResolvedValue(undefined);
   });
 
   it('renders the three workspace cards: Record, Edit, Stream', () => {
@@ -67,7 +76,7 @@ describe('StudioLanding', () => {
     );
 
     expect(screen.getByText('Record')).toBeInTheDocument();
-    expect(screen.getByText('Edit')).toBeInTheDocument();
+    expect(screen.getByText('Remix')).toBeInTheDocument();
     expect(screen.getByText('Stream')).toBeInTheDocument();
   });
 
@@ -82,7 +91,7 @@ describe('StudioLanding', () => {
     expect(recordLink).toHaveAttribute('href', '/studio/record');
   });
 
-  it('Stream card is disabled (coming soon)', () => {
+  it('Stream card is disabled without redundant coming-soon copy', () => {
     render(
       <ShellProvider>
         <StudioLanding />
@@ -91,18 +100,48 @@ describe('StudioLanding', () => {
 
     const streamButton = screen.getByRole('button', { name: /Stream/i });
     expect(streamButton).toBeDisabled();
-    expect(screen.getAllByText('Coming soon')).toHaveLength(2);
+    expect(screen.queryByText('Coming soon')).toBeNull();
+    expect(screen.getByText('Live streaming is in development.')).toBeInTheDocument();
   });
 
-  it('Edit button is enabled', () => {
+  it('Remix button is enabled', () => {
     render(
       <ShellProvider>
         <StudioLanding />
       </ShellProvider>
     );
 
-    const editButton = screen.getByRole('button', { name: /^Edit / });
-    expect(editButton).toBeEnabled();
-    expect(editButton).not.toHaveAttribute('disabled');
+    const remixButton = screen.getByRole('button', { name: /^Remix / });
+    expect(remixButton).toBeEnabled();
+    expect(remixButton).not.toHaveAttribute('disabled');
+  });
+
+  it('Remix always creates a NEW project, even when recents exist', async () => {
+    mocks.listLocalProjects.mockResolvedValue([{ id: 'local-old', name: 'Old mix', updatedAt: '2026-01-02T00:00:00.000Z' }]);
+    render(
+      <ShellProvider>
+        <StudioLanding />
+      </ShellProvider>
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Remix / }));
+
+    // Fresh device project (mocked id local-1) — never the existing local-old.
+    await waitFor(() => expect(mocks.saveLocalProject).toHaveBeenCalledWith(expect.objectContaining({ id: 'local-1', name: 'Untitled project', media: [] })));
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/studio/editor/local-1'));
+    expect(mocks.push).not.toHaveBeenCalledWith('/studio/editor/local-old');
+  });
+
+  it('Continue action resumes the most recent project explicitly', async () => {
+    mocks.listLocalProjects.mockResolvedValue([{ id: 'local-old', name: 'Old mix', updatedAt: '2026-01-02T00:00:00.000Z' }]);
+    render(
+      <ShellProvider>
+        <StudioLanding />
+      </ShellProvider>
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /Continue: Old mix/ }));
+    expect(mocks.push).toHaveBeenCalledWith('/studio/editor/local-old');
+    expect(mocks.saveLocalProject).not.toHaveBeenCalled();
   });
 });

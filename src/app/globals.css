@@ -353,6 +353,32 @@ body {
   background: var(--color-border-strong);
 }
 
+/* Shared surfaces — token-driven card/empty-state primitives for Studio,
+   Projects, and Exports, so views compose the same surfaces instead of
+   repeating ad-hoc border/background/radius classes. */
+.sxs-card {
+  background-color: var(--dt-surface);
+  border: 1px solid var(--dt-border-subtle);
+  border-radius: var(--radius-card);
+}
+
+.sxs-empty {
+  background-color: var(--dt-elevated);
+  border: 1px dashed var(--dt-border-default);
+  border-radius: var(--radius-card);
+}
+
+.sxs-icon-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 9999px;
+  background-color: var(--dt-overlay);
+  color: var(--dt-text-muted);
+}
+
 /* Range Inputs */
 input[type="range"] {
   -webkit-appearance: none;

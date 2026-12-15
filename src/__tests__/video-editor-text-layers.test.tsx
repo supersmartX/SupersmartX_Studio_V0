@@ -25,9 +25,8 @@ vi.mock('@/hooks/useSettings', () => ({
   useSettings: () => ({ defaultExportQuality: 'medium', soundEffectsEnabled: false }),
 }));
 vi.mock('@/features/edit/components/EditorWorkspaceHeader', () => ({ EditorWorkspaceHeader: () => null }));
-vi.mock('@/features/edit/components/FramingLayoutBar', () => ({ FramingLayoutBar: () => null }));
+vi.mock('@/features/edit/components/FramingLayoutBar', () => ({ FramingLayoutBar: () => null, CanvasRatioBar: () => null }));
 vi.mock('@/features/edit/components/TransportBar', () => ({ TransportBar: () => null }));
-vi.mock('@/features/edit/components/CanvasAddMenu', () => ({ CanvasAddMenu: () => null }));
 
 /**
  * The canvas is replaced by plain buttons that report the same selections the
@@ -37,7 +36,7 @@ vi.mock('@/features/edit/components/CanvasAddMenu', () => ({ CanvasAddMenu: () =
 const canvas = vi.hoisted(() => ({
   onSelectTextOverlay: undefined as ((id: string | null) => void) | undefined,
   onSelectCaption: undefined as ((id: string | null) => void) | undefined,
-  onSelectFrame: undefined as (() => void) | undefined,
+  onClearSelection: undefined as (() => void) | undefined,
   selectedOverlayId: undefined as string | null | undefined,
   selectedCaptionId: undefined as string | null | undefined,
   onMoveCaption: undefined as ((id: string, y: number) => void) | undefined,
@@ -48,7 +47,7 @@ vi.mock('@/features/edit/components/PreviewCompositor', () => ({
     timeline: CompositionTimeline;
     selectedOverlayId?: string | null;
     selectedCaptionId?: string | null;
-    onSelect?: (selection: { trackId: string; clipId: string | null }) => void;
+    onSelect?: (selection: { trackId: string; clipId: string } | null) => void;
     onSelectTextOverlay?: (id: string | null) => void;
     onSelectCaption?: (id: string | null) => void;
     onMoveCaption?: (id: string, y: number) => void;
@@ -58,8 +57,7 @@ vi.mock('@/features/edit/components/PreviewCompositor', () => ({
     canvas.onMoveCaption = props.onMoveCaption;
     canvas.selectedOverlayId = props.selectedOverlayId;
     canvas.selectedCaptionId = props.selectedCaptionId;
-    const emptyFrame = props.timeline.tracks.find((track) => track.kind === 'video');
-    canvas.onSelectFrame = () => props.onSelect?.({ trackId: emptyFrame?.id ?? 'missing', clipId: null });
+    canvas.onClearSelection = () => props.onSelect?.(null);
     return (
       <div data-testid="preview">
         {(props.timeline.textOverlays ?? []).map((overlay) => (
@@ -124,7 +122,7 @@ async function renderEditor(timeline: CompositionTimeline, id = 'local-layers') 
  *  text layer must open its editor with no extra step — no rail tool owns the
  *  Clip panel. */
 function expectRailHasNoClipTool() {
-  const labels = Array.from(document.querySelectorAll('[aria-label="Editor tools"] button'))
+  const labels = Array.from(document.querySelectorAll('[aria-label="Remix tools"] button'))
     .map((button) => button.getAttribute('title'));
   expect(labels).not.toContain('Clip');
 }
@@ -206,16 +204,15 @@ describe('VideoEditor text + caption layers', () => {
     expect(canvas.selectedCaptionId).toBeNull();
   });
 
-  it('a frame selection replaces a text-layer selection (one panel, one target)', async () => {
+  it('clearing the canvas selection replaces a text-layer selection (one panel, one target)', async () => {
     const timeline = seedTimeline();
     await renderEditor(timeline);
 
     fireEvent.click(within(screen.getByTestId('preview')).getByText('overlay:Hello world'));
     expect(screen.getByRole('textbox', { name: 'Text overlay text' })).toBeInTheDocument();
 
-    // Tapping an empty frame afterwards reports a frame selection, which must
-    // supersede the text layer (both used to live in the same panel).
-    act(() => { canvas.onSelectFrame?.(); });
+    // Clearing the canvas selection afterwards supersedes the text layer.
+    act(() => { canvas.onClearSelection?.(); });
     expect(screen.queryByRole('textbox', { name: 'Text overlay text' })).not.toBeInTheDocument();
     expect(canvas.selectedOverlayId).toBeNull();
   });

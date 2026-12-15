@@ -5,27 +5,18 @@ import type { KeyboardEvent } from 'react';
 import type { ClipTransform, CompositionCaption, CompositionClip, CompositionTimeline, CompositionTrack, TextOverlay } from '@/lib/project-compositions';
 import type { MediaAssetWithUrl } from '@/lib/media-assets';
 import { clamp, getMediaAssetUsage } from '@/features/edit/lib/timeline-ops';
-import { EmptyFramePanel } from '@/features/edit/components/EmptyFramePanel';
-import { DEFAULT_BRAND_CONFIG, type BrandConfig } from '@/config/templates';
 import { getNextRovingTabValue } from '@/lib/ui/roving-tabs';
-import { BrandTab } from '@/features/edit/components/BrandTab';
-import { TemplatesTab } from '@/features/edit/components/TemplatesTab';
-import { VolumeControl } from '@/features/edit/components/editor-ui';
-import type { BrandAsset } from '@/lib/brand-assets';
 
 /**
  * One panel per left-rail tool, plus `clip` — the contextual properties view
  * a canvas selection opens. Layout selection lives under the canvas (FramingLayoutBar).
  */
-export type InspectorTab = 'clip' | 'media' | 'brand' | 'templates';
+export type InspectorTab = 'clip' | 'media';
 export type InspectorFocus = 'media';
 
 /**
  * The built-in tab strip exposes only the approved Media and Clip panels.
- * Brand and Templates remain reachable as panel values (opened by the
- * ContextualToolRail tools), but they are NOT strip tabs — the strip is a
- * fallback for hosts without a rail, and duplicating rail tools there was
- * the retired IA. Keep this list in sync with that decision.
+ * Keep this list in sync with that decision.
  */
 const INSPECTOR_TABS: InspectorTab[] = ['media', 'clip'];
 
@@ -88,8 +79,6 @@ export interface InspectorTabsProps {
   /** Centered-layout padding; unused by these panels, kept in the contract so
    *  the editor passes one flat prop object. */
   framingPadding?: number;
-  selectedEmptyTrackId?: string | null;
-  selectedEmptyFrameIndex?: number;
   uploading: boolean;
   // clip edits
   onPatchClip: (trackId: string, clipId: string, patch: Partial<CompositionClip>) => void;
@@ -108,32 +97,11 @@ export interface InspectorTabsProps {
   // media
   onAddAsset: (asset: MediaAssetWithUrl, kind: 'video' | 'audio') => void;
   onRemoveAsset?: (assetId: string) => void;
+  /** Removes every canvas clip backed by the asset (step 1 of deleting uploaded media). */
+  onRemoveClipsForAsset?: (assetId: string) => void;
   /** Clears the canvas background media so a background-only asset can be removed. */
   onClearBackgroundMedia?: () => void;
   onUploadFile: (file: File) => void;
-  onAssignEmptyFrame?: (asset: MediaAssetWithUrl) => void;
-  // brand kit (local-first)
-  onApplyBrandColor?: (color: string) => void;
-  onApplyBrandText?: (asset: BrandAsset) => void;
-  onApplyBrandMedia?: (asset: BrandAsset) => void | Promise<void>;
-  /**
-   * Persists the edited brand identity (name/handle/logo) into the timeline.
-   * Without it the Brand panel's identity fields were display-only.
-   */
-  onBrandChange?: (brand: BrandConfig) => void;
-  // templates
-  brand?: BrandConfig;
-  selectedTemplateId?: string | null;
-  templateContextText?: string;
-  onTemplateSelect?: (id: string | null) => void;
-  onContextChange?: (text: string) => void;
-  onContextChangeEnd?: () => void;
-  onResetContext?: () => void;
-  /**
-   * Stamps the current template + brand into the canvas (one history entry).
-   * Supplied by the editor; the button is absent when the host has no canvas.
-   */
-  onApplyBrandToCanvas?: () => void;
   /**
    * Hides the built-in tab strip. Set this whenever the host renders its own
    * tool navigation (desktop ContextualToolRail, or the bottom sheet's rail
@@ -182,29 +150,6 @@ function InspectorTabsImpl(props: InspectorTabsProps) {
       <div className="p-3 overflow-auto text-xs" id={tabPanelId} role="tabpanel" aria-labelledby={`inspector-tab-${tabListId}-${tab}`} tabIndex={0}>
         {tab === 'clip' && <ClipPanel {...props} />}
         {tab === 'media' && <MediaTab {...props} />}
-        {tab === 'brand' && (props.onApplyBrandColor && props.onApplyBrandText && props.onApplyBrandMedia
-          ? (
-            <BrandTab
-              onApplyColor={props.onApplyBrandColor}
-              onApplyText={props.onApplyBrandText}
-              onApplyMedia={props.onApplyBrandMedia}
-              brand={props.brand}
-              onBrandChange={props.onBrandChange}
-            />
-          )
-          : <div className="text-text-muted">Open Brand from the editor rail to manage your kit.</div>)}
-        {tab === 'templates' && (
-          <TemplatesTab
-            brand={props.brand ?? DEFAULT_BRAND_CONFIG}
-            selectedTemplateId={props.selectedTemplateId ?? null}
-            templateContextText={props.templateContextText ?? ''}
-            onTemplateSelect={props.onTemplateSelect}
-            onContextChange={props.onContextChange}
-            onContextChangeEnd={props.onContextChangeEnd}
-            onResetContext={props.onResetContext}
-            onApplyBrandToCanvas={props.onApplyBrandToCanvas}
-          />
-        )}
       </div>
     </div>
   );
@@ -217,7 +162,7 @@ export const InspectorTabs = memo(InspectorTabsImpl);
 
 /** Contextual properties for the clip or frame selected on the canvas. */
 function ClipPanel(props: InspectorTabsProps) {
-  const { selectedClip, onSetTransform, onResetTransform, onDeleteClip, onPatchClip, mediaById } = props;
+  const { selectedClip, onSetTransform, onResetTransform, onDeleteClip } = props;
   if (props.selectedTextOverlay) {
     return (
       <TextOverlayPanel
@@ -240,16 +185,16 @@ function ClipPanel(props: InspectorTabsProps) {
     return (
       <div className="space-y-2">
         <div className="text-sm font-medium">Clip properties</div>
-        <div className="text-text-muted">Select a clip on the canvas or timeline to resize, reset, or remove its frame.</div>
+        <div className="text-text-muted">Select a clip on the canvas to resize, reset, or remove it.</div>
         <div className="space-y-1.5 pt-1">
             {props.onAddTextOverlay && (
               <button type="button" onClick={props.onAddTextOverlay} className="w-full rounded border border-border-default bg-elevated px-2 py-1.5 text-left hover:border-accent/50">
-                Add text overlay at playhead
+                Add text overlay
               </button>
             )}
             {props.onAddCaption && (
               <button type="button" onClick={props.onAddCaption} className="w-full rounded border border-border-default bg-elevated px-2 py-1.5 text-left hover:border-accent/50">
-                Add caption at playhead
+                Add caption
               </button>
             )}
             <p className="text-[11px] text-text-muted">Select text or a caption on the canvas to edit it here.</p>
@@ -258,24 +203,21 @@ function ClipPanel(props: InspectorTabsProps) {
     );
   }
   const frameTransform = selectedClip.clip.transform ?? { x: 0, y: 0, width: 1, height: 1, scale: 1, opacity: 1, fit: 'cover' as const };
-  const selectedAssetType = mediaById?.get(selectedClip.clip.mediaAssetId)?.type;
-  /** Images carry no audio track — volume is meaningless for them. */
-  const showVolume = selectedClip.track.kind === 'audio' || selectedAssetType !== 'image';
   return (
     <div className="space-y-3">
       <div className="rounded-xl border border-border-default bg-elevated/50 p-2 xl:rounded-lg">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="text-[11px] text-text-muted">Selected frame</div>
+            <div className="text-[11px] text-text-muted">Selected clip</div>
             <div className="truncate text-xs font-medium">{selectedClip.clip.label || 'Video clip'}</div>
           </div>
-          <button onClick={() => onDeleteClip(selectedClip.track.id, selectedClip.clip.id)} className="shrink-0 rounded border border-error/30 bg-error/10 px-2 py-1 text-[11px] text-error">{selectedClip.track.kind === 'audio' ? 'Remove clip' : 'Remove from frame'}</button>
+          <button onClick={() => onDeleteClip(selectedClip.track.id, selectedClip.clip.id)} className="shrink-0 rounded border border-error/30 bg-error/10 px-2 py-1 text-[11px] text-error">Remove clip</button>
         </div>
         <div className="mt-3 border-t border-border-default pt-3">
           <div className="mb-2 flex items-center justify-between">
             <div>
-              <div className="text-xs font-medium">Manual frame resize</div>
-              <div className="text-[11px] text-text-muted">Exact values for the frame you can also drag on the canvas.</div>
+              <div className="text-xs font-medium">Manual clip resize</div>
+              <div className="text-[11px] text-text-muted">Exact values for the clip you can also drag on the canvas.</div>
             </div>
             <button type="button" onClick={() => onResetTransform(selectedClip.track.id, selectedClip.clip.id)} className="rounded border border-border-default px-2 py-1 text-[11px] text-text-secondary hover:text-text-primary">Reset</button>
           </div>
@@ -310,20 +252,6 @@ function ClipPanel(props: InspectorTabsProps) {
             </label>
             <NumberField label="Rotation (°)" value={Math.round(frameTransform.rotation ?? 0)} min={-180} max={180} onChange={(n) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { rotation: clamp(Math.round(n) || 0, -180, 180) })} />
           </div>
-          {/* Volume for both clip kinds — the same control at every aspect ratio. */}
-          {showVolume && (
-            <div className="mt-2 rounded border border-border-default bg-canvas px-2 py-1.5">
-              <div className="mb-1 text-[11px] text-text-muted">
-                {selectedClip.track.kind === 'audio' ? 'Audio volume' : 'Clip volume'}
-              </div>
-              <VolumeControl
-                volume={selectedClip.clip.volume ?? 1}
-                onChange={(volume) => onPatchClip(selectedClip.track.id, selectedClip.clip.id, { volume })}
-                label={selectedClip.track.kind === 'audio' ? 'Audio volume' : 'Clip volume'}
-                widthClass="w-full"
-              />
-            </div>
-          )}
           <label className="mt-2 block text-[11px] text-text-muted">
             Opacity · {Math.round((frameTransform.opacity ?? 1) * 100)}%
             <input type="range" min="0" max="1" step="0.01" value={frameTransform.opacity ?? 1} onChange={(e) => onSetTransform(selectedClip.track.id, selectedClip.clip.id, { opacity: Number(e.target.value) })} className="mt-1 w-full" />
@@ -437,12 +365,7 @@ function CaptionPanel({ caption, onPatch, onDelete }: {
   );
 }
 
-function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRemoveAsset, onClearBackgroundMedia, onUploadFile, onAssignEmptyFrame, uploading, selectedEmptyTrackId, selectedEmptyFrameIndex }: InspectorTabsProps) {
-  const editClip = selectedClip;
-  const editVideo = editClip?.track.kind === 'video';
-  const editAudio = editClip?.track.kind === 'audio';
-  // An empty frame owns the panel: its own picker already lists + uploads.
-  const assigningEmptyFrame = !editClip && Boolean(selectedEmptyTrackId);
+function MediaTab({ media, timeline, onRemoveAsset, onRemoveClipsForAsset, onClearBackgroundMedia, onUploadFile, uploading }: InspectorTabsProps) {
   // Single source of truth for "in use" — the same helper the editor's
   // remove guards use, so the Media tab can never disagree with them.
   const usageByAssetId = new Map(media.map((asset) => [asset.id, getMediaAssetUsage(timeline, asset.id)]));
@@ -453,22 +376,12 @@ function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRe
     : media;
   return (
     <div className="space-y-3">
-      {!editClip && selectedEmptyTrackId && (
-        <EmptyFramePanel
-          frameIndex={selectedEmptyFrameIndex ?? 1}
-          media={media}
-          uploading={uploading}
-          onAssign={(asset) => onAssignEmptyFrame?.(asset)}
-          onUploadFile={onUploadFile}
-        />
-      )}
-      {!assigningEmptyFrame && (
-      <div className="pt-3 border-t border-border-default">
+      <div>
         <div className="flex items-center justify-between mb-2">
           <div className="text-sm font-medium">Project media</div>
           <label className={`px-2 py-1 rounded border border-border-default bg-elevated cursor-pointer focus-within:outline-none focus-within:ring-2 focus-within:ring-accent/50 ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
             {uploading ? 'Importing…' : 'Import'}
-            <input type="file" accept="video/*,audio/*,image/*" aria-label="Upload project media" className="sr-only" disabled={uploading} onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
+            <input type="file" accept="video/*,image/*" aria-label="Upload project media" className="sr-only" disabled={uploading} onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }} />
           </label>
         </div>
         <label className="mb-2 block">
@@ -482,7 +395,7 @@ function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRe
           />
         </label>
         <div className="space-y-2 max-h-56 overflow-auto">
-          {media.length === 0 ? <div className="text-text-muted">No media yet — upload here or add from the project page.</div> : matchingMedia.length === 0 ? (
+          {media.length === 0 ? <div className="text-text-muted">No media yet — upload a video to start, then choose a canvas ratio and layout, preview, and export.</div> : matchingMedia.length === 0 ? (
             <div className="text-text-muted" role="status" aria-live="polite">
               <p>No project media matches “{mediaQuery}”.</p>
               <button type="button" onClick={() => setMediaQuery('')} className="mt-1 text-accent-text hover:underline">Clear search</button>
@@ -497,28 +410,6 @@ function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRe
               </div>
               <div className="text-[11px] text-text-muted">{asset.type} · {asset.durationSeconds ? `${asset.durationSeconds.toFixed(1)}s` : '—'}</div>
               <div className="flex gap-1 mt-2">
-                {(asset.type === 'video' || asset.type === 'image') && (
-                  <button
-                    onClick={() => (editClip && editVideo
-                      ? onPatchClip(editClip.track.id, editClip.clip.id, { mediaAssetId: asset.id })
-                      : selectedEmptyTrackId && onAssignEmptyFrame
-                        ? onAssignEmptyFrame(asset)
-                        : onAddAsset(asset, 'video'))}
-                    className="px-2 py-1 text-[11px] rounded border border-border-default"
-                  >
-                    {editClip && editVideo ? 'Replace frame' : 'Add to frame'}
-                  </button>
-                )}
-                {(asset.type === 'audio' || asset.type === 'video') && (
-                  <button
-                    onClick={() => (editClip && editAudio
-                      ? onPatchClip(editClip.track.id, editClip.clip.id, { mediaAssetId: asset.id })
-                      : onAddAsset(asset, 'audio'))}
-                    className="px-2 py-1 text-[11px] rounded border border-border-default"
-                  >
-                    {editClip && editAudio ? 'Replace audio' : 'Add audio'}
-                  </button>
-                )}
                 {onRemoveAsset && (
                   <button
                     onClick={() => onRemoveAsset(asset.id)}
@@ -533,6 +424,15 @@ function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRe
               {usage.inUse && (
                 <div className="mt-1.5 text-[10px] leading-snug text-text-muted">
                   Used in {usage.places.join(', ')} — remove it from there first, then it can be removed from the project.
+                  {usage.places.some((place) => place !== 'Background') && onRemoveClipsForAsset && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveClipsForAsset(asset.id)}
+                      className="ml-1 rounded border border-border-default px-1.5 py-0.5 text-[10px] text-text-primary hover:bg-hover"
+                    >
+                      Remove from canvas
+                    </button>
+                  )}
                   {usage.places.includes('Background') && onClearBackgroundMedia && (
                     <button
                       type="button"
@@ -549,7 +449,6 @@ function MediaTab({ selectedClip, media, timeline, onPatchClip, onAddAsset, onRe
           })}
         </div>
       </div>
-      )}
     </div>
   );
 }

@@ -377,7 +377,7 @@ function StudioWorkspace() {
       if (!res.ok) throw new Error(data?.error || 'Failed to save recording to project');
       // Persistent post-save state replaces the success toast: the review tray
       // shows what actually happened (uploaded / device-only / failed) until
-      // the take changes, with Retry upload / Open in Editor actions.
+      // the take changes, with Retry upload / Open in Remix actions.
       setProjectSaveStatus({ projectName: project.name, cloud: upload.cloud });
       return true;
     } catch (e) {
@@ -1304,7 +1304,7 @@ function StudioWorkspace() {
   // Stop is a handoff, not a destination. Once the take exists, drop the
   // recorder back to Ready to Record so back-to-back takes never require
   // escaping a finished-take screen, and keep the saved take reachable through
-  // the banner (Export Now / Open in Editor / Record Another).
+  // the banner (Export Now / Open in Remix / Record Another).
   const settleFinishedTake = useCallback((recording: MasterRecording, takeDuration: number) => {
     setSavedTakeBanner({ id: recording.id, duration: takeDuration });
     setProjectSaveStatus(null);
@@ -1919,7 +1919,7 @@ function StudioWorkspace() {
           });
           router.push(`/studio/editor/${encodeURIComponent(localId)}`);
         } catch {
-          showToast('Could not open the editor — storage is unavailable in this browser.');
+          showToast('Could not open Remix — storage is unavailable in this browser.');
         }
         return;
       }
@@ -1985,7 +1985,7 @@ function StudioWorkspace() {
           router.push(`/studio/editor/${encodeURIComponent(linkedProject.id)}?${localParams.toString()}`);
           return;
         } catch {
-          showToast('Could not open the editor — storage is unavailable in this browser.');
+          showToast('Could not open Remix — storage is unavailable in this browser.');
           return;
         }
       }
@@ -2040,7 +2040,7 @@ function StudioWorkspace() {
           const params = new URLSearchParams({ handoff: 'instant-review', aspect: previewPreset.aspectRatio, visual: previewVisualPresetId });
           router.push(`/studio/editor/${encodeURIComponent(localId)}?${params.toString()}`);
         } catch {
-          showToast('Could not open the editor — storage is unavailable in this browser.');
+          showToast('Could not open Remix — storage is unavailable in this browser.');
         }
         return;
       }
@@ -2294,7 +2294,7 @@ function StudioWorkspace() {
               <span className="text-text-muted">Project:</span>{' '}
               {linkedProject.id.startsWith('local-') ? (
                 // Device drafts have no cloud detail page — the name is text,
-                // not a dead link. "Open in Editor" below is the way in.
+                // not a dead link. "Open in Remix" below is the way in.
                 <span className="font-medium text-text-primary">{linkedProject.name}</span>
               ) : (
                 <a href={`/projects/${linkedProject.id}`} className="font-medium text-text-primary hover:text-accent transition-colors">{linkedProject.name}</a>
@@ -2305,7 +2305,7 @@ function StudioWorkspace() {
 {!linkedProject.id.startsWith('local-') && (
 <a href={`/projects/${linkedProject.id}`} className="rounded-button border border-border bg-surface-2 px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary transition-colors">Open project</a>
 )}
-<a href={`/studio/editor/${linkedProject.id}`} className="rounded-button border border-border bg-accent text-white px-3 py-1.5 text-xs font-medium hover:bg-accent-hover transition-colors">Open in Editor</a>
+<a href={`/studio/editor/${linkedProject.id}`} className="rounded-button border border-border bg-accent text-white px-3 py-1.5 text-xs font-medium hover:bg-accent-hover transition-colors">Open in Remix</a>
 </div>
               {!linkedProject.id.startsWith('local-') && (
               <button
@@ -2622,7 +2622,7 @@ function StudioWorkspace() {
                           linked project the picker finds or creates one; with
                           one, the save runs directly. After a save the
                           persistent status row replaces the old transient
-                          toast and carries Retry upload / Open in Editor. */}
+                          toast and carries Retry upload / Open in Remix. */}
                       <div className="flex flex-col gap-2 lg:gap-1.5" data-testid="review-project-section">
                           {!linkedProject && (
                             <button
@@ -2681,7 +2681,7 @@ function StudioWorkspace() {
                                   onClick={() => void openCompositionFromReview()}
                                   className="min-h-[36px] px-2.5 rounded-md bg-accent text-[11px] font-semibold text-white hover:bg-accent/90 transition-colors"
                                 >
-                                Open in Editor
+                                Open in Remix
                                 </button>
                               )}
                             </div>
@@ -2746,7 +2746,7 @@ function StudioWorkspace() {
                 onClick={() => { void handleEditSwitch(); }}
                 disabled={savingToProject}
               >
-                Open in Editor
+                Open in Remix
               </Button>
               <Button
                 size="sm"
@@ -2857,7 +2857,7 @@ function StudioWorkspace() {
       {/* IA §3.2: in-studio project association for takes recorded without a
           ?project= deep link. Users can pick or create a project at /projects
           and the linkedProject state activates the banner, save and
-          Open in Editor paths. The deep-link behavior is untouched. */}
+          Open in Remix paths. The deep-link behavior is untouched. */}
 
       <RecordingRecoveryDialog
         isOpen={recoverySession !== null}

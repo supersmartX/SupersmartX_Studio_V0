@@ -66,15 +66,16 @@ afterEach(() => {
 });
 
 describe('InspectorTabs media workflow', () => {
-  it('lists project audio and inserts it on the audio track', () => {
-    const onAddAsset = vi.fn();
-    render(<InspectorTabs {...inspectorProps(onAddAsset)} />);
+  it('lists project media without audio or timeline actions', () => {
+    render(<InspectorTabs {...inspectorProps(vi.fn())} />);
 
     expect(screen.getByRole('tab', { name: 'media' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('voiceover.webm')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Add audio' }));
-
-    expect(onAddAsset).toHaveBeenCalledWith(audioAsset, 'audio');
+    // Audio and timeline features are removed from the inspector entirely.
+    expect(screen.queryByRole('button', { name: 'Add audio' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Replace audio' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add to timeline' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Replace clip' })).not.toBeInTheDocument();
   });
 
   it('offers Clear background (and blocks project removal) for a background-only asset', () => {
@@ -95,7 +96,7 @@ describe('InspectorTabs media workflow', () => {
     expect(onClearBackgroundMedia).toHaveBeenCalledTimes(1);
   });
 
-  it('does not offer Clear background when the asset is used in a frame', () => {
+  it('does not offer Clear background when the asset is used in a video track', () => {
     const timeline = createDefaultTimeline();
     const track = timeline.tracks[0];
     (track.clips as unknown as { id: string; mediaAssetId: string; startMs: number; durationMs: number; trimInMs: number; trimOutMs: number; speed: number; volume: number }[])
@@ -107,8 +108,29 @@ describe('InspectorTabs media workflow', () => {
       onClearBackgroundMedia: vi.fn(),
     })} />);
 
-    expect(screen.getByText(/Used in Frame 1/)).toBeInTheDocument();
+    expect(screen.getByText(/Used in Video track 1/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clear background' })).not.toBeInTheDocument();
+  });
+
+  it('offers Remove from canvas for an uploaded (in-use) video so project removal can follow', () => {
+    const timeline = createDefaultTimeline();
+    const track = timeline.tracks[0];
+    (track.clips as unknown as { id: string; mediaAssetId: string; startMs: number; durationMs: number; trimInMs: number; trimOutMs: number; speed: number; volume: number }[])
+      .push({ id: 'clip-v', mediaAssetId: videoAsset.id, startMs: 0, durationMs: 5000, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 1 });
+    const onRemoveClipsForAsset = vi.fn();
+    render(<InspectorTabs {...inspectorProps(vi.fn(), {
+      media: [videoAsset],
+      mediaById: new Map([[videoAsset.id, videoAsset]]),
+      timeline,
+      onRemoveAsset: vi.fn(),
+      onRemoveClipsForAsset,
+    })} />);
+
+    // Project removal is blocked while the clip is on the canvas…
+    expect(screen.getByRole('button', { name: 'Remove from project' })).toBeDisabled();
+    // …but the inspector itself offers the way out.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from canvas' }));
+    expect(onRemoveClipsForAsset).toHaveBeenCalledWith(videoAsset.id);
   });
 
   it('supports arrow-key navigation between inspector tabs', () => {
@@ -124,93 +146,54 @@ describe('InspectorTabs media workflow', () => {
   });
 });
 
-describe('InspectorTabs empty-frame assignment', () => {
-  it('fills the selected empty frame instead of the first video track', () => {
-    const onAddAsset = vi.fn();
-    const onAssignEmptyFrame = vi.fn();
-    render(<InspectorTabs {...inspectorProps(onAddAsset, {
+describe('InspectorTabs media import', () => {
+  it('imports media without timeline or audio add actions', () => {
+    render(<InspectorTabs {...inspectorProps(vi.fn(), {
       media: [videoAsset],
       mediaById: new Map([[videoAsset.id, videoAsset]]),
-      selectedEmptyTrackId: 'track-2',
-      selectedEmptyFrameIndex: 2,
-      onAssignEmptyFrame,
     })} />);
 
-    // The frame picker owns the panel — no duplicate "Project media" CRUD list.
-    expect(screen.queryByRole('button', { name: 'Add to frame' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /take-2\.mp4/ }));
-
-    expect(onAssignEmptyFrame).toHaveBeenCalledWith(videoAsset);
-    expect(onAddAsset).not.toHaveBeenCalled();
+    expect(screen.getByText('take-2.mp4')).toBeInTheDocument();
+    expect(screen.getByLabelText('Upload project media')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add to timeline' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add audio' })).not.toBeInTheDocument();
   });
 });
 
-describe('InspectorTabs clip volume', () => {
-  const clipFor = (kind: 'audio' | 'video', mediaAssetId: string) => {
+describe('InspectorTabs clip panel', () => {
+  it('exposes no volume control for audio or video clips', () => {
     const timeline = createDefaultTimeline();
-    const track = kind === 'audio'
-      ? { id: 'audio-track', kind: 'audio' as const, label: 'Audio', order: 1, muted: false, clips: [] as never[] }
-      : timeline.tracks[0];
-    if (kind === 'audio') timeline.tracks.push(track as never);
-    const clip = { id: 'clip-a', mediaAssetId, startMs: 0, durationMs: 5000, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 0.5 };
+    const track = { id: 'audio-track', kind: 'audio' as const, label: 'Audio', order: 1, muted: false, clips: [] as never[] };
+    timeline.tracks.push(track as never);
+    const clip = { id: 'clip-a', mediaAssetId: audioAsset.id, startMs: 0, durationMs: 5000, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 0.5 };
     (track.clips as unknown as typeof clip[]).push(clip);
-    return { timeline, track, clip };
-  };
+    render(<InspectorTabs {...inspectorProps(vi.fn(), {
+      tab: 'clip',
+      timeline,
+      selectedClip: { track: track as never, clip: clip as never },
+    })} />);
 
-  it('exposes a working volume control that patches the selected clip', () => {
-    const { timeline, track, clip } = clipFor('audio', audioAsset.id);
-    const onPatchClip = vi.fn();
+    // Audio features are removed from the inspector entirely.
+    expect(screen.queryByRole('slider', { name: 'Audio volume' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('slider', { name: 'Clip volume' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mute audio volume' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Unmute audio volume' })).not.toBeInTheDocument();
+    expect(screen.getByText('Manual clip resize')).toBeInTheDocument();
+  });
+
+  it('still shows clip resize controls without timeline wording', () => {
+    const timeline = createDefaultTimeline();
+    const track = timeline.tracks[0];
+    const clip = { id: 'clip-v', mediaAssetId: videoAsset.id, startMs: 0, durationMs: 5000, trimInMs: 0, trimOutMs: 0, speed: 1, volume: 1 };
+    (track.clips as unknown as typeof clip[]).push(clip);
     render(<InspectorTabs {...inspectorProps(vi.fn(), {
       tab: 'clip',
       timeline,
       selectedClip: { track, clip },
-      onPatchClip,
+      mediaById: new Map([[videoAsset.id, videoAsset]]),
     })} />);
 
-    const slider = screen.getByRole('slider', { name: 'Audio volume' });
-    expect(slider).toHaveValue('0.5');
-
-    fireEvent.change(slider, { target: { value: '0.8' } });
-    expect(onPatchClip).toHaveBeenCalledWith(track.id, 'clip-a', { volume: 0.8 });
-  });
-
-  it('mutes a clip to a real zero', () => {
-    const { timeline, track, clip } = clipFor('audio', audioAsset.id);
-    const onPatchClip = vi.fn();
-    render(<InspectorTabs {...inspectorProps(vi.fn(), {
-      tab: 'clip',
-      timeline,
-      selectedClip: { track, clip },
-      onPatchClip,
-    })} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Mute audio volume' }));
-    expect(onPatchClip).toHaveBeenCalledWith(track.id, 'clip-a', { volume: 0 });
-  });
-
-  it('restores a muted clip to full volume in one click', () => {
-    const { timeline, track, clip } = clipFor('audio', audioAsset.id);
-    const onPatchClip = vi.fn();
-    render(<InspectorTabs {...inspectorProps(vi.fn(), {
-      tab: 'clip',
-      timeline,
-      selectedClip: { track, clip: { ...clip, volume: 0 } },
-      onPatchClip,
-    })} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Unmute audio volume' }));
-    expect(onPatchClip).toHaveBeenCalledWith(track.id, 'clip-a', { volume: 1 });
-  });
-
-  it('hides volume for image clips, which carry no audio', () => {
-    const { timeline, track, clip } = clipFor('video', 'image-1');
-    render(<InspectorTabs {...inspectorProps(vi.fn(), {
-      tab: 'clip',
-      timeline,
-      selectedClip: { track, clip },
-      mediaById: new Map([['image-1', { ...videoAsset, id: 'image-1', type: 'image' as const }]]),
-    })} />);
-
+    expect(screen.getByText('Manual clip resize')).toBeInTheDocument();
     expect(screen.queryByRole('slider', { name: 'Clip volume' })).not.toBeInTheDocument();
   });
 });
@@ -223,6 +206,7 @@ describe('InspectorTabs tool availability', () => {
     expect(screen.getByRole('tab', { name: 'clip' })).toBeInTheDocument();
     // Retired areas must not reappear as inspector sections.
     expect(screen.queryByRole('tab', { name: 'templates' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'brand' })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'captions' })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'text' })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'stickers' })).not.toBeInTheDocument();

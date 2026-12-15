@@ -13,11 +13,10 @@ import { getEntitlements, isPlatformLockedForUser } from '@/lib/entitlements';
 import { saveLocalExport } from '@/lib/local-exports-store';
 import { getLocalProject, saveLocalProject, type LocalProjectMedia } from '@/lib/local-projects-store';
 import { ensureLocalDurability } from '@/lib/local-storage-status';
-import { getBackupProgress, getBackupSessions, onBackupChange, reconcileProjectBackups, retryBackup, enqueueDeviceBackup } from '@/lib/media-backup';
+import { getBackupProgress, getBackupSessions, onBackupChange, reconcileProjectBackups, retryBackup, resumePendingBackups, enqueueDeviceBackup } from '@/lib/media-backup';
 import { uploadCreatorExportToR2, ExportUploadError, describeUploadError } from '@/lib/export/export-upload';
 import { collectMp4Metadata, verifyExportArtifact, describeArtifactFailureForClient } from '@/lib/export/artifact-verification';
 import { assertExportSupported } from '@/lib/export/browser-support';
-import { DEFAULT_BRAND_CONFIG, getTemplate, type BrandConfig, type TemplateId } from '@/config/templates';
 import type { PlatformId } from '@/types';
 import type { PlanType } from '@/types/db';
 import { playInteractionSound } from '@/lib/interaction-sounds';
@@ -32,44 +31,35 @@ import {
   fillEmptyFramesWithSource,
   duplicateClip,
   getFramingSlots,
-  getLayoutSlotCount,
   getMediaAssetUsage,
-  nextShotStart,
   patchClip as patchClipOp,
   removeClip,
-  setClipMedia,
+  removeClipsForMediaAsset,
   setAspectRatio as setAspectRatioOp,
   setBackgroundMedia,
   setClipTransform,
   setClipRotation,
   resetClipFraming,
   setFramingLayoutField,
-  setTemplateChrome,
-  sameTimelineBrand,
-  splitClipAtTime,
 } from '@/features/edit/lib/timeline-ops';
 import { ASPECT_DIMS, COMPOSITION_ASPECTS, DEFAULT_EXPORT_FPS, getPremiumVisualPreset, type PremiumVisualPresetId } from '@/config/composition-presets';
 import { useSettings } from '@/hooks/useSettings';
 import { useProjectAutosave } from '@/hooks/useProjectAutosave';
-import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 import { captureBaseline, hasMeaningfulWork, type DraftBaseline, type SaveOutcome } from '@/features/edit/lib/persistence';
-import { useShellOptional } from '@/components/shell/ShellContext';
 import { useTimelineHistory } from '@/features/edit/hooks/useTimelineHistory';
 import { useTimedNotice } from '@/features/edit/components/editor-ui';
 import { PreviewCompositor } from '@/features/edit/components/PreviewCompositor';
 import { InspectorTabs, type InspectorFocus, type InspectorTab } from '@/features/edit/components/InspectorTabs';
 import { ContextualToolRail, type EditorTool } from '@/features/edit/components/ContextualToolRail';
-import type { BrandAsset } from '@/lib/brand-assets';
 import { EditorWorkspaceHeader } from '@/features/edit/components/EditorWorkspaceHeader';
 import { FramingLayoutBar, CanvasRatioBar } from '@/features/edit/components/FramingLayoutBar';
 import { TransportBar } from '@/features/edit/components/TransportBar';
-import { CanvasAddMenu } from '@/features/edit/components/CanvasAddMenu';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { SelectionFloatingToolbar, type FloatingSelection } from '@/features/edit/components/SelectionFloatingToolbar';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { CloseIcon } from '@/components/icons';
-/** Canvas selection: a clip (clipId) or an EMPTY frame (clipId null → trackId). */
-type CanvasSelection = { trackId: string; clipId: string | null };
+/** Canvas selection: a clip on a track. */
+type CanvasSelection = { trackId: string; clipId: string };
 /** Starting configuration derived from the project's creation mode. */
 export interface EditorInitialConfig {
   creationMode?: string;
@@ -91,35 +81,9 @@ function aspectDims(aspect: CompositionTimeline['aspectRatio']) {
   return ASPECT_DIMS[aspect] ?? ASPECT_DIMS['16:9'];
 }
 
-/** Editor brand state → the timeline's persisted brand fields. */
-function toTimelineBrand(brand: BrandConfig) {
-  return {
-    primaryColor: brand.primaryColor,
-    secondaryColor: brand.secondaryColor,
-    textColor: brand.textColor,
-    displayName: brand.displayName,
-    handle: brand.handle,
-    verified: brand.verified,
-    logoUrl: brand.logoUrl,
-  };
-}
-
-/** Layouts whose frames own fixed canvas regions (Split/Trio/PiP). */
+/** Layouts whose regions own fixed canvas areas (Split/Trio/PiP). */
 function isPositionLayout(layout: FramingLayout | undefined): boolean {
   return layout === 'split' || layout === 'trio' || layout === 'pip';
-}
-
-/**
- * Layouts whose frames already sit where the template chrome leaves them.
- * Anything else (solo / clip16x9 / centered, or no layout at all) means the
- * template owns the whole frame: media is confined to ONE card cell so the
- * brand header and hook banner never cover it — exactly as the preview draws
- * and the MP4 renderer exports.
- */
-const PREVIEW_ALIGNED_LAYOUTS: ReadonlySet<FramingLayout> = new Set<FramingLayout>(['split', 'trio', 'pip']);
-
-function clientSignInHref(callbackUrl: string): string {
-  return `/auth/signin?callbackUrl=${encodeURIComponent(callbackUrl)}`;
 }
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -235,6 +199,11 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // The composition's server-side version. Sent as expectedVersion on every
   // save, so a second tab/session cannot silently overwrite newer edits.
   const [compVersion, setCompVersion] = useState<number | null>(null);
+  const compVersionRef = useRef<number | null>(null);
+  const setCompVersionTracked = useCallback((version: number | null) => {
+    compVersionRef.current = version;
+    setCompVersion(version);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   /** Errors are dismissible: the overlay must never trap the canvas behind an
    *  alert the user cannot close. A 409 also clears its conflict banner. */
@@ -246,8 +215,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     if (!error) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      // Leave Escape to a dialog rendered above the alert (unsaved-changes
-      // guard, confirm dialogs) — it closes those instead.
+    // Leave Escape to a dialog rendered above the alert (confirm dialogs) —
+    // it closes those instead.
       if (document.querySelector('[aria-modal="true"]')) return;
       dismissError();
     };
@@ -305,12 +274,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   const [inspectorFocus, setInspectorFocus] = useState<InspectorFocus>('media');
   const [framingPadding, setFramingPadding] = useState(0.08);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  // Template + brand state — centralized so Media, Brand, Templates, and the
-  // bottom layout/canvas bar stay in sync.
-  const [brandConfig, setBrandConfig] = useState<BrandConfig>(DEFAULT_BRAND_CONFIG);
-  const [selectedTemplateId, setSelectedTemplateId] = useState<TemplateId | null>(null);
-  const [templateContextText, setTemplateContextText] = useState('');
-  const selectedTemplate = useMemo(() => (selectedTemplateId ? getTemplate(selectedTemplateId) ?? null : null), [selectedTemplateId]);
   // Adjustable width (desktop) for the docked inspector, resized via its
   // left-edge handle and persisted across sessions. Applied through a CSS
   // custom property so the below-lg bottom sheet is never affected by it.
@@ -353,10 +316,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     // the next pointerup somewhere else.
     window.addEventListener('pointercancel', onUp);
   }, []);
-  // Navigator sections: frames (composition frames) and layers (project
-  // elements: audio, media, text, captions). Audio lives in Layers — the old
-  // dedicated Audio section duplicated the Audio tool panel.
-  const [navTab, setNavTab] = useState<'frames' | 'layers'>('frames');
   // Below xl the media rail becomes a drawer so the canvas keeps the width.
   // Tool selection → inspector panel mapping. The rail owns tool choice at
   // every width; the inspector's built-in tab strip only appears below lg.
@@ -366,19 +325,14 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     setInspectorTab(tool);
     setInspectorFocus('media');
   }, [expandInspector]);
-  const activeTool: EditorTool | null = useMemo(() => {
-    if (inspectorTab === 'media') return 'media';
-    if (inspectorTab === 'brand') return 'brand';
-    if (inspectorTab === 'templates') return 'templates';
-    // `clip` is a canvas-selection context — no rail tool owns it.
-    return null;
-  }, [inspectorTab]);
+  const activeTool: EditorTool | null = inspectorTab === 'media' ? 'media' : null;
   const exportAbortRef = useRef<AbortController | null>(null);
   // Leaving the editor must stop an in-flight export: the abort signal is
   // threaded through every fetch/upload in renderExport, so aborting here
   // ends the network work instead of letting it run to completion (and call
   // back into state setters) after this component is gone.
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const canvasUploadInputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => () => { uploadAbortRef.current?.abort(); }, []);
   useEffect(() => () => { exportAbortRef.current?.abort(); }, []);
   // Read-only plan hint for export pre-flight checks; the server re-derives
@@ -445,23 +399,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
 
   const mediaById = useMemo(() => new Map(media.map((m) => [m.id, m])), [media]);
   const durationMs = Math.max(1000, getCompositionDurationMs(timeline));
-  // Navigator lists: composition frames are the video tracks; layers are the
-  // project's audio clips (text, captions, and overlay media render inline).
-  // The Navigator must describe what the canvas actually paints: the layout's
-  // own frames, in canvas order (bottom track first). Listing every video
-  // track showed "Frame 4" for a Trio canvas that only draws three, and an
-  // unsorted `tracks` array could number them differently from the canvas.
-  const videoFrameTracks = useMemo(() => {
-    const limit = getLayoutSlotCount(timeline.framingLayout ?? 'solo');
-    return [...timeline.tracks]
-      .filter((track) => track.kind === 'video')
-      .sort((a, b) => a.order - b.order)
-      .slice(0, limit);
-  }, [timeline]);
-  const audioLayerItems = useMemo(
-    () => timeline.tracks.filter((track) => track.kind === 'audio').flatMap((track) => track.clips.map((clip) => ({ track, clip }))),
-    [timeline],
-  );
 
   const refreshMedia = useCallback(async () => {
     if (guestMode) {
@@ -483,6 +420,11 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     try {
       if (guestMode) {
         const local = await getLocalProject(projectId);
+        // A device id with no stored row is a dead link, not a blank canvas:
+        // fail loudly instead of opening an id-less editor that looks saved
+        // but persists nowhere. Creation always mints the row first
+        // (StudioLanding / Create dialog / NewRemixProject).
+        if (!local) throw new Error('This project is not on this device. It may have been deleted — go back and pick another project, or start a new Remix project.');
         localCreatedAtRef.current = local?.createdAt ?? null;
         // The device project IS the project identity: reopening it must show
         // (and keep) its real name instead of resetting it to "Untitled".
@@ -513,7 +455,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         // Loading the device project is not a user edit — no dirty/autosave.
         replace(() => t, { changed: false });
         suppressDirtyRef.current = false;
-        setCompVersion(null);
+        setCompVersionTracked(null);
         setBaseline(captureBaseline(local?.name ?? 'Untitled Project', t, assets.length));
         setHasPersisted(Boolean(local));
         return;
@@ -559,11 +501,11 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       // Loading a saved timeline is not a user edit: replace without history
       // and without triggering the dirty/autosave cycle.
       replace(() => t as CompositionTimeline, { changed: false });
-      setCompVersion(saved?.version ?? null);
+      setCompVersionTracked(saved?.version ?? null);
       setBaseline(captureBaseline(projectTitle || 'Untitled Project', t, assets.length));
       setHasPersisted(Boolean(saved));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load editor');
+      setError(e instanceof Error ? e.message : 'Failed to load Remix');
     } finally {
       setLoading(false);
     }
@@ -666,7 +608,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         method: 'PUT',
         body: JSON.stringify({ timeline, name: 'Main composition', expectedVersion: compVersion }),
       });
-      setCompVersion(res.composition?.version ?? null);
+      setCompVersionTracked(res.composition?.version ?? null);
       const nextName = editorTitle.trim() || 'Untitled Project';
       if (nextName !== (projectTitle || 'Untitled Project')) {
         await api(`/api/projects/${encodeURIComponent(projectId)}`, {
@@ -706,13 +648,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     paused: exporting || conflict,
     save,
   });
-  const registerNavigationGuard = useShellOptional()?.registerNavigationGuard;
-  const unsavedGuard = useUnsavedChangesGuard(meaningful && autosave.hasUnsavedChanges);
-  useEffect(() => {
-    if (!registerNavigationGuard) return;
-    registerNavigationGuard(unsavedGuard.request);
-    return () => registerNavigationGuard(null);
-  }, [registerNavigationGuard, unsavedGuard.request]);
 
   // Background cloud-backup status (device projects only). Purely informative:
   // editing runs on the local file regardless of what backup is doing. The
@@ -759,6 +694,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         progressPct: known > 0 && total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null,
       });
     };
+    // One resume pass per mount: pending items drain, and sessions stuck on
+    // the old blob-lookup TypeError are re-queued instead of re-bannering.
+    try { void resumePendingBackups().catch(() => { /* best-effort */ }); } catch { /* best-effort */ }
     void refresh();
     const unsubscribe = onBackupChange(() => { void refresh(); });
     return () => {
@@ -768,7 +706,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   }, [guestMode, projectId]);
 
   const selectedClip = useMemo(() => {
-    if (!selected || selected.clipId === null) return null;
+    if (!selected) return null;
     const track = timeline.tracks.find((t) => t.id === selected.trackId);
     const clip = track?.clips.find((c) => c.id === selected.clipId);
     if (!track || !clip) return null;
@@ -783,11 +721,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     () => (selectedCaptionId ? (timeline.captions ?? []).find((c) => c.id === selectedCaptionId) ?? null : null),
     [selectedCaptionId, timeline],
   );
-  /** The selected EMPTY frame (a video track with no clip covering the playhead). */
-  const selectedEmptyTrackId = selected && selected.clipId === null ? selected.trackId : null;
-  const selectedEmptyTrack = selectedEmptyTrackId
-    ? timeline.tracks.find((t) => t.id === selectedEmptyTrackId) ?? null
-    : null;
 
   const activeAudio = useMemo(() => findClipAt(timeline, 'audio', playheadMs), [timeline, playheadMs]);
   const activeAudioAsset = activeAudio ? mediaById.get(activeAudio.clip.mediaAssetId) : null;
@@ -853,43 +786,13 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // Timeline mutations (pure ops from timeline-ops + history)
   // -----------------------------------------------------------------------
 
-  /**
-   * Appends `asset` to a specific track. When that video track is an EMPTY
-   * FRAME, the new clip inherits the framing slot the layout reserved for
-   * that track — media added to an empty frame appears in its frame region,
-   * not as a full-canvas layer.
-   */
-  const addAssetToTrack = useCallback((asset: MediaAssetWithUrl, trackId: string, newClipId: string) => {
-    commit((prev) => {
-      const track = prev.tracks.find((tr) => tr.id === trackId);
-      if (!track) return prev;
-      const hadClips = track.clips.length > 0;
-      const last = track.clips[track.clips.length - 1];
-      const startMs = last ? last.startMs + last.durationMs : 0;
-      const dur = Math.max(500, Math.floor((asset.durationSeconds ?? 5) * 1000));
-      const appended = appendClipToTrack(prev, trackId, { mediaAssetId: asset.id, startMs, durationMs: dur, label: asset.name }, newClipId);
-      if (track.kind === 'video' && !hadClips) {
-        return applyLayoutSlotToTrack(appended, trackId, prev.framingLayout ?? 'solo', framingPadding);
-      }
-      // A sequential shot appended to an occupied Split/Trio/PiP frame track
-      // must still land in that frame — otherwise the uploaded/added clip
-      // renders full-canvas over the layout (no slot transform).
-      if (track.kind === 'video' && isPositionLayout(prev.framingLayout)) {
-        return applyLayoutSlotToClip(appended, trackId, newClipId, prev.framingLayout!, framingPadding);
-      }
-      return appended;
-    });
-    setSelected({ trackId, clipId: newClipId });
-  }, [commit, framingPadding]);
-
   const addMediaToTrack = useCallback((asset: MediaAssetWithUrl, trackKind: 'video' | 'audio') => {
     const newClipId = uid();
     commit((prev) => {
       let t = prev;
-      // "Add to frame" targets the first EMPTY video frame (its layout slot),
-      // not blindly the first video track: with Split/Trio/PiP selected the
-      // first track is usually occupied, and appending there without a slot
-      // transform made the uploaded clip render full-canvas.
+      // Media goes directly onto the timeline: prefer an empty video track
+      // (so a Split/Trio/PiP region receives it), otherwise append to the
+      // existing track for that kind.
       let track = trackKind === 'video'
         ? t.tracks.find((tr) => tr.kind === 'video' && tr.clips.length === 0) ?? t.tracks.find((tr) => tr.kind === 'video')
         : t.tracks.find((tr) => tr.kind === trackKind);
@@ -903,12 +806,12 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       const startMs = last ? last.startMs + last.durationMs : 0;
       const dur = Math.max(500, Math.floor((asset.durationSeconds ?? 5) * 1000));
       const appended = appendClipToTrack(t, track.id, { mediaAssetId: asset.id, startMs, durationMs: dur, label: asset.name }, newClipId);
-      // First media on an empty layout frame lands in that frame's slot.
+      // First media on an empty layout region lands in that region's slot.
       if (trackKind === 'video' && wasEmpty) {
         return applyLayoutSlotToTrack(appended, track.id, prev.framingLayout ?? 'solo', framingPadding);
       }
-      // Sequential shot on an occupied position-layout frame: slot transform
-      // for the new clip only, so it stays inside its Split/Trio/PiP frame.
+      // Sequential shot on an occupied position-layout track: slot transform
+      // for the new clip only, so it stays inside its Split/Trio/PiP region.
       if (trackKind === 'video' && isPositionLayout(prev.framingLayout)) {
         return applyLayoutSlotToClip(appended, track.id, newClipId, prev.framingLayout!, framingPadding);
       }
@@ -919,46 +822,29 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         ?? timeline.tracks.find((track) => track.kind === trackKind)?.id
       : timeline.tracks.find((track) => track.kind === trackKind)?.id;
     if (targetTrackId) setSelected({ trackId: targetTrackId, clipId: newClipId });
+    // Mirror a canvas click: the new clip becomes the inspector's Clip-panel
+    // context, so its Remove clip control is where the user lands after an
+    // upload instead of a Media tab whose project removal is blocked.
+    setInspectorTab('clip');
   }, [commit, framingPadding, timeline.tracks]);
-
-  /** Assigns media to the currently selected EMPTY frame. */
-  const assignMediaToEmptyFrame = useCallback((asset: MediaAssetWithUrl) => {
-    if (!selectedEmptyTrackId) return;
-    addAssetToTrack(asset, selectedEmptyTrackId, uid());
-    setInspectorTab('media');
-  }, [addAssetToTrack, selectedEmptyTrackId]);
 
   const patchClip = useCallback((trackId: string, clipId: string, patch: Partial<CompositionClip>) => {
     commit((prev) => patchClipOp(prev, trackId, clipId, patch));
   }, [commit]);
 
-  // THE frame-removal operation: every surface (navigator ×, canvas Delete
-  // key, floating toolbar, clip inspector) funnels here. It removes ONE clip
-  // from its frame/track only — the media asset stays in the project library.
-  // Removing the asset itself is removeMediaAsset (Media tab), gated on
-  // getMediaAssetUsage. The notice states both facts so the two never blur.
+  // THE clip-removal operation: every surface (canvas Delete key, floating
+  // toolbar, clip inspector) funnels here. It removes ONE clip only — the
+  // media asset stays in the project library. Removing the asset itself is
+  // removeMediaAsset (Media tab), gated on getMediaAssetUsage. The notice
+  // states both facts so the two never blur.
   const deleteClip = useCallback((trackId: string, clipId: string) => {
     const track = timeline.tracks.find((t) => t.id === trackId);
     const clip = track?.clips.find((c) => c.id === clipId);
     if (!track || !clip) return;
     commit((prev) => removeClip(prev, trackId, clipId));
-    // If this removal vacates the frame at the playhead, select the now-EMPTY
-    // frame (same state as clicking an empty slot on the canvas) so the media
-    // picker is one tap away instead of leaving the user with no selection.
-    const coversPlayhead = clip.startMs <= playheadMs && playheadMs < clip.startMs + clip.durationMs;
-    const coveredAfter = track.clips.some(
-      (c) => c.id !== clipId && c.startMs <= playheadMs && playheadMs < c.startMs + c.durationMs,
-    );
-    const vacatesFrame = track.kind === 'video' && coversPlayhead && !coveredAfter;
-    if (vacatesFrame) {
-      setSelected({ trackId, clipId: null });
-      setInspectorTab('media');
-      setInspectorFocus('media');
-    } else {
-      setSelected((s) => (s?.clipId === clipId ? null : s));
-    }
-    showNotice('Removed from frame — the media stays in your project. Ctrl+Z to undo.', 3000);
-  }, [commit, playheadMs, showNotice, timeline]);
+    setSelected((s) => (s?.clipId === clipId ? null : s));
+    showNotice('Removed clip — the media stays in your project. Ctrl+Z to undo.', 3000);
+  }, [commit, showNotice, timeline]);
 
   // -----------------------------------------------------------------------
   // Text overlays + captions (canvas layers, edited from the Clip panel)
@@ -1099,24 +985,27 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     showNotice('Background cleared — the media stays in your project.', 2500);
   }, [commit, showNotice]);
 
+  // Step 1 of deleting uploaded media from the Media tab: uploads land on the
+  // canvas automatically, so project removal is blocked until every clip
+  // backed by the asset is off the canvas. The asset itself stays put.
+  const removeClipsForAsset = useCallback((assetId: string) => {
+    const result = removeClipsForMediaAsset(timeline, assetId);
+    if (!result.removedCount) return;
+    commit(() => result.timeline);
+    setSelected((s) => {
+      if (!s) return s;
+      const clip = timeline.tracks.find((t) => t.id === s.trackId)?.clips.find((c) => c.id === s.clipId);
+      return clip?.mediaAssetId === assetId ? null : s;
+    });
+    showNotice('Removed from canvas — the media stays in your project. Remove it from the project when you are done.', 3500);
+  }, [commit, showNotice, timeline]);
+
   const duplicateClipById = useCallback((trackId: string, clipId: string) => {
     const result = duplicateClip(timeline, trackId, clipId, uid());
     if (!result.newClipId) return;
     commit(() => result.timeline);
     setSelected({ trackId, clipId: result.newClipId });
   }, [commit, timeline]);
-
-  const splitClipAtPlayhead = useCallback(() => {
-    if (!selectedClip) return;
-    const { track, clip } = selectedClip;
-    const result = splitClipAtTime(timeline, track.id, clip.id, playheadMs, uid());
-    if (!result.rightClipId) {
-      showNotice('Move the playhead at least 150 ms inside the clip to split.', 3000);
-      return;
-    }
-    commit(() => result.timeline);
-    setSelected({ trackId: track.id, clipId: result.rightClipId });
-  }, [commit, playheadMs, selectedClip, showNotice, timeline]);
 
   // Transform edits: sliders fire many changes — collapse into one undo step
   // per interaction via beginBatch on the first change.
@@ -1130,120 +1019,15 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     commit((prev) => setClipTransform(prev, trackId, clipId, { x: 0, y: 0, width: 1, height: 1, scale: 1, opacity: 1, fit: 'cover' }));
   }, [commit]);
 
-  // --- Empty-canvas Add menu: real element creation ----------------------
-  const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
-
-  const addMediaFromCanvas = useCallback((asset: MediaAssetWithUrl) => {
-    if (asset.type === 'audio') {
-      addMediaToTrack(asset, 'audio');
-      setAddMenu(null);
-      return;
-    }
-    // A canvas selection is the assignment target. Replacing an occupied
-    // frame keeps its timing and transform; an empty frame receives a new
-    // clip in its existing layout slot.
-    if (selected?.trackId) {
-      const selectedTrack = timeline.tracks.find((track) => track.id === selected.trackId);
-      if (selectedTrack?.kind === 'video') {
-        if (selected.clipId) {
-          // An upload fills a still-empty sibling frame FIRST (Split/Trio/PiP
-          // waiting frames); only with no empty frame does it replace the
-          // selected clip's media — otherwise uploading a second video
-          // silently overwrote the first frame and the split never appeared.
-          const emptyElsewhere = getFramingSlots(timeline, playheadMs).find(
-            (slot) => !slot.clip && slot.trackId !== selected.trackId,
-          );
-          if (!emptyElsewhere) {
-            commit((prev) => setClipMedia(prev, selected.trackId, selected.clipId!, asset.id));
-            setInspectorTab('clip');
-            setAddMenu(null);
-            return;
-          }
-        } else {
-          addAssetToTrack(asset, selected.trackId, uid());
-          setInspectorTab('media');
-          setAddMenu(null);
-          return;
-        }
-      }
-    }
-    const newClipId = uid();
-    const empty = getFramingSlots(timeline, playheadMs).find((slot) => !slot.clip);
-    const fallback = timeline.tracks.find((t) => t.kind === 'video');
-    const targetTrackId = empty?.trackId ?? fallback?.id;
-    if (!targetTrackId) return;
-    const dur = Math.max(500, Math.round((asset.durationSeconds ?? 5) * 1000));
-    commit((prev) => {
-      const track = prev.tracks.find((t) => t.id === targetTrackId);
-      if (!track) return prev;
-      const last = track.clips[track.clips.length - 1];
-      const startMs = empty ? (last ? last.startMs + last.durationMs : 0) : nextShotStart(prev);
-      const appended = appendClipToTrack(prev, targetTrackId, { mediaAssetId: asset.id, startMs, durationMs: dur, label: asset.name }, newClipId);
-      // Empty frame → its layout slot. No empty frame → a NEW SHOT appended.
-      return empty
-        ? applyLayoutSlotToTrack(appended, targetTrackId, prev.framingLayout ?? 'solo', framingPadding)
-        : applyFramingLayout(appended, prev.framingLayout ?? 'solo', playheadMs, framingPadding);
-    });
-    setSelected({ trackId: targetTrackId, clipId: newClipId });
-    setInspectorTab('clip');
-    setAddMenu(null);
-  }, [addAssetToTrack, addMediaToTrack, commit, framingPadding, playheadMs, selected, timeline]);
-
-  /**
-   * Drag-and-drop media onto the canvas: empty frames get media (slot
-   * transform applied), occupied frames are replaced in place — timing and
-   * framing of the frame survive the swap.
-   */
-  const handleDropAssetOnFrame = useCallback((assetId: string, trackId: string, clipId: string | null) => {
-    const asset = mediaById.get(assetId);
-    if (!asset || (asset.type !== 'video' && asset.type !== 'image')) {
-      showNotice('Drop video or image media onto a frame.', 3000);
-      return;
-    }
-    const newClipId = uid();
-    commit((prev) => {
-      const track = prev.tracks.find((t) => t.id === trackId);
-      if (!track) return prev;
-      if (clipId) return setClipMedia(prev, trackId, clipId, asset.id);
-      const hadClips = track.clips.length > 0;
-      const last = track.clips[track.clips.length - 1];
-      const startMs = last ? last.startMs + last.durationMs : 0;
-      const dur = Math.max(500, Math.floor((asset.durationSeconds ?? 5) * 1000));
-      const appended = appendClipToTrack(prev, trackId, { mediaAssetId: asset.id, startMs, durationMs: dur, label: asset.name }, newClipId);
-      if (track.kind === 'video' && !hadClips) {
-        return applyLayoutSlotToTrack(appended, trackId, prev.framingLayout ?? 'solo', framingPadding);
-      }
-      if (track.kind === 'video' && isPositionLayout(prev.framingLayout)) {
-        return applyLayoutSlotToClip(appended, trackId, newClipId, prev.framingLayout!, framingPadding);
-      }
-      return appended;
-    });
-    setSelected(clipId ? { trackId, clipId } : { trackId, clipId: newClipId });
-  }, [commit, mediaById, framingPadding, showNotice]);
-
   const applyLayout = useCallback((layout: FramingLayout) => {
-    // Selecting a layout materializes its frame regions IMMEDIATELY: Split
-    // shows two editable empty frames, Trio three — before any media exists.
+    // Selecting a layout materializes its regions immediately: Split shows
+    // two regions, Trio three — before any media exists.
     commit((prev) => {
-      // A template owns the canvas frame: a Solo template renders as ONE card
-      // cell (its brand header + hook banner wrapped around the media), so the
-      // media fills that cell instead of bleeding to the outer brand bars —
-      // the live preview and the MP4 render this same geometry. Returning to
-      // a layout with no template restores the full-canvas solo frame.
-      if (prev.templateId && !PREVIEW_ALIGNED_LAYOUTS.has(layout)) {
-        return applyFramingLayout(
-          setFramingLayoutField(prev, 'solo'),
-          'solo',
-          playheadMs,
-          framingPadding,
-          { singleCell: true },
-        );
-      }
       const withTracks = ensureLayoutTracks(prev, layout, () => uid());
       const source = getFramingSlots(withTracks, playheadMs).find((slot) => slot.clip)?.clip;
       // No clip on the timeline yet, but the user already uploaded media to
       // the project library: Split/Trio/PiP must place THAT media into the
-      // frames — leaving dashed empty frames made the layout look like it
+      // regions — leaving dashed empty regions made the layout look like it
       // "does nothing" with the uploaded video.
       const librarySource = !source && isPositionLayout(layout)
         ? media.find((asset) => asset.type === 'video' || asset.type === 'image')
@@ -1259,9 +1043,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         volume: 1,
         label: librarySource.name,
       } satisfies CompositionClip : undefined);
-      // Same-source fill for every multi-frame layout: one uploaded video
-      // appears in EVERY frame (Split halves, Trio thirds, PiP floating
-      // overlay) instead of PiP leaving its second frame empty.
+      // Same-source fill for every multi-region layout: one uploaded video
+      // appears in every region (Split halves, Trio thirds, PiP floating
+      // overlay) instead of PiP leaving its second region empty.
       const filled = fillSource && isPositionLayout(layout)
         ? fillEmptyFramesWithSource(withTracks, layout, fillSource, () => uid(), framingPadding)
         : withTracks;
@@ -1290,13 +1074,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     if (!rederive) return next;
     // Ratio changes must preserve the layout contract as well as transforms.
     // Older/partially-filled projects can have fewer tracks than Split or
-    // Trio requires; restore their empty frame regions before reflowing.
+    // Trio requires; restore their empty regions before reflowing.
     const prepared = ensureLayoutTracks(next, layout, () => uid());
-    // A template confines media to one canvas cell, so a ratio change must
-    // re-derive that cell rather than the layout's own frames.
-    if (prepared.templateId) {
-      return applyFramingLayout(prepared, layout, playheadMs, framingPadding, { singleCell: true });
-    }
     return applyFramingLayout(prepared, layout, playheadMs, framingPadding);
   }, [framingPadding, playheadMs]);
 
@@ -1329,14 +1108,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       // ownership of the abort controller while we probed. This call must not
       // insert media (or clear `uploading`) on behalf of a superseded upload.
       if (signal.aborted) return null;
-      // Visual uploads land on the canvas whenever a frame is selected OR a
-      // layout frame is still waiting empty (Split/Trio/PiP) — previously an
-      // upload with nothing selected went to the library only, so applying a
-      // layout afterwards showed empty frames and looked like a no-op.
-      // Audio keeps the selection-only gate (brand stings re-place audio at
-      // the playhead themselves and must not be auto-appended here).
-      const hasEmptyFrameSlot = type !== 'audio'
-        && getFramingSlots(timeline, playheadMs).some((slot) => !slot.clip);
       if (guestMode) {
         const id = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `local-media-${Date.now()}`;
         localBlobsRef.current.set(id, file);
@@ -1356,7 +1127,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
           signedUrl: makeGuestUrl(id, file),
         } satisfies MediaAssetWithUrl;
         setMedia((current) => [asset, ...current]);
-        if (selected || selectedEmptyTrackId || hasEmptyFrameSlot) addMediaFromCanvas(asset);
+        addMediaToTrack(asset, type === 'audio' ? 'audio' : 'video');
         // Enqueue imported media for background cloud backup (Creator, opt-out)
         void enqueueDeviceBackup({
           id: projectId,
@@ -1416,7 +1187,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       if (!uploadedAsset) {
         throw new Error('Upload finished, but the media is not available in this project yet. Refresh the project media and try again.');
       }
-      if (selected || selectedEmptyTrackId || hasEmptyFrameSlot) addMediaFromCanvas(uploadedAsset);
+      addMediaToTrack(uploadedAsset, uploadedAsset.type === 'audio' ? 'audio' : 'video');
       showNotice('Upload complete — media added to this project.', 3000);
       return uploadedAsset;
     } catch (e) {
@@ -1432,155 +1203,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       }
     }
     return null;
-  }, [addMediaFromCanvas, guestMode, makeGuestUrl, markDirty, playheadMs, projectId, refreshMedia, selected, selectedEmptyTrackId, showNotice, timeline]);
+  }, [addMediaToTrack, guestMode, makeGuestUrl, markDirty, projectId, refreshMedia, showNotice]);
 
   const onUploadFile = useCallback((file: File) => { void handleUploadFile(file); }, [handleUploadFile]);
-
-  const onApplyBrandColor = useCallback((color: string) => {
-    commit((prev) => ({ ...prev, background: color }));
-    markDirty();
-    showNotice('Brand color applied.', 1600);
-  }, [commit, markDirty, showNotice]);
-
-  const onApplyBrandText = useCallback((asset: BrandAsset) => {
-    const text = asset.text?.trim();
-    if (!text) return;
-    const style = asset.style ?? {};
-    const overlay = {
-      id: uid(),
-      startMs: playheadMs,
-      endMs: playheadMs + 3000,
-      text,
-      x: 0.5,
-      y: 0.78,
-      fontSize: style.fontSize ?? 40,
-      fontFamily: style.fontFamily ?? 'Inter, sans-serif',
-      color: style.color ?? '#FFFFFF',
-      backgroundColor: style.backgroundColor ?? 'transparent',
-      fontWeight: style.fontWeight ?? 'bold' as const,
-      align: style.align ?? 'center' as const,
-      opacity: style.opacity ?? 1,
-    };
-    commit((prev) => ({ ...prev, textOverlays: [...(prev.textOverlays ?? []), overlay].slice(-100) }));
-    markDirty();
-    showNotice('Text preset applied at the playhead.', 1800);
-  }, [commit, markDirty, playheadMs, showNotice]);
-
-  const onApplyBrandMedia = useCallback(async (asset: BrandAsset) => {
-    if (!asset.blob) return;
-    const file = new File([asset.blob], asset.name, { type: asset.mimeType || asset.blob.type || (asset.kind === 'audio' ? 'audio/mpeg' : 'image/png') });
-    const uploaded = await handleUploadFile(file);
-    if (!uploaded) return;
-    if (asset.kind === 'audio') {
-      // A sting is placed AT THE PLAYHEAD on the audio track. handleUploadFile
-      // appends media to the end of a track when something is selected; a
-      // sting has to land where the user is working, so it is re-placed here
-      // rather than left at the end of the timeline.
-      const newClipId = uid();
-      commit((prev) => {
-        let next = prev;
-        let track = next.tracks.find((t) => t.kind === 'audio');
-        if (!track) {
-          next = addTrack(next, 'audio', uid());
-          track = next.tracks.find((t) => t.kind === 'audio');
-        }
-        if (!track) return prev;
-        return appendClipToTrack(next, track.id, {
-          mediaAssetId: uploaded.id,
-          startMs: Math.max(0, Math.round(playheadMs)),
-          durationMs: Math.max(500, Math.round((uploaded.durationSeconds ?? 2) * 1000)),
-          label: uploaded.name,
-        }, newClipId);
-      });
-      markDirty();
-      showNotice('Sting added at the playhead.', 1800);
-      return;
-    }
-    // handleUploadFile already places visual media when a frame is selected
-    // or a layout frame is empty; place it here only when neither happened
-    // (occupied solo canvas, nothing selected) to avoid a duplicate clip.
-    const hasEmptyFrameSlot = getFramingSlots(timeline, playheadMs).some((slot) => !slot.clip);
-    if (!selected && !selectedEmptyTrackId && !hasEmptyFrameSlot) addMediaFromCanvas(uploaded);
-    showNotice('Logo added to the project.', 1800);
-  }, [addMediaFromCanvas, commit, handleUploadFile, markDirty, playheadMs, selected, selectedEmptyTrackId, showNotice, timeline]);
-
-  // -----------------------------------------------------------------------
-  // Brand config + template handlers (centralized editor state)
-  // -----------------------------------------------------------------------
-
-  const onBrandConfigChange = useCallback((next: BrandConfig) => {
-    setBrandConfig(next);
-    markDirty();
-  }, [markDirty]);
-
-  const onTemplateSelect = useCallback((id: string | null) => {
-    const templateId = id as TemplateId | null;
-    setSelectedTemplateId(templateId);
-    const t = templateId ? getTemplate(templateId) : null;
-    // Apply the template's recommended layout + aspect ratio AND the matching
-    // frame geometry in one history entry, so the very next frame the canvas
-    // paints is already the export's geometry.
-    commit((prev) => {
-      let next = setFramingLayoutField(prev, t?.layout ?? 'solo');
-      if (t) next = setAspectRatioOp(next, t.aspectRatio);
-      return applyFramingLayout(next, next.framingLayout ?? 'solo', playheadMs, framingPadding, {
-        singleCell: Boolean(templateId),
-      });
-    });
-    if (t) showNotice(`Template "${t.name}" applied — layout & canvas set.`, 2000);
-  }, [commit, framingPadding, playheadMs, showNotice]);
-
-  const onTemplateContextChange = useCallback((text: string) => {
-    setTemplateContextText(text);
-    markDirty();
-  }, [markDirty]);
-
-  const onTemplateResetContext = useCallback(() => {
-    const t = selectedTemplateId ? getTemplate(selectedTemplateId) : null;
-    if (t) setTemplateContextText(t.defaultHookText);
-    markDirty();
-  }, [markDirty, selectedTemplateId]);
-
-  /**
-   * "Apply to canvas" — stamps the selected template AND the current brand
-   * identity/hook into the timeline as ONE history entry, so the canvas (and
-   * therefore the export) carries exactly what the Templates panel shows.
-   * Previously this button was wired to a no-op.
-   */
-  const onApplyBrandToCanvas = useCallback(() => {
-    if (!selectedTemplate) return;
-    commit((prev) => {
-      const stamped = setTemplateChrome(prev, {
-        templateId: selectedTemplate.id,
-        templateHookText: templateContextText || selectedTemplate.defaultHookText,
-        brand: toTimelineBrand(brandConfig),
-      });
-      let next = setFramingLayoutField(stamped, selectedTemplate.layout);
-      next = setAspectRatioOp(next, selectedTemplate.aspectRatio);
-      return applyFramingLayout(next, next.framingLayout ?? 'solo', playheadMs, framingPadding, {
-        singleCell: true,
-      });
-    });
-    showNotice(`"${selectedTemplate.name}" applied to the canvas.`, 2000);
-  }, [brandConfig, commit, framingPadding, playheadMs, selectedTemplate, showNotice, templateContextText]);
-
-  /** Persists the selected template + hook text as the user edits. */
-  useEffect(() => {
-    commit((prev) => {
-      const hook = templateContextText.trim();
-      if (prev.templateId === selectedTemplateId && (prev.templateHookText ?? '') === hook) return prev;
-      return setTemplateChrome(prev, { templateId: selectedTemplateId, templateHookText: hook });
-    });
-  }, [commit, selectedTemplateId, templateContextText]);
-
-  /** Persists the brand identity (name/handle/logo/verified) into the timeline. */
-  useEffect(() => {
-    commit((prev) => {
-      const next = toTimelineBrand(brandConfig);
-      if (sameTimelineBrand(prev.brand, next)) return prev;
-      return setTemplateChrome(prev, { brand: next });
-    });
-  }, [brandConfig, commit]);
 
   // -----------------------------------------------------------------------
   // Contextual floating toolbar (direct manipulation companion)
@@ -1669,15 +1294,13 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   // -----------------------------------------------------------------------
 
   const onCanvasSelect = useCallback((sel: CanvasSelection | null) => {
-    // A frame/clip selection and a text-layer selection are exclusive: the
-    // Clip panel shows whichever was touched last.
+    // A clip selection and a text-layer selection are exclusive: the Clip
+    // panel shows whichever was touched last.
     setSelectedTextOverlayId(null);
     setSelectedCaptionId(null);
     setSelected(sel);
-    setAddMenu(null);
     if (sel) {
-      if (sel.clipId === null) setInspectorFocus('media');
-      setInspectorTab(sel.clipId === null ? 'media' : 'clip');
+      setInspectorTab('clip');
       // Selection no longer force-opens the inspector: direct canvas
       // manipulation plus the floating toolbar are the primary tools. The
       // Properties control (or Tools) opens the advanced panel on demand.
@@ -1696,7 +1319,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     setInspectorTab('clip');
     setInspectorFocus('media');
     expandInspector();
-    setAddMenu(null);
   }, [expandInspector]);
   const onCanvasSelectCaption = useCallback((id: string | null) => {
     if (!id) return;
@@ -1706,7 +1328,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     setInspectorTab('clip');
     setInspectorFocus('media');
     expandInspector();
-    setAddMenu(null);
   }, [expandInspector]);
 
   /** Drag/arrow-move of a text overlay: a move gesture is one history batch. */
@@ -1720,7 +1341,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
     patchCaption(id, { style: { y } });
   }, [beginBatch, patchCaption]);
   const onCanvasBeginTransform = useCallback(() => {
-    setAddMenu(null);
     beginBatch();
     markDirty();
   }, [beginBatch, markDirty]);
@@ -1729,10 +1349,11 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
   }, [replace]);
 
   const renderExport = useCallback(async () => {
-    if (!session?.user?.id) {
-      if (typeof window !== 'undefined') window.location.assign(clientSignInHref(`${window.location.pathname}${window.location.search}`));
-      return;
-    }
+    // Guests export locally with a watermark (Free entitlements, device-only
+    // save + download) — sign-in is requested only for unwatermarked/cloud
+    // output, never as a precondition for trying an export. The local
+    // project lives on this device, so authentication preserves it as-is.
+    const isGuestExport = !session?.user?.id;
     setExporting(true); setError(null); setExportProgress(0); setExportStage('Preparing');
     const controller = new AbortController();
     exportAbortRef.current = controller;
@@ -1757,7 +1378,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
       // This was previously missing here, which let a Free editor export a
       // 9:16/1:1/4:5 composition through the local path.
       if (isPlatformLockedForUser(platformId, plan)) {
-        throw new Error('This format requires the Creator plan. Switch the canvas to 16:9 to export on your current plan, or upgrade to Creator to publish vertically and square.');
+        throw new Error(isGuestExport
+          ? 'This format needs an account. Sign in to export any format without a watermark — or switch to 16:9 to export one now.'
+          : 'This format requires the Creator plan. Switch the canvas to 16:9 to export on your current plan, or upgrade to Creator to publish vertically and square.');
       }
       const config = createExportConfig(platformId, preset.width, preset.height, entitlements.maxResolution);
       const { outputWidth: width, outputHeight: height } = config;
@@ -1778,6 +1401,7 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         quality: defaultExportQuality,
         signal: controller.signal,
         includeAudio: true,
+        watermark: entitlements.watermarkRequired,
         onProgress: (progress, stage) => { setExportProgress(progress); setExportStage(stage); },
       });
 
@@ -1823,7 +1447,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         } catch { /* local library save is best-effort */ }
         download();
         playInteractionSound('export-complete', interactionSettings.soundEffectsEnabled);
-        showNotice('Export downloaded (MP4, watermarked — Free plan).', 4000);
+        showNotice(isGuestExport
+          ? 'Export downloaded (MP4, watermarked). Sign in to remove the watermark and save exports to your cloud library.'
+          : 'Export downloaded (MP4, watermarked — Free plan).', isGuestExport ? 6000 : 4000);
       } else {
         let serverJobId: string | undefined;
         try {
@@ -2001,76 +1627,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
             onSelect={openTool}
             className="hidden lg:flex"
           />
-          <aside aria-label="Composition navigator" className="hidden w-[220px] shrink-0 flex-col border-r border-border-subtle bg-surface lg:flex">
-            <div className="border-b border-border-subtle px-4 py-4">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-text-muted">Navigator</div>
-              <div className="mt-3 flex rounded-lg border border-border-subtle bg-elevated p-0.5" role="tablist" aria-label="Navigator sections">
-                {(['frames', 'layers'] as const).map((navTabOption) => (
-                  <button
-                    key={navTabOption}
-                    type="button"
-                    role="tab"
-                    aria-selected={navTab === navTabOption}
-                    onClick={() => setNavTab(navTabOption)}
-                    className={`flex-1 rounded-md px-2 py-1.5 text-xs font-medium capitalize transition-colors ${navTab === navTabOption ? 'bg-ivory text-ink shadow-sm' : 'text-text-secondary hover:text-text-primary'}`}
-                  >
-                    {navTabOption}
-                  </button>
-                ))}
-              </div>
-              <button type="button" onClick={() => { setSelected(null); setInspectorTab('media'); expandInspector(); setAddMenu(null); }} className="mt-3 flex w-full items-center gap-2 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-left text-sm font-medium text-text-primary">
-                <span className="text-accent-text">▦</span><span>Canvas</span>
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3 custom-scrollbar">
-              {navTab === 'frames' && (
-                <div className="space-y-1" role="tabpanel" aria-label="Frames">
-                  {videoFrameTracks.map((track, index) => {
-                    const frameClip = track.clips.find((clip) => playheadMs >= clip.startMs && playheadMs < clip.startMs + clip.durationMs) ?? track.clips[0];
-                    const asset = frameClip ? mediaById.get(frameClip.mediaAssetId) : null;
-                    return <div key={track.id} className="space-y-0.5">
-                      <button type="button" onClick={() => { setSelected({ trackId: track.id, clipId: frameClip?.id ?? null }); setInspectorFocus('media'); setInspectorTab(frameClip ? 'clip' : 'media'); expandInspector(); setAddMenu(null); }} className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.trackId === track.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}>
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-border-subtle bg-hover text-[10px] text-accent-text">{index + 1}</span>
-                        <span className="font-medium">Frame {index + 1}</span>
-                        {!frameClip && <span className="ml-auto rounded bg-elevated px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-text-muted">Empty</span>}
-                      </button>
-                      <div className="ml-9 flex items-center gap-2 truncate px-2.5 py-1 text-[11px] text-text-muted">
-                        <span className="text-accent-text">{asset ? '▸' : '·'}</span>
-                        <span className="truncate">{asset?.name || 'No media assigned'}</span>
-                        {frameClip && <button type="button" onClick={() => deleteClip(track.id, frameClip.id)} className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-text-muted transition hover:bg-red-500/10 hover:text-red-300" aria-label={`Remove from Frame ${index + 1}`} title="Remove from frame">×</button>}
-                      </div>
-                    </div>;
-                  })}
-                  {videoFrameTracks.length === 0 && (
-                    <div className="px-2.5 py-2 text-xs text-text-muted">No frames yet — add media or pick a layout under the canvas to create one.</div>
-                  )}
-                </div>
-              )}
-              {navTab === 'layers' && (
-                <div className="space-y-1" role="tabpanel" aria-label="Layers">
-                  {audioLayerItems.map(({ track, clip }) => (
-                    <button
-                      key={clip.id}
-                      type="button"
-                      onClick={() => {
-                        setSelected({ trackId: track.id, clipId: clip.id });
-                        setInspectorFocus('media');
-                        setInspectorTab('media');
-                        expandInspector();
-                        setAddMenu(null);
-                        seek(clip.startMs);
-                      }}
-                      className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${selected?.clipId === clip.id ? 'bg-accent/15 text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'}`}
-                    >
-                      <span className="text-accent-text" aria-hidden="true">♫</span>
-                      <span className="truncate">{clip.label || mediaById.get(clip.mediaAssetId)?.name || track.label}</span>
-                    </button>
-                  ))}
-                  {audioLayerItems.length === 0 && <div className="px-2.5 py-2 text-xs text-text-muted">No layers yet — audio clips appear here.</div>}
-                </div>
-              )}
-            </div>
-          </aside>
         <div className="editor-workspace flex-1 min-w-0 flex flex-col min-h-0 overflow-y-auto custom-scrollbar">
           <div
             className="relative flex flex-1 min-h-0 gap-6 p-4 sm:p-5 border-b border-border-default items-stretch max-lg:flex-col"
@@ -2096,38 +1652,52 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                     playing={playing}
                     framingEnabled
                     selectedClipId={selected?.clipId ?? null}
-                    selectedEmptyTrackId={selectedEmptyTrackId}
                     selectedOverlayId={selectedTextOverlayId}
                     selectedCaptionId={selectedCaptionId}
                     framingPadding={framingPadding}
                     onSelect={onCanvasSelect}
-                    onEmptyCanvas={(point) => setAddMenu(point)}
                     onBeginTransform={onCanvasBeginTransform}
                     onTransform={onCanvasTransform}
                     onMoveTextOverlay={onMoveTextOverlay}
                     onMoveCaption={onMoveCaption}
                     onSelectTextOverlay={onCanvasSelectTextOverlay}
                     onSelectCaption={onCanvasSelectCaption}
-                    onDropAsset={handleDropAssetOnFrame}
                     onDeleteClip={deleteClip}
                     onDeleteTextOverlay={deleteTextOverlay}
                     onDeleteCaption={deleteCaption}
                     cssWidth={previewW}
                     cssHeight={previewH}
                   />
-                  {addMenu && (
-                  <CanvasAddMenu
-                    point={addMenu}
-                    width={previewW}
-                    height={previewH}
-                    media={media}
-                    uploading={uploading}
-                    onClose={() => setAddMenu(null)}
-                    onAssign={addMediaFromCanvas}
-                    onUploadFile={(file) => { void handleUploadFile(file); }}
-                  />
-                )}
-                <div className="absolute inset-3 border border-accent/60 pointer-events-none rounded-sm" />
+                  {!canExport && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => canvasUploadInputRef.current?.click()}
+                        disabled={uploading}
+                        aria-label="Upload a video to the canvas"
+                        data-testid="canvas-upload"
+                        className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/45 text-white transition-colors hover:bg-black/55 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
+                      >
+                        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-white shadow-lg shadow-accent/30">
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M12 16V4m0 0 4 4m-4-4L8 8" />
+                            <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+                          </svg>
+                        </span>
+                        <span className="text-sm font-semibold">{uploading ? 'Importing…' : 'Click to upload a video'}</span>
+                        <span className="text-xs text-white/75">Then choose a canvas ratio and layout, preview, and export.</span>
+                      </button>
+                      <input
+                        ref={canvasUploadInputRef}
+                        type="file"
+                        accept="video/*,image/*"
+                        aria-label="Upload a video to the canvas"
+                        className="sr-only"
+                        disabled={uploading}
+                        onChange={(e) => { const f = e.target.files?.[0]; if (f) onUploadFile(f); e.target.value = ''; }}
+                      />
+                    </>
+                  )}
                 <div className="absolute bottom-2 left-2 text-[10px] bg-black/60 px-2 py-1 rounded text-white/80">{timeline.aspectRatio} · {fmtMs(playheadMs)}</div>
                 </div>
                 {/* Rendered OUTSIDE the canvas box: the media controls must
@@ -2143,7 +1713,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                     onDuplicate={() => {
                       if (floatingSelection.kind === 'clip') duplicateClipById(floatingSelection.trackId, floatingSelection.clipId);
                     }}
-                    onSplit={splitClipAtPlayhead}
                     onDelete={onFloatingDelete}
                     onMore={() => {
                       if (!floatingSelection) return;
@@ -2263,8 +1832,6 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 media={media}
                 mediaById={mediaById}
                 framingPadding={framingPadding}
-                selectedEmptyTrackId={selectedEmptyTrackId}
-                selectedEmptyFrameIndex={selectedEmptyTrack ? timeline.tracks.filter((t) => t.kind === 'video').findIndex((t) => t.id === selectedEmptyTrack.id) + 1 : undefined}
                 uploading={uploading}
                 onPatchClip={patchClip}
                 onDeleteClip={deleteClip}
@@ -2272,20 +1839,9 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
                 onResetTransform={resetTransform}
                 onAddAsset={addMediaToTrack}
                 onRemoveAsset={requestRemoveMediaAsset}
+                onRemoveClipsForAsset={removeClipsForAsset}
                 onClearBackgroundMedia={clearBackgroundMedia}
                 onUploadFile={onUploadFile}
-                onAssignEmptyFrame={assignMediaToEmptyFrame}
-                onApplyBrandColor={onApplyBrandColor}
-                onApplyBrandText={onApplyBrandText}
-                onApplyBrandMedia={onApplyBrandMedia}
-                brand={brandConfig}
-                onBrandChange={onBrandConfigChange}
-                selectedTemplateId={selectedTemplateId}
-                templateContextText={templateContextText}
-                onTemplateSelect={onTemplateSelect}
-                onContextChange={onTemplateContextChange}
-                onResetContext={onTemplateResetContext}
-                onApplyBrandToCanvas={onApplyBrandToCanvas}
               />
                 </>
               )}
@@ -2313,10 +1869,8 @@ export function VideoEditor({ projectId, projectTitle, initialConfig, guestMode 
         }}
         onCancel={() => setPendingMediaRemoval(null)}
       />
-      {unsavedGuard.dialog}
     </div>
   );
 }
-
 
 

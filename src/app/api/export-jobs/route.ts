@@ -41,7 +41,7 @@ export async function GET() {
           platformId: typeof raw.platformId === 'string' ? raw.platformId : undefined,
           outputWidth: typeof raw.outputWidth === 'number' ? raw.outputWidth : undefined,
           outputHeight: typeof raw.outputHeight === 'number' ? raw.outputHeight : undefined,
-          // Needed by the Exports page for the honest "Retry in Editor" link:
+          // Needed by the Exports page for the honest "Retry in Remix" link:
           // re-encoding happens in the browser, so only a real project
           // association can point the user back to where the export started.
           projectId: typeof raw.projectId === 'string' ? raw.projectId : undefined,

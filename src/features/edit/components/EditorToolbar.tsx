@@ -16,7 +16,7 @@ export interface EditorToolbarProps {
 }
 
 /**
- * The Editor's action cluster, rendered inside the ONE application workspace
+ * The Remix workspace's action cluster, rendered inside the ONE application workspace
  * header (AppTopBar) rather than as a second header row.
  *
  * Deliberately absent: the product mark and product name. Global identity is
@@ -26,7 +26,7 @@ export interface EditorToolbarProps {
  */
 export function EditorToolbar({ canUndo, canRedo, onUndo, onRedo, canExport = true, exporting, onExport, onCancelExport }: EditorToolbarProps) {
   return (
-    <div className="flex items-center gap-1.5" role="toolbar" aria-label="Editor actions">
+    <div className="flex items-center gap-1.5" role="toolbar" aria-label="Remix actions">
       {/* Undo/redo are progressive disclosures: with no history to step through
           on a phone they are dead pixels in a row sized for the mode switcher
           and Export. Appearance deliberately stays in the shared application

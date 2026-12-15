@@ -78,7 +78,7 @@ function RailAccountMenu({ expanded }: { expanded: boolean }) {
   );
 
   return (
-    <div className={expanded ? 'px-2 relative' : 'relative flex justify-center'} ref={menuRef}>
+    <div className={expanded ? 'px-2 relative mt-2 min-w-0' : 'relative flex justify-center mt-2'} ref={menuRef}>
       {expanded ? (
         trigger
       ) : (
@@ -189,18 +189,10 @@ function RailItem({
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
         expanded ? 'px-3 py-2.5 mx-2' : 'w-10 h-10 justify-center mx-auto',
         active
-          ? 'bg-accent/[0.12] text-text-primary'
+          ? 'bg-accent/[0.12] text-text-primary shadow-[inset_2px_0_0_0_var(--color-accent)]'
           : 'text-text-secondary hover:text-text-primary hover:bg-hover',
       ].join(' ')}
     >
-      <span
-        aria-hidden="true"
-        className={[
-          'absolute left-0 top-1/2 -translate-y-1/2 w-[2px] rounded-r-full bg-accent transition-all duration-150',
-          active ? 'h-4 opacity-100' : 'h-0 opacity-0',
-          expanded ? '' : '-left-[8px]',
-        ].join(' ')}
-      />
       <span className={active ? 'text-accent' : 'text-current'}>
         <NavIcon icon={item.icon} />
       </span>
@@ -368,7 +360,7 @@ export function AppRail() {
           {showLabels ? createButton : <Tooltip content="Create" side="right">{createButton}</Tooltip>}
         </div>
 
-        <div className="flex-1 py-3 overflow-y-auto">
+        <div className="flex-1 py-3 overflow-y-auto overflow-x-hidden">
           <nav aria-label="Primary" className="flex flex-col gap-1">
             {PRIMARY_NAV.map((item) => (
               <RailItem key={item.id} item={item} expanded={showLabels} onNavigate={isMobile ? closeMobile : undefined} />
@@ -376,7 +368,7 @@ export function AppRail() {
           </nav>
         </div>
 
-        <div className="py-3 border-t border-border-faint">
+        <div className="py-3 border-t border-border-faint min-w-0 overflow-x-hidden">
           <nav aria-label="Secondary" className="flex flex-col gap-1">
             {SECONDARY_NAV.map((item) => (
               <RailItem key={item.id} item={item} expanded={showLabels} onNavigate={isMobile ? closeMobile : undefined} />
