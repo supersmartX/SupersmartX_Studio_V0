@@ -11,6 +11,7 @@ import { SEO_CONFIG } from '@/lib/seo/config';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { ServiceWorkerRegistrar } from '@/components/pwa/ServiceWorkerRegistrar';
 import { GoogleAnalytics } from '@/components/analytics/GoogleAnalytics';
+import { GoogleTagManager } from '@/components/analytics/GoogleTagManager';
 import { organizationSchema, websiteSchema, softwareApplicationSchema } from '@/components/seo/schema';
 import './globals.css';
 
@@ -134,6 +135,7 @@ export default async function RootLayout({
             <ShellProvider>
               <ThemeProvider>{children}</ThemeProvider>
               <CookieConsent />
+              <GoogleTagManager />
               <GoogleAnalytics />
               <ServiceWorkerRegistrar />
             </ShellProvider>
