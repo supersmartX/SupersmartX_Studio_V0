@@ -5,9 +5,11 @@
  *
  * Reality of this app (do not overstate): the only cookies set are ESSENTIAL
  * — the NextAuth session cookie — and preferences (theme, consent itself)
- * live in localStorage. No third-party analytics, personalization or
- * marketing scripts are loaded today. The optional categories exist so that
- * any FUTURE optional script must check `hasConsent(category)` BEFORE it
+ * live in localStorage. The only optional third-party script is Google
+ * Analytics 4, which loads ONLY after the user opts in to the analytics
+ * category (src/components/analytics/GoogleAnalytics.tsx) and only when a
+ * measurement ID is configured. The optional categories exist so that any
+ * FUTURE optional script must check `hasConsent(category)` BEFORE it
  * loads, and so users can change or withdraw a decision at any time from
  * Settings → Privacy.
  */

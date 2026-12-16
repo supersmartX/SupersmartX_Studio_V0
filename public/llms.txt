@@ -1,0 +1,50 @@
+# SupersmartX Studio — AI Crawler Guide
+
+## Site Overview
+SupersmartX Studio is a browser-based creator content studio and teleprompter SaaS. Record once, remix on one canvas, publish everywhere. Turn scripts or existing videos into platform-ready Reels, Shorts, and YouTube videos. No downloads, no timeline to learn. Private by design.
+
+## Key Pages
+- **Home**: https://studio.supersmartx.com/ — Landing page with product overview, pricing, FAQ, and feature comparison
+- **Contact**: https://studio.supersmartx.com/contact — Support and sales contact form
+- **Privacy Policy**: https://studio.supersmartx.com/legal/privacy
+- **Terms of Service**: https://studio.supersmartx.com/legal/terms
+- **Refund Policy**: https://studio.supersmartx.com/legal/refund
+
+## Product Categories
+- Video recording software
+- Teleprompter software
+- Video editing software (browser-based)
+- Content creation tools
+- Social media video tools
+
+## Pricing Tiers
+- **Free**: Unlimited teleprompter, unlimited recording duration, video import, browser editing, 720p exports with watermark, unlimited local downloads
+- **Creator ($7.99/mo or $65.99/yr)**: 1080p unbranded multi-format exports, cloud library, voice-activated teleprompter
+
+## Platform Presets
+- YouTube (16:9)
+- Instagram Reels (9:16)
+- TikTok (9:16)
+- LinkedIn (1:1, 4:5)
+- Custom aspect ratios
+
+## Key Differentiators
+- Voice-activated teleprompter with cadence prompting
+- No-timeline one-canvas video editor
+- Simultaneous multi-format exports (16:9, 9:16, 1:1, 4:5)
+- Browser-based, no installation required
+- Private by design — local-first processing
+
+## Structured Data Available
+- Organization schema (homepage)
+- WebSite schema (homepage)
+- SoftwareApplication schema with pricing offers (homepage)
+- FAQPage schema (homepage)
+- HowTo schema for recording workflow (homepage)
+
+## Crawler Notes
+- JavaScript required for full interactive experience
+- Static content available in initial HTML for SEO/AEO
+- Pricing and FAQ data embedded in JSON-LD
+- Disallow: /studio (app), /api/, /auth/ via robots.txt
+- Sitemap: https://studio.supersmartx.com/sitemap.xml

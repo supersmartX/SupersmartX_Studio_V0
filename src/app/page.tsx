@@ -15,6 +15,14 @@ import { useRegionalPricing } from '@/hooks/useRegionalPricing';
 import { PRICING_PLANS } from '@/constants';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { SEO_CONFIG } from '@/lib/seo/config';
+import {
+  freePlanProductSchema,
+  creatorPlanProductSchema,
+  teleprompterServiceSchema,
+  recordingServiceSchema,
+  editingServiceSchema,
+  exportServiceSchema,
+} from '@/components/seo/schema';
 import '@/styles/pricing.css';
 import '@/styles/landing.css';
 
@@ -641,6 +649,14 @@ export default function LandingPage() {
           },
         }}
       />
+      {/* Product schemas for each pricing tier */}
+      <JsonLd data={freePlanProductSchema()} />
+      <JsonLd data={creatorPlanProductSchema()} />
+      {/* Service schemas for core capabilities */}
+      <JsonLd data={teleprompterServiceSchema()} />
+      <JsonLd data={recordingServiceSchema()} />
+      <JsonLd data={editingServiceSchema()} />
+      <JsonLd data={exportServiceSchema()} />
 
       <div className="lsx-page items-start">
         <header className="lsx-header">

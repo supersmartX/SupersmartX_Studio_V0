@@ -10,6 +10,7 @@ import { THEME_BOOT_SCRIPT } from '@/components/theme/theme';
 import { SEO_CONFIG } from '@/lib/seo/config';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { ServiceWorkerRegistrar } from '@/components/pwa/ServiceWorkerRegistrar';
+import { GoogleAnalytics } from '@/components/analytics/GoogleAnalytics';
 import { organizationSchema, websiteSchema, softwareApplicationSchema } from '@/components/seo/schema';
 import './globals.css';
 
@@ -89,6 +90,9 @@ export const metadata: Metadata = {
     images: [SEO_CONFIG.defaultImage],
   },
   robots: SEO_CONFIG.defaultRobots,
+  other: {
+    'msvalidate.01': 'E798DD322A54C26CCDEE291688FFC402',
+  },
 };
 
 export default async function RootLayout({
@@ -130,6 +134,7 @@ export default async function RootLayout({
             <ShellProvider>
               <ThemeProvider>{children}</ThemeProvider>
               <CookieConsent />
+              <GoogleAnalytics />
               <ServiceWorkerRegistrar />
             </ShellProvider>
           </AuthProvider>

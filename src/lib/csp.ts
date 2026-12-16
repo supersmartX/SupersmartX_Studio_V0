@@ -37,6 +37,15 @@ export function buildContentSecurityPolicy({ nonce, allowPaddle }: CspOptions): 
     : '';
   const r2ExtraHosts = [r2Domain, r2ApiHost].filter(Boolean).map((h) => ` https://${h}`).join('');
 
+  // Google Analytics 4 hosts — only when a measurement ID is configured, so
+  // deployments without analytics keep the tighter policy. Mirrors the
+  // client loader's gate in src/components/analytics/GoogleAnalytics.tsx.
+  const gaId = (process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID ?? '').trim();
+  const gaEnabled = /^G-[A-Z0-9]+$/i.test(gaId);
+  const gaConnectSrc = gaEnabled
+    ? ' https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com'
+    : '';
+
   const scriptSrc = [
     "'self'",
     // 'unsafe-inline' is ignored by the browser while the nonce is present;
@@ -47,6 +56,7 @@ export function buildContentSecurityPolicy({ nonce, allowPaddle }: CspOptions): 
     "'unsafe-inline'",
     nonce ? `'nonce-${nonce}'` : '',
     allowPaddle ? 'https://cdn.paddle.com' : '',
+    gaEnabled ? 'https://www.googletagmanager.com' : '',
   ].filter(Boolean).join(' ');
 
   return [
@@ -66,7 +76,7 @@ export function buildContentSecurityPolicy({ nonce, allowPaddle }: CspOptions): 
     // fallback fetch in src/lib/pricing.ts can never succeed from the
     // browser — the CSP entry whitelisted a host that always fails. The
     // pricing geolocation falls back to 'US' via the existing catch.
-    `connect-src 'self' https://ipapi.co${allowPaddle ? ' https://*.paddle.com' : ''}${r2ExtraHosts}`,
+    `connect-src 'self' https://ipapi.co${allowPaddle ? ' https://*.paddle.com' : ''}${gaConnectSrc}${r2ExtraHosts}`,
     `media-src 'self' blob: mediastream: https://d8j0ntlcm91z4.cloudfront.net${r2ExtraHosts}`,
     "worker-src 'self' blob:",
     allowPaddle ? "frame-src https://*.paddle.com" : "frame-src 'none'",

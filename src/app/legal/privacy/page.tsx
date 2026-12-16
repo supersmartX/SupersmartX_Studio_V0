@@ -205,11 +205,12 @@ export default function PrivacyPage() {
               </li>
               <li>
                 <strong>Optional categories:</strong> Analytics, Personalization
-                and Marketing are available as consent categories but are off by
-                default and no third-party analytics, advertising or marketing
-                scripts are currently loaded. If that ever changes, those
-                scripts will only load after you opt in, and you can change or
-                withdraw your choice at any time from Settings &rarr; Privacy.
+                and Marketing are available as consent categories and are off by
+                default. With your permission, we use Google Analytics to
+                understand how the studio is used; no advertising or marketing
+                scripts are loaded. Optional scripts only load after you opt
+                in, and you can change or withdraw your choice at any time
+                from Settings &rarr; Privacy.
               </li>
             </ul>
           </section>

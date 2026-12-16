@@ -1,0 +1,150 @@
+# SupersmartX Studio — Complete AI Crawler Content
+
+## Site Identity
+- **Name**: SupersmartX Studio
+- **URL**: https://studio.supersmartx.com
+- **Tagline**: Record once. Remix on one canvas. Publish everywhere.
+- **Description**: Turn your script — or a video you already have — into a platform-ready Reel, Short, or YouTube video. No downloads, no timeline to learn. Private by design.
+- **Organization**: SupersmartX
+- **Contact**: support@supersmartx.com
+
+## Complete Product Description
+
+SupersmartX Studio is a browser-based creator content studio that combines a voice-activated teleprompter with a no-timeline video editor. Creators can record directly in the browser or import existing footage, then remix it on a single canvas that simultaneously previews output for multiple platforms (YouTube 16:9, Instagram Reels 9:16, TikTok 9:16, LinkedIn 1:1 and 4:5). Export delivers platform-ready files without requiring the user to learn traditional video editing timelines.
+
+### Core Features
+
+#### Voice-Activated Teleprompter
+- **Voice-paced scrolling**: The teleprompter advances automatically as you speak, matching your natural cadence
+- **Manual override**: Keyboard/touch controls available as backup
+- **Script import**: Paste or type scripts directly; supports markdown-style formatting for emphasis
+- **Unlimited duration**: No time limits on recording sessions for Free or Creator plans
+- **Mirror mode**: Optional horizontal flip for teleprompter hardware setups
+
+#### Browser-Based Recording
+- **Camera + microphone capture**: Record directly in Chrome/Edge/Firefox/Safari
+- **Screen recording**: Capture tabs, windows, or full screen with audio
+- **Multi-source compositions**: Combine camera, screen, and imported media on one canvas
+- **Real-time preview**: See platform crops while recording
+- **Local-first**: Recordings stored in IndexedDB until explicitly uploaded (Creator plan)
+
+#### No-Timeline Editor (Single Canvas)
+- **Visual canvas**: Drag, resize, reposition media elements visually
+- **Platform tabs**: Instantly switch between 16:9, 9:16, 1:1, 4:5 previews
+- **Auto-reframe**: Smart cropping keeps subjects centered across aspect ratios
+- **Text overlays**: Add captions, titles, lower-thirds with animation presets
+- **Brand kit**: Logos, color palettes, font presets (Creator plan)
+
+#### Multi-Format Export
+- **Simultaneous export**: One click renders all selected platform formats
+- **Resolution tiers**: Free = 720p with watermark; Creator = 1080p unbranded
+- **Codecs**: H.264 MP4 (broad compatibility), HEVC option for Creator
+- **Cloud library**: Creator plan includes persistent cloud storage with R2 backend
+- **Local download**: Always available regardless of plan
+
+## Pricing Details
+
+### Free Plan ($0/month)
+- Unlimited teleprompter use
+- Unlimited recording duration
+- Video import and browser-based editing
+- 720p exports with SupersmartX watermark
+- Unlimited local downloads
+- All platform presets (16:9, 9:16, 1:1, 4:5)
+- Local-first storage (IndexedDB)
+
+### Creator Plan
+**Monthly**: $7.99/month (billed monthly)
+**Annual**: $65.99/year (billed yearly, 31% savings vs monthly)
+
+Creator includes everything in Free, plus:
+- 1080p unbranded exports
+- Cloud video library (persistent, cross-device)
+- HEVC/H.265 export option
+- Advanced brand kit (logos, colors, fonts)
+- Priority export queue
+- Email support
+
+## Frequently Asked Questions (Complete)
+
+### How does the voice-paced teleprompter work?
+The teleprompter listens to your microphone (with permission) and advances the script automatically as you speak. It uses on-device speech recognition to match your pace — no audio leaves your browser during prompting. You can also control it manually with keyboard shortcuts (spacebar, arrow keys) or touch gestures.
+
+### Is SupersmartX Studio good for Instagram Reels, YouTube Shorts, and TikTok?
+Yes. The canvas has dedicated preview tabs for 9:16 (Reels/Shorts/TikTok), 16:9 (YouTube), 1:1 and 4:5 (LinkedIn/Instagram feed). You compose once and export all formats simultaneously. The auto-reframe feature keeps your face centered when switching between horizontal and vertical layouts.
+
+### How is SupersmartX Studio different from desktop editors like CapCut or Premiere?
+SupersmartX Studio runs entirely in the browser — no installation, no timeline to learn. It's designed for "record once, publish everywhere" workflows: you record or import, arrange visually on a single canvas, and export multiple platform formats in one click. Desktop editors require manual timeline editing for each aspect ratio. SupersmartX is purpose-built for talking-head content with teleprompter integration.
+
+### What are the export limits on the Free plan?
+Free plan exports are 720p with a small SupersmartX watermark. There is no limit on the number of exports or recording duration. All platform presets are available. For 1080p unbranded exports and cloud storage, upgrade to Creator.
+
+### Can I use SupersmartX Studio offline?
+The landing page, pricing, and documentation work offline via service worker. The Studio (recording/editing) requires an initial online load to cache assets, then supports offline recording and editing. Exports and cloud sync require connectivity. Free plan is fully local-first; Creator plan syncs when online.
+
+### Is my video data private?
+Yes. Free plan recordings never leave your browser — they stay in IndexedDB until you explicitly download. Creator plan uploads are encrypted in transit (TLS) and at rest in Cloudflare R2. We do not access, analyze, or train on your content. No telemetry on recording content.
+
+### What browsers are supported?
+Chrome 108+, Edge 108+, Firefox 108+, Safari 16+. Requires MediaRecorder API, Web Audio API, and IndexedDB. Mobile browsers support recording but editing is optimized for desktop.
+
+### How does billing work?
+Billing handled by Paddle (merchant of record). Creator monthly renews monthly; annual renews yearly. Cancel anytime — access continues through the paid period. No refunds for partial periods per refund policy. VAT/GST handled automatically by Paddle based on buyer location.
+
+## Platform Presets & Specifications
+
+| Platform | Aspect Ratio | Resolution (Creator) | Resolution (Free) | Use Case |
+|----------|-------------|---------------------|-------------------|----------|
+| YouTube | 16:9 | 1920×1080 | 1280×720 | Standard video |
+| Instagram Reels | 9:16 | 1080×1920 | 720×1280 | Vertical short-form |
+| TikTok | 9:16 | 1080×1920 | 720×1280 | Vertical short-form |
+| LinkedIn Feed | 1:1 | 1080×1080 | 720×720 | Square posts |
+| LinkedIn Feed | 4:5 | 1080×1350 | 720×877 | Portrait posts |
+
+## Technical Architecture
+- **Framework**: Next.js 16 (App Router), React 19, TypeScript 5
+- **Styling**: Tailwind CSS v4
+- **Database**: PostgreSQL with Prisma 6 ORM
+- **Auth**: Auth.js v5 (next-auth)
+- **Billing**: Paddle Node SDK v3
+- **Storage**: Cloudflare R2 (S3-compatible) via @aws-sdk/client-s3
+- **Video Export**: mediabunny (WebCodecs-based MP4 muxing)
+- **Email**: Resend
+- **Analytics**: Google Analytics 4 (consent-gated)
+- **Deployment**: Vercel (recommended), Docker compatible
+
+## Structured Data Inventory
+
+### Homepage (https://studio.supersmartx.com/)
+- Organization schema
+- WebSite schema
+- SoftwareApplication schema with AggregateOffer (Free, Creator monthly, Creator annual)
+- FAQPage schema (7 questions)
+- HowTo schema (4-step recording workflow)
+
+### Contact Page
+- ContactPage schema (implicit via metadata)
+
+### Legal Pages
+- Standard metadata with canonical URLs
+
+## Crawler Directives
+- **robots.txt**: Allow all, Disallow: /studio, /api/, /auth/
+- **sitemap.xml**: 4 static URLs (home, privacy, terms, refund, contact)
+- **llms.txt**: This guide
+- **llms-full.txt**: This complete content
+
+## AI Answer Engine Optimization Notes
+- Category keywords in hero: "voice-activated teleprompter", "no-timeline video editor"
+- Comparison table: Traditional vs SupersmartX workflow (operational waste section)
+- Pricing facts in static text: "$65.99/year", "Save 31%", "720p exports with a watermark"
+- FAQ answers match FAQPage schema exactly
+- SoftwareApplication pricing schema includes all three offers with prices
+- HowTo schema describes recording workflow in 4 steps
+
+## Support & Resources
+- **Documentation**: https://studio.supersmartx.com/docs (planned)
+- **Changelog**: https://studio.supersmartx.com/changelog (planned)
+- **Status Page**: https://status.supersmartx.com (planned)
+- **Community**: GitHub Discussions (planned)
+- **Email**: support@supersmartx.com
