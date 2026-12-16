@@ -47,7 +47,7 @@ export function softwareApplicationSchema() {
       {
         '@type': 'Offer',
         name: 'Creator',
-        price: '3',
+        price: '7.99',
         priceCurrency: 'USD',
         url: `${siteUrl}/#pricing`,
       },

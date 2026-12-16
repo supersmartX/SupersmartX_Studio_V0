@@ -9,6 +9,26 @@ export default function robots(): MetadataRoute.Robots {
         allow: '/',
         disallow: ['/studio', '/api/', '/auth/'],
       },
+      {
+        userAgent: 'OAI-SearchBot',
+        allow: '/',
+      },
+      {
+        userAgent: 'GPTBot',
+        allow: '/',
+      },
+      {
+        userAgent: 'PerplexityBot',
+        allow: '/',
+      },
+      {
+        userAgent: 'ClaudeBot',
+        allow: '/',
+      },
+      {
+        userAgent: 'Claude-Web',
+        allow: '/',
+      },
     ],
     sitemap: `${SEO_CONFIG.siteUrl}/sitemap.xml`,
   };
